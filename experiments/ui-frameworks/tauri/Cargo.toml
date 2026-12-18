@@ -1,0 +1,12 @@
+[package]
+name = "ui-study-tauri"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+tauri = { version = "=2.13.1", features = ["custom-protocol"] }
+ui-study-common.workspace = true

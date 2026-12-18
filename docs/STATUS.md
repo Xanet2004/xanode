@@ -6,10 +6,10 @@ Last reviewed: 2026-12-18 · Phase v0.0.1 (foundations).
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
-| Last locally implemented ticket | F00-05 — resource preflight and milestone verification |
-| Milestone implementation | F00-01 through F00-05 implemented; all available local checks passed |
-| Release gate | Blocked: hosted Windows/Linux CI has not run on the local foundation commits |
-| Next step | Verify CI and the Linux platform when the owner authorizes publication; no subsequent milestone started |
+| Last locally implemented ticket | F00-06 — desktop UI evaluation and cross-platform strategy |
+| Milestone implementation | F00-01 through F00-05 implemented; F00-06 evaluation concluded with available evidence |
+| Release gate | Blocked: F00-06 decision pending and hosted Windows/Linux CI has not run on the local foundation commits |
+| Next step | Owner decision on proposed ADR-022, followed by only the approved v0.0.1 follow-up; no subsequent milestone started |
 | Implementation | Rust Core, loopback health server, web and Tauri desktop clients |
 | Application tests | 24 tests passed on Windows (11 Rust, seven web unit, four preflight, two browser) |
 | Platforms | Windows native server, Edge web client and Tauri/WebView2 desktop verified; Linux not verified |
@@ -46,6 +46,7 @@ Changes in this ticket:
 | F00-03 | [#3 Build the web health client and evaluate Tauri desktop](https://github.com/Xanet2004/xanode/issues/3) |
 | F00-04 | [#4 Configure cross-platform CI and development quality checks](https://github.com/Xanet2004/xanode/issues/4) |
 | F00-05 | [#5 Record resource preflight and platform smoke tests](https://github.com/Xanet2004/xanode/issues/5) |
+| F00-06 | [#6 Evaluate desktop UI frameworks and cross-platform strategy](https://github.com/Xanet2004/xanode/issues/6) |
 
 ### Environment inventory
 
@@ -179,6 +180,12 @@ The local host has no general-purpose WSL Linux distribution available. Its only
 | Local smoke test documented | Passed; see results above and the [development guide](development.md) |
 
 All foundation tasks are implemented and the available local checks have passed. The milestone remains unreleased until the mandatory hosted CI gate succeeds. F00-02 through F00-05 remain open on GitHub because their commits exist locally only. The release tag `v0.0.1` has not been created. The owner has prohibited pushing these commits, so hosted CI and closing those issues remain pending authorization. No work on v0.1.0 has started.
+
+## F00-06 — desktop UI evaluation and cross-platform strategy
+
+The owner extended v0.0.1 with the independent evaluation in [the roadmap](07-roadmap.md). Research source, synthetic fixtures and release benchmark tooling are under `experiments/ui-frameworks`. Official capabilities were reviewed for Tauri, Slint, Iced, egui and GPUI; Tauri and egui were selected for comparable experiments. The 64 principal and 18 supplemental Windows release runs all succeeded. The measured idle-online private memory medians were 160.88 MiB for the Tauri rich study and 46.37 MiB for egui; rich Markdown scrolling measured 278.42 and 59.70 MiB, respectively. See [evaluation](research/ui-framework-evaluation.md), [principal results](research/ui-framework-results.json), [supplement](research/ui-framework-supplement.json) and [proposed ADR-022](research/adr-022-ui-strategy-proposal.md).
+
+The recommendation is to retain the shared React/Tauri and browser frontend, with measured native alternatives considered only where their resource benefit justifies the duplicated UI. The estimated weighted results are 3.75/5 for Tauri and 3.65/5 for egui desktop with React web/mobile. This is a proposed decision, not an accepted ADR. Rust release builds, the shared fixture test, Rust formatter, TypeScript build, two Python summary tests and PowerShell syntax checks passed. The owner requested concluding with the available measurements. Linux/Wayland/Android runtime, GPU/VRAM, independent rich-client visual/assistive review, installed package size, individual clean build durations and long-duration memory behavior remain unverified. Computer-use permission for separate rich visual inspection was unavailable. The production client remains unchanged, and no release/tag/push or future-phase work was performed.
 
 ## Decisions and next steps
 

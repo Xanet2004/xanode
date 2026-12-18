@@ -1,0 +1,1683 @@
+{
+  "metadata": {
+    "schemaVersion": 1,
+    "os": "Windows",
+    "kernel": "10.0.26300.0",
+    "logicalProcessors": 16,
+    "repetitions": 2,
+    "seconds": 3,
+    "extendedSeconds": 10,
+    "gpuMemory": "unavailable",
+    "installedSize": "unavailable (no installer built)"
+  },
+  "runs": [
+    {
+      "candidate": "baseline",
+      "scenario": "startup",
+      "repetition": 1,
+      "profileState": "fresh app profile, OS caches unchanged",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 56,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.5,
+          "processes": 7,
+          "privateMiB": 147.24,
+          "summedWorkingSetMiB": 348.24,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.58,
+          "processes": 7,
+          "privateMiB": 150.22,
+          "summedWorkingSetMiB": 356.37,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.94,
+          "processes": 7,
+          "privateMiB": 150.18,
+          "summedWorkingSetMiB": 356.36,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": null
+    },
+    {
+      "candidate": "baseline",
+      "scenario": "startup",
+      "repetition": 2,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 47,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.4,
+          "processes": 7,
+          "privateMiB": 143.75,
+          "summedWorkingSetMiB": 340.35,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.52,
+          "processes": 7,
+          "privateMiB": 149.7,
+          "summedWorkingSetMiB": 356.55,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.09,
+          "processes": 7,
+          "privateMiB": 149.08,
+          "summedWorkingSetMiB": 355.93,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": null
+    },
+    {
+      "candidate": "baseline",
+      "scenario": "minimized",
+      "repetition": 1,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 60,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.36,
+          "processes": 7,
+          "privateMiB": 144.64,
+          "summedWorkingSetMiB": 341.67,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.4,
+          "processes": 7,
+          "privateMiB": 150.41,
+          "summedWorkingSetMiB": 357.63,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.69,
+          "processes": 7,
+          "privateMiB": 149.98,
+          "summedWorkingSetMiB": 357.2,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 5.03,
+          "processes": 7,
+          "privateMiB": 149.98,
+          "summedWorkingSetMiB": 357.2,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.36,
+          "processes": 7,
+          "privateMiB": 150.33,
+          "summedWorkingSetMiB": 360.7,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.66,
+          "processes": 7,
+          "privateMiB": 150.33,
+          "summedWorkingSetMiB": 360.7,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.19,
+          "processes": 7,
+          "privateMiB": 146.08,
+          "summedWorkingSetMiB": 356.5,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.51,
+          "processes": 7,
+          "privateMiB": 146.27,
+          "summedWorkingSetMiB": 356.88,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "minimized"
+    },
+    {
+      "candidate": "baseline",
+      "scenario": "minimized",
+      "repetition": 2,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 43,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.37,
+          "processes": 9,
+          "privateMiB": 151.12,
+          "summedWorkingSetMiB": 345.22,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.45,
+          "processes": 9,
+          "privateMiB": 156.71,
+          "summedWorkingSetMiB": 361.04,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.67,
+          "processes": 9,
+          "privateMiB": 156.4,
+          "summedWorkingSetMiB": 360.73,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.96,
+          "processes": 9,
+          "privateMiB": 156.49,
+          "summedWorkingSetMiB": 360.82,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.26,
+          "processes": 9,
+          "privateMiB": 156.54,
+          "summedWorkingSetMiB": 365.7,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.56,
+          "processes": 9,
+          "privateMiB": 156.54,
+          "summedWorkingSetMiB": 365.7,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.92,
+          "processes": 9,
+          "privateMiB": 152.33,
+          "summedWorkingSetMiB": 361.53,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.27,
+          "processes": 9,
+          "privateMiB": 152.5,
+          "summedWorkingSetMiB": 361.85,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "minimized"
+    },
+    {
+      "candidate": "baseline",
+      "scenario": "background-hidden",
+      "repetition": 1,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 43,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.37,
+          "processes": 7,
+          "privateMiB": 143.18,
+          "summedWorkingSetMiB": 340.71,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.46,
+          "processes": 7,
+          "privateMiB": 149.1,
+          "summedWorkingSetMiB": 356.86,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.74,
+          "processes": 7,
+          "privateMiB": 148.56,
+          "summedWorkingSetMiB": 356.32,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 5.04,
+          "processes": 7,
+          "privateMiB": 148.56,
+          "summedWorkingSetMiB": 356.32,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.4,
+          "processes": 7,
+          "privateMiB": 148.69,
+          "summedWorkingSetMiB": 361.26,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.7,
+          "processes": 7,
+          "privateMiB": 148.69,
+          "summedWorkingSetMiB": 361.26,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.08,
+          "processes": 7,
+          "privateMiB": 144.47,
+          "summedWorkingSetMiB": 357.08,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.43,
+          "processes": 7,
+          "privateMiB": 144.68,
+          "summedWorkingSetMiB": 357.55,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "hidden"
+    },
+    {
+      "candidate": "baseline",
+      "scenario": "background-hidden",
+      "repetition": 2,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 75,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.32,
+          "processes": 7,
+          "privateMiB": 143.47,
+          "summedWorkingSetMiB": 340.66,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.36,
+          "processes": 7,
+          "privateMiB": 149.3,
+          "summedWorkingSetMiB": 356.69,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.41,
+          "processes": 7,
+          "privateMiB": 148.8,
+          "summedWorkingSetMiB": 356.18,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.8,
+          "processes": 7,
+          "privateMiB": 148.8,
+          "summedWorkingSetMiB": 356.18,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.1,
+          "processes": 7,
+          "privateMiB": 148.9,
+          "summedWorkingSetMiB": 361.05,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.41,
+          "processes": 7,
+          "privateMiB": 148.91,
+          "summedWorkingSetMiB": 361.07,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.74,
+          "processes": 7,
+          "privateMiB": 144.67,
+          "summedWorkingSetMiB": 356.87,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.08,
+          "processes": 7,
+          "privateMiB": 144.83,
+          "summedWorkingSetMiB": 357.06,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "hidden"
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "startup",
+      "repetition": 1,
+      "profileState": "fresh app profile, OS caches unchanged",
+      "executableMiB": 8.15,
+      "status": "measured",
+      "startupMs": 59,
+      "interactiveMarkerMs": 454,
+      "samples": [
+        {
+          "second": 1.28,
+          "processes": 7,
+          "privateMiB": 148.0,
+          "summedWorkingSetMiB": 351.09,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.35,
+          "processes": 7,
+          "privateMiB": 151.97,
+          "summedWorkingSetMiB": 360.07,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.66,
+          "processes": 7,
+          "privateMiB": 151.86,
+          "summedWorkingSetMiB": 360.09,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": null
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "startup",
+      "repetition": 2,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.15,
+      "status": "measured",
+      "startupMs": 62,
+      "interactiveMarkerMs": 449,
+      "samples": [
+        {
+          "second": 1.2,
+          "processes": 7,
+          "privateMiB": 148.78,
+          "summedWorkingSetMiB": 345.47,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.23,
+          "processes": 7,
+          "privateMiB": 154.65,
+          "summedWorkingSetMiB": 361.45,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.58,
+          "processes": 7,
+          "privateMiB": 154.3,
+          "summedWorkingSetMiB": 361.21,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": null
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "minimized",
+      "repetition": 1,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.15,
+      "status": "measured",
+      "startupMs": 92,
+      "interactiveMarkerMs": 517,
+      "samples": [
+        {
+          "second": 1.2,
+          "processes": 9,
+          "privateMiB": 157.2,
+          "summedWorkingSetMiB": 358.48,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.25,
+          "processes": 9,
+          "privateMiB": 163.08,
+          "summedWorkingSetMiB": 374.42,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.58,
+          "processes": 9,
+          "privateMiB": 162.82,
+          "summedWorkingSetMiB": 374.3,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.88,
+          "processes": 9,
+          "privateMiB": 162.7,
+          "summedWorkingSetMiB": 377.34,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.46,
+          "processes": 9,
+          "privateMiB": 162.68,
+          "summedWorkingSetMiB": 377.32,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.97,
+          "processes": 9,
+          "privateMiB": 158.47,
+          "summedWorkingSetMiB": 373.17,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.34,
+          "processes": 9,
+          "privateMiB": 158.47,
+          "summedWorkingSetMiB": 373.17,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.67,
+          "processes": 9,
+          "privateMiB": 158.69,
+          "summedWorkingSetMiB": 373.48,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "minimized"
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "minimized",
+      "repetition": 2,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.15,
+      "status": "measured",
+      "startupMs": 57,
+      "interactiveMarkerMs": 469,
+      "samples": [
+        {
+          "second": 1.28,
+          "processes": 7,
+          "privateMiB": 153.86,
+          "summedWorkingSetMiB": 352.67,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.34,
+          "processes": 7,
+          "privateMiB": 159.58,
+          "summedWorkingSetMiB": 368.55,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.57,
+          "processes": 7,
+          "privateMiB": 159.31,
+          "summedWorkingSetMiB": 368.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.93,
+          "processes": 7,
+          "privateMiB": 159.46,
+          "summedWorkingSetMiB": 373.35,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.49,
+          "processes": 7,
+          "privateMiB": 159.46,
+          "summedWorkingSetMiB": 373.35,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.96,
+          "processes": 7,
+          "privateMiB": 155.28,
+          "summedWorkingSetMiB": 369.18,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.43,
+          "processes": 7,
+          "privateMiB": 155.28,
+          "summedWorkingSetMiB": 369.18,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.74,
+          "processes": 7,
+          "privateMiB": 155.45,
+          "summedWorkingSetMiB": 369.47,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "minimized"
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "background-hidden",
+      "repetition": 1,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.15,
+      "status": "measured",
+      "startupMs": 78,
+      "interactiveMarkerMs": 560,
+      "samples": [
+        {
+          "second": 1.21,
+          "processes": 7,
+          "privateMiB": 153.14,
+          "summedWorkingSetMiB": 351.87,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.25,
+          "processes": 7,
+          "privateMiB": 158.68,
+          "summedWorkingSetMiB": 367.62,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.61,
+          "processes": 7,
+          "privateMiB": 158.45,
+          "summedWorkingSetMiB": 367.53,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.89,
+          "processes": 7,
+          "privateMiB": 158.72,
+          "summedWorkingSetMiB": 372.57,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.22,
+          "processes": 7,
+          "privateMiB": 158.71,
+          "summedWorkingSetMiB": 372.57,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.53,
+          "processes": 7,
+          "privateMiB": 158.71,
+          "summedWorkingSetMiB": 372.57,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.82,
+          "processes": 7,
+          "privateMiB": 154.48,
+          "summedWorkingSetMiB": 368.4,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.33,
+          "processes": 7,
+          "privateMiB": 154.72,
+          "summedWorkingSetMiB": 368.76,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "hidden"
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "background-hidden",
+      "repetition": 2,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.15,
+      "status": "measured",
+      "startupMs": 58,
+      "interactiveMarkerMs": 434,
+      "samples": [
+        {
+          "second": 1.17,
+          "processes": 7,
+          "privateMiB": 153.23,
+          "summedWorkingSetMiB": 351.87,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.23,
+          "processes": 7,
+          "privateMiB": 159.07,
+          "summedWorkingSetMiB": 367.86,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.58,
+          "processes": 7,
+          "privateMiB": 158.68,
+          "summedWorkingSetMiB": 367.59,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.94,
+          "processes": 7,
+          "privateMiB": 159.12,
+          "summedWorkingSetMiB": 372.82,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.23,
+          "processes": 7,
+          "privateMiB": 159.1,
+          "summedWorkingSetMiB": 372.82,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.63,
+          "processes": 7,
+          "privateMiB": 159.1,
+          "summedWorkingSetMiB": 372.83,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.99,
+          "processes": 7,
+          "privateMiB": 154.88,
+          "summedWorkingSetMiB": 368.66,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.5,
+          "processes": 7,
+          "privateMiB": 155.1,
+          "summedWorkingSetMiB": 369.03,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "hidden"
+    },
+    {
+      "candidate": "egui",
+      "scenario": "startup",
+      "repetition": 1,
+      "profileState": "first launch; no app profile; OS caches unchanged",
+      "executableMiB": 11.01,
+      "status": "measured",
+      "startupMs": 58,
+      "interactiveMarkerMs": 188,
+      "samples": [
+        {
+          "second": 1.41,
+          "processes": 1,
+          "privateMiB": 45.17,
+          "summedWorkingSetMiB": 98.49,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.62,
+          "processes": 1,
+          "privateMiB": 45.17,
+          "summedWorkingSetMiB": 98.49,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.77,
+          "processes": 1,
+          "privateMiB": 45.17,
+          "summedWorkingSetMiB": 98.49,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": null
+    },
+    {
+      "candidate": "egui",
+      "scenario": "startup",
+      "repetition": 2,
+      "profileState": "subsequent launch; no app profile",
+      "executableMiB": 11.01,
+      "status": "measured",
+      "startupMs": 59,
+      "interactiveMarkerMs": 190,
+      "samples": [
+        {
+          "second": 1.42,
+          "processes": 1,
+          "privateMiB": 45.54,
+          "summedWorkingSetMiB": 98.81,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.53,
+          "processes": 1,
+          "privateMiB": 45.54,
+          "summedWorkingSetMiB": 98.81,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.66,
+          "processes": 1,
+          "privateMiB": 45.52,
+          "summedWorkingSetMiB": 98.81,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": null
+    },
+    {
+      "candidate": "egui",
+      "scenario": "minimized",
+      "repetition": 1,
+      "profileState": "subsequent launch; no app profile",
+      "executableMiB": 11.01,
+      "status": "measured",
+      "startupMs": 45,
+      "interactiveMarkerMs": 177,
+      "samples": [
+        {
+          "second": 1.39,
+          "processes": 1,
+          "privateMiB": 45.82,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.49,
+          "processes": 1,
+          "privateMiB": 45.82,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.6,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.72,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 5.93,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.09,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.27,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.44,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.55,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.36,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "minimized"
+    },
+    {
+      "candidate": "egui",
+      "scenario": "minimized",
+      "repetition": 2,
+      "profileState": "subsequent launch; no app profile",
+      "executableMiB": 11.01,
+      "status": "measured",
+      "startupMs": 56,
+      "interactiveMarkerMs": 184,
+      "samples": [
+        {
+          "second": 1.4,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.55,
+          "processes": 1,
+          "privateMiB": 45.8,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.76,
+          "processes": 1,
+          "privateMiB": 45.78,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.97,
+          "processes": 1,
+          "privateMiB": 45.78,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.22,
+          "processes": 1,
+          "privateMiB": 45.78,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.49,
+          "processes": 1,
+          "privateMiB": 45.78,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.71,
+          "processes": 1,
+          "privateMiB": 45.78,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.94,
+          "processes": 1,
+          "privateMiB": 45.78,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 11.19,
+          "processes": 1,
+          "privateMiB": 45.78,
+          "summedWorkingSetMiB": 99.39,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "minimized"
+    },
+    {
+      "candidate": "egui",
+      "scenario": "background-hidden",
+      "repetition": 1,
+      "profileState": "subsequent launch; no app profile",
+      "executableMiB": 11.01,
+      "status": "measured",
+      "startupMs": 57,
+      "interactiveMarkerMs": 232,
+      "samples": [
+        {
+          "second": 1.39,
+          "processes": 1,
+          "privateMiB": 46.0,
+          "summedWorkingSetMiB": 99.44,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.51,
+          "processes": 1,
+          "privateMiB": 46.0,
+          "summedWorkingSetMiB": 99.44,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.71,
+          "processes": 1,
+          "privateMiB": 45.98,
+          "summedWorkingSetMiB": 99.44,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.96,
+          "processes": 1,
+          "privateMiB": 46.0,
+          "summedWorkingSetMiB": 99.52,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.16,
+          "processes": 1,
+          "privateMiB": 46.0,
+          "summedWorkingSetMiB": 99.52,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.37,
+          "processes": 1,
+          "privateMiB": 46.0,
+          "summedWorkingSetMiB": 99.52,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.57,
+          "processes": 1,
+          "privateMiB": 46.0,
+          "summedWorkingSetMiB": 99.52,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.67,
+          "processes": 1,
+          "privateMiB": 46.0,
+          "summedWorkingSetMiB": 99.52,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.76,
+          "processes": 1,
+          "privateMiB": 46.13,
+          "summedWorkingSetMiB": 99.68,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "hidden"
+    },
+    {
+      "candidate": "egui",
+      "scenario": "background-hidden",
+      "repetition": 2,
+      "profileState": "subsequent launch; no app profile",
+      "executableMiB": 11.01,
+      "status": "measured",
+      "startupMs": 44,
+      "interactiveMarkerMs": 171,
+      "samples": [
+        {
+          "second": 1.38,
+          "processes": 1,
+          "privateMiB": 45.91,
+          "summedWorkingSetMiB": 99.51,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.6,
+          "processes": 1,
+          "privateMiB": 45.91,
+          "summedWorkingSetMiB": 99.51,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.72,
+          "processes": 1,
+          "privateMiB": 45.91,
+          "summedWorkingSetMiB": 99.51,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.85,
+          "processes": 1,
+          "privateMiB": 46.21,
+          "summedWorkingSetMiB": 99.79,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 6.0,
+          "processes": 1,
+          "privateMiB": 46.21,
+          "summedWorkingSetMiB": 99.79,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 7.21,
+          "processes": 1,
+          "privateMiB": 46.21,
+          "summedWorkingSetMiB": 99.79,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 8.45,
+          "processes": 1,
+          "privateMiB": 46.21,
+          "summedWorkingSetMiB": 99.79,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 9.69,
+          "processes": 1,
+          "privateMiB": 46.21,
+          "summedWorkingSetMiB": 99.79,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 10.85,
+          "processes": 1,
+          "privateMiB": 46.21,
+          "summedWorkingSetMiB": 99.81,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "windowStateVerified": "hidden"
+    }
+  ],
+  "summary": [
+    {
+      "candidate": "baseline",
+      "scenario": "background-hidden",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 59.0,
+        "min": 43,
+        "max": 75,
+        "n": 2
+      },
+      "interactiveMarkerMs": null,
+      "privateMiB": {
+        "median": 148.68,
+        "min": 148.56,
+        "max": 148.8,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 356.88,
+        "min": 356.78,
+        "max": 356.97,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 7.0,
+        "min": 7,
+        "max": 7,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 143.32,
+        "min": 143.18,
+        "max": 143.47,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 144.75,
+        "min": 144.68,
+        "max": 144.83,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 149.2,
+        "min": 149.1,
+        "max": 149.3,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": 1.43,
+        "min": 1.36,
+        "max": 1.5,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "baseline",
+      "scenario": "minimized",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 51.5,
+        "min": 43,
+        "max": 60,
+        "n": 2
+      },
+      "interactiveMarkerMs": null,
+      "privateMiB": {
+        "median": 153.21,
+        "min": 149.98,
+        "max": 156.44,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 359.24,
+        "min": 357.2,
+        "max": 361.28,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 8.0,
+        "min": 7,
+        "max": 9,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 147.88,
+        "min": 144.64,
+        "max": 151.12,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 149.38,
+        "min": 146.27,
+        "max": 152.5,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 153.56,
+        "min": 150.41,
+        "max": 156.71,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": 1.51,
+        "min": 1.38,
+        "max": 1.63,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "baseline",
+      "scenario": "startup",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 51.5,
+        "min": 47,
+        "max": 56,
+        "n": 2
+      },
+      "interactiveMarkerMs": null,
+      "privateMiB": {
+        "median": 149.63,
+        "min": 149.08,
+        "max": 150.18,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 356.14,
+        "min": 355.93,
+        "max": 356.36,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 7.0,
+        "min": 7,
+        "max": 7,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 145.5,
+        "min": 143.75,
+        "max": 147.24,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 149.63,
+        "min": 149.08,
+        "max": 150.18,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 149.96,
+        "min": 149.7,
+        "max": 150.22,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": 4.14,
+        "min": 2.94,
+        "max": 5.33,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "egui",
+      "scenario": "background-hidden",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 50.5,
+        "min": 44,
+        "max": 57,
+        "n": 2
+      },
+      "interactiveMarkerMs": {
+        "median": 201.5,
+        "min": 171,
+        "max": 232,
+        "n": 2
+      },
+      "privateMiB": {
+        "median": 46.11,
+        "min": 46.0,
+        "max": 46.21,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 99.66,
+        "min": 99.52,
+        "max": 99.79,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 1.0,
+        "min": 1,
+        "max": 1,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 45.95,
+        "min": 45.91,
+        "max": 46.0,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 46.17,
+        "min": 46.13,
+        "max": 46.21,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 46.17,
+        "min": 46.13,
+        "max": 46.21,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": 0.22,
+        "min": 0.13,
+        "max": 0.3,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "egui",
+      "scenario": "minimized",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 50.5,
+        "min": 45,
+        "max": 56,
+        "n": 2
+      },
+      "interactiveMarkerMs": {
+        "median": 180.5,
+        "min": 177,
+        "max": 184,
+        "n": 2
+      },
+      "privateMiB": {
+        "median": 45.79,
+        "min": 45.78,
+        "max": 45.8,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 99.38,
+        "min": 99.36,
+        "max": 99.39,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 1.0,
+        "min": 1,
+        "max": 1,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 45.81,
+        "min": 45.8,
+        "max": 45.82,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 45.79,
+        "min": 45.78,
+        "max": 45.8,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 45.81,
+        "min": 45.8,
+        "max": 45.82,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": -0.02,
+        "min": -0.02,
+        "max": -0.02,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "egui",
+      "scenario": "startup",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 58.5,
+        "min": 58,
+        "max": 59,
+        "n": 2
+      },
+      "interactiveMarkerMs": {
+        "median": 189.0,
+        "min": 188,
+        "max": 190,
+        "n": 2
+      },
+      "privateMiB": {
+        "median": 45.36,
+        "min": 45.17,
+        "max": 45.54,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 98.65,
+        "min": 98.49,
+        "max": 98.81,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 1.0,
+        "min": 1,
+        "max": 1,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 45.36,
+        "min": 45.17,
+        "max": 45.54,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 45.34,
+        "min": 45.17,
+        "max": 45.52,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 45.36,
+        "min": 45.17,
+        "max": 45.54,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": -0.01,
+        "min": -0.02,
+        "max": 0.0,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "background-hidden",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 68.0,
+        "min": 58,
+        "max": 78,
+        "n": 2
+      },
+      "interactiveMarkerMs": {
+        "median": 497.0,
+        "min": 434,
+        "max": 560,
+        "n": 2
+      },
+      "privateMiB": {
+        "median": 158.72,
+        "min": 158.56,
+        "max": 158.88,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 368.71,
+        "min": 368.58,
+        "max": 368.85,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 7.0,
+        "min": 7,
+        "max": 7,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 153.19,
+        "min": 153.14,
+        "max": 153.23,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 154.91,
+        "min": 154.72,
+        "max": 155.1,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 158.92,
+        "min": 158.72,
+        "max": 159.12,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": 1.73,
+        "min": 1.58,
+        "max": 1.87,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "minimized",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 74.5,
+        "min": 57,
+        "max": 92,
+        "n": 2
+      },
+      "interactiveMarkerMs": {
+        "median": 493.0,
+        "min": 469,
+        "max": 517,
+        "n": 2
+      },
+      "privateMiB": {
+        "median": 159.03,
+        "min": 157.38,
+        "max": 160.69,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 371.53,
+        "min": 369.18,
+        "max": 373.89,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 8.0,
+        "min": 7,
+        "max": 9,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 155.53,
+        "min": 153.86,
+        "max": 157.2,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 157.07,
+        "min": 155.45,
+        "max": 158.69,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 161.33,
+        "min": 159.58,
+        "max": 163.08,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": 1.54,
+        "min": 1.49,
+        "max": 1.59,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    },
+    {
+      "candidate": "tauri",
+      "scenario": "startup",
+      "successfulRuns": 2,
+      "startupMs": {
+        "median": 60.5,
+        "min": 59,
+        "max": 62,
+        "n": 2
+      },
+      "interactiveMarkerMs": {
+        "median": 451.5,
+        "min": 449,
+        "max": 454,
+        "n": 2
+      },
+      "privateMiB": {
+        "median": 153.08,
+        "min": 151.86,
+        "max": 154.3,
+        "n": 2
+      },
+      "summedWorkingSetMiB": {
+        "median": 360.64,
+        "min": 360.07,
+        "max": 361.21,
+        "n": 2
+      },
+      "cpuCorePercent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 2
+      },
+      "processes": {
+        "median": 7.0,
+        "min": 7,
+        "max": 7,
+        "n": 2
+      },
+      "firstPrivateMiB": {
+        "median": 148.39,
+        "min": 148.0,
+        "max": 148.78,
+        "n": 2
+      },
+      "lastPrivateMiB": {
+        "median": 153.08,
+        "min": 151.86,
+        "max": 154.3,
+        "n": 2
+      },
+      "peakPrivateMiB": {
+        "median": 153.31,
+        "min": 151.97,
+        "max": 154.65,
+        "n": 2
+      },
+      "lastMinusFirstPrivateMiB": {
+        "median": 4.69,
+        "min": 3.86,
+        "max": 5.52,
+        "n": 2
+      },
+      "frameP95Ms": null,
+      "frameIntervals": null
+    }
+  ]
+}

@@ -9,6 +9,8 @@ coverage/
 playwright-report/
 test-results/
 apps/desktop/src-tauri/gen/schemas/
+experiments/ui-frameworks/tauri/gen/schemas/
+experiments/ui-frameworks/local-results/
 .venv/
 __pycache__/
 .pytest_cache/

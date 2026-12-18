@@ -1,0 +1,6 @@
+{
+  "conversations": ["Project planning", "Coding review", "Travel notes", "Local research", "Design ideas"],
+  "normal": "The local workspace is ready. This is a synthetic message with a consistent paragraph of text for the rendering workload.",
+  "rich": "**Review notes**\n\n- Check the server response.\n- Keep the client independent.\n\n```rust\nfn health() -> bool {\n    true\n}\n```",
+  "tokens": ["The ", "local ", "client ", "renders ", "this ", "synthetic ", "response ", "incrementally. "]
+}

@@ -14,6 +14,7 @@ Estado inicial: **ninguna fase implementada**. Las versiones son hitos previstos
 - [F00-03] React+TS mínimo (Vite/pnpm) cliente web de health; prueba Tauri 2 desktop en Windows/Linux cuando entorno esté disponible. Confirmar toolchains y permisos webview.
 - [F00-04] CI GitHub Actions Windows y Linux: cargo fmt/clippy/test, TS typecheck/lint/test; lockfiles, .gitignore, escaneo secrets, plantilla de config no sensible y manual dev inicial.
 - [F00-05] Preflight de recursos: reportar SO, RAM/disco y GPU si disponible sin requerir NVIDIA; no descargar modelos. Smoke test y registrar platform matrix.
+- [F00-06] Evaluate desktop UI frameworks and cross-platform strategy: screen Tauri, Slint, Iced, egui and GPUI using official evidence; build isolated comparable prototypes, measure release workloads, document trade-offs and propose an ADR. Preserve the production frontend pending owner approval. Complete this evaluation and any approved follow-up verification before the release gate.
 
 **Salida:** clon limpio compila en CI de ambos OS, /health responde, cliente muestra online/offline, no secretos ni archivos generados trackeados. Smoke local documentado. Si Tauri falla en una plataforma, mantener cliente web y documentar bloqueo antes de incorporar empaquetado. No es un chatbot aún.
 

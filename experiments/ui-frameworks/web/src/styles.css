@@ -1,0 +1,148 @@
+:root {
+  font:
+    15px system-ui,
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+main {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 14px;
+  gap: 12px;
+  background: #101923;
+  color: #e7edf5;
+}
+.light {
+  background: #f4f7fa;
+  color: #15232c;
+}
+header,
+.settings,
+form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+header {
+  border-bottom: 1px solid #718293;
+  padding-bottom: 12px;
+}
+header strong {
+  flex: 1;
+  font-size: 20px;
+}
+button,
+input {
+  font: inherit;
+  padding: 8px 12px;
+  border: 1px solid #718293;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+}
+button {
+  cursor: pointer;
+}
+button[aria-pressed="true"] {
+  background: #267a71;
+  color: white;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #8edbcf;
+}
+.layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 18px;
+}
+aside {
+  width: 180px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+h2 {
+  font-size: 18px;
+  margin: 6px 0;
+}
+.chat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.history {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  border-bottom: 1px solid #718293;
+}
+article {
+  padding: 10px 12px;
+  border-bottom: 1px solid #718293;
+  overflow: hidden;
+}
+article p {
+  margin: 6px 0;
+  line-height: 1.35;
+}
+article pre {
+  margin: 4px 0;
+  font: 13px monospace;
+  background: #263a49;
+  color: #e7edf5;
+  padding: 4px;
+}
+.hljs-keyword {
+  color: #8edbcf;
+}
+.hljs-literal {
+  color: #f0ad9c;
+}
+.hljs-title {
+  color: #d8b7ff;
+}
+article ul {
+  margin: 3px 0;
+}
+article img {
+  object-fit: contain;
+}
+.stream {
+  height: 45px;
+  overflow: auto;
+  word-break: break-word;
+}
+form input {
+  flex: 1;
+  min-width: 100px;
+}
+@media (max-width: 650px) {
+  .layout {
+    flex-direction: column;
+  }
+  aside {
+    width: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    align-items: center;
+  }
+  aside button {
+    white-space: nowrap;
+  }
+  aside h2 {
+    display: none;
+  }
+}
