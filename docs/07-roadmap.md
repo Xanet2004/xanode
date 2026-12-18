@@ -1,0 +1,230 @@
+# 07 · Roadmap de implementación por entregas
+
+Estado inicial: **ninguna fase implementada**. Las versiones son hitos previstos, no fechas o promesas. Se cierran únicamente con pruebas y documentación. Fases 0.1–0.4 proporcionan una base usable; 0.5–0.10 añaden capacidades; 0.11–0.13 completan productos; 1.0 estabiliza. Una fase se divide en tickets pequeños (una rama/PR por cambio coherente); no generar el proyecto completo en un solo prompt.
+
+**Convención:** [Fxx-nn] ticket. Cada bullet indica entrega verificable. Pruebas comunes: build/lint/test, permisos, no secretos, logs redactados, migración/rollback cuando aplique, prueba manual en hardware real cuando sea necesario. No instalar paquetes/modelos de fases futuras. Priorizar vertical slices.
+
+## v0.0.1 · Fundamentos
+
+**Resultado:** repositorio reproducible, contratos base y stub que compila, sin inferencia. Depende de nombre, repositorio y autorización del usuario.
+**Requisitos:** NF-01/10/11/12; base F-32.
+
+- [F00-01] Confirm the name and slug, public repository visibility (ADR-021), and first documentation revision; create issues for the active phase and maintain `docs/STATUS.md`. Remote repository creation and pushes require authorization.
+- [F00-02] Prototipo mínimo Rust stable/Cargo workspace (core/server), Axum /health loopback, config con defaults y rutas OS, tracing redactado. Crear fixture, test 200/errores y parada limpia; no workers.
+- [F00-03] React+TS mínimo (Vite/pnpm) cliente web de health; prueba Tauri 2 desktop en Windows/Linux cuando entorno esté disponible. Confirmar toolchains y permisos webview.
+- [F00-04] CI GitHub Actions Windows y Linux: cargo fmt/clippy/test, TS typecheck/lint/test; lockfiles, .gitignore, escaneo secrets, plantilla de config no sensible y manual dev inicial.
+- [F00-05] Preflight de recursos: reportar SO, RAM/disco y GPU si disponible sin requerir NVIDIA; no descargar modelos. Smoke test y registrar platform matrix.
+
+**Salida:** clon limpio compila en CI de ambos OS, /health responde, cliente muestra online/offline, no secretos ni archivos generados trackeados. Smoke local documentado. Si Tauri falla en una plataforma, mantener cliente web y documentar bloqueo antes de incorporar empaquetado. No es un chatbot aún.
+
+## v0.1.0 · Chatbot local
+
+**Resultado:** chat real con historial y streaming en el portátil; puede usar modelo Strata existente o Ollama sin código específico del UI.
+**Depende:** 0.0.1. F-01/02/32, NF-03/06/07/11.
+
+- [F01-01] SQLite local + migración inicial (conversation/message, workspace personal interno, settings), servicio de repositorio, IDs, estados partial/committed/cancelled. Test persistencia/restart en temp dir.
+- [F01-02] Provider trait, Mock streaming, health/capabilities/timeout/cancel; config endpoint, model id y contexto, sin credenciales hardcoded. Tests contract de chunks, fallo y cancel.
+- [F01-03] Implementar Strata OpenAI-compatible adapter; endpoint local configurable, parse SSE sin depender de una quant concreta. Probar manual con modelo que el usuario ya tiene; registrar rendimiento y si acepta tools/visión, sin activarlos.
+- [F01-04] Adapter Ollama, pruebas de proveedor simulado y smoke opcional modelo existente; selector de perfiles y fallback manual, no descarga. Error contexto excedido explica límite y no lo etiqueta VRAM.
+- [F01-05] API turn/stream/cancel, idempotencia y finalizar transacción al terminar; estado de parcial, reintento sin duplicados. Medir overhead con fixture.
+- [F01-06] UI chat (crear/abrir/eliminar controlado, streaming, stop, reintento, model picker, scroll, accesibilidad), feedback de errores y modelo desconectado.
+- [F01-07] Pruebas reales de conversación larga sintética y reinicio; budget básico de historial para no exceder contexto, sin RAG.
+
+**Salida:** 2 conversaciones persistentes tras reinicio, streaming y stop correctos, modelo offline da error claro, ningún pago/descarga automática, Mock y adapters probados (marcar hardware no disponible). Reporte de p50/p95 y tok/s reales separados de overhead. Solo chat y texto: no tools/voz/visión aún.
+
+## v0.2.0 · Servidor maestro, clientes y nodos
+
+**Resultado:** portátil como Core e inferencia; cliente remoto en Arch o navegador por VPN, sin modelo local; mínima base de worker independiente.
+**Depende:** 0.1. F-03/04/32; NF-08/10/15.
+
+- [F02-01] Authentication device pairing: código único corto/expiración, aprobación admin, token scoped y revocación; loopback por defecto, bind LAN/VPN solo explícito y TLS verificado. Negative tests token y device revoked.
+- [F02-02] Separar lifecycle cliente/Core; selector de servidor, configuración persistente, reconexión SSE/event state; cliente puro no instala Python ni pesos.
+- [F02-03] Configuración de arranque de usuario Windows/Linux (opt-in), shutdown/restart limpio, Core único. Documentar IP/hostname y uso OpenVPN; sin abrir puertos/router.
+- [F02-04] Registro worker con heartbeat/capabilities; bridge de inferencia remota autenticado para tarea completa; mock de desconexión. Aún no scheduler GPU sofisticado.
+- [F02-05] Test dos clientes simultáneos sobre misma conversación, cursor/retry/idempotencia, Core local mantiene chat con NAS/worker apagado; permisos admin vs client.
+- [F02-06] Smoke LAN y VPN entre máquinas si disponibles; medir RTT/TTFT; cliente web móvil experimental solo texto, sin prometer segundo plano.
+
+**Salida:** cliente remoto autenticado usa modelo de portátil; no accede a motores/DB directamente; token revocado bloquea; reintento no duplica; desconectar worker no rompe local. Si WOL/PC no disponible, mock y prueba local + nota: no certificar VPN hasta probar. No tensor-parallel por WAN.
+
+## v0.3.0 · Memoria selectiva e historial
+
+**Resultado:** recuperar hechos de conversaciones antiguas cuando hacen falta; conversación directa sin búsqueda innecesaria.
+**Depende:** 0.2. F-05/06, NF-05/11/12/16.
+
+- [F03-01] Esquema memory_item/source/chunk/embedding/version, edición y procedencia, resumen de historial y token budget configurable. Mock de contexto excedido y resumen.
+- [F03-02] FTS5 + prototipo sqlite-vec, adapter vector trait, E5 Small CPU ONNX worker bajo demanda (probar versión/licencia), batch/reindex. Si no cumple portabilidad, fallback exacto/FTS con ADR.
+- [F03-03] Memory.search híbrida scope-first, top-k/umbral/tokens, limitador, IDs y fuentes; consulta explícita y heurística para proveedor sin tools. No clasificador adicional siempre activo.
+- [F03-04] Extracción de candidatos diferida (job local simple), dedup/corrección/invalidación, consentimiento y UI recuerdos (buscar/ver/editar/fijar); no convertir hipótesis en hecho.
+- [F03-05] Corpus de evaluación sintético es/en con preguntas directas, antiguas, ambiguas, fechas, versión corregida, desconocidas y separadas. Medir recall@5, llamadas evitadas, latencia, calidad, contexto.
+- [F03-06] Diagnóstico local de “buscó / no buscó” sin contenido sensible global; probar conversación larga y errores de contexto.
+
+**Salida:** memoria persiste, muestra procedencia, recuerda hecho etiquetado y su corrección; suite sin fugas/saludos innecesarios, fixture de contexto no desborda; publicar resultados respecto a objetivos de doc 03. No archivar a NAS aún salvo backup manual seguro.
+
+## v0.4.0 · Workspaces, NAS y recuperación
+
+**Resultado:** ámbitos independientes, archivo de blobs y copias seguras al DS925+, cache/local-first, restauración.
+**Depende:** 0.3. F-07/08/34/27 base; NF-08/09/10/11.
+
+- [F04-01] Workspace CRUD/policy, filtros obligatorios de DB, FTS y vector; grants cross-workspace selectivos y revocables; pruebas de memoria/búsqueda cruzada. Sin abrir vault hasta cifrado verificado.
+- [F04-02] Object store local por hash/ID + manifest, cuotas, cache LRU, referencias; navegar artefactos autorizados.
+- [F04-03] Adapter NAS (share seguro configurado), transferencia temporal, checksum, state pending/verified, reintentos, reconstruir cache, job de archive configurable (diario), no borrar copia pendiente.
+- [F04-04] Snapshot SQLite coherente, export/import neutral, rotación, restore en directorio limpio; no DB activa en share. Cifrado de backups sensibles, no tokens.
+- [F04-05] Pruebas desconexión VPN/NAS, corrupción de blob, espacio bajo, descarga bajo demanda, reinicio durante subida, recuperación de snapshot y tombstone/purga.
+- [F04-06] Base de vault aislado (prototipo cifrado/clave, migración/backup y pruebas de fuga) sin personajes aún; si cifrado no se verifica, desactivar función. Revisar UI no mostrar espacios bloqueados.
+
+**Salida:** zero cross-scope fixtures, archivar/leer objeto verificado, no borrar cuando NAS falla, restaurar DB y artefactos en env limpio. Indicar cuota/espacio. NAS no ejecuta servicios de inferencia. Requisito de privacidad completo se cierra 0.11.
+
+## v0.5.0 · Visión y adjuntos
+
+**Resultado:** preguntas sobre imágenes proporcionadas con proveedor compatible.
+**Depende:** 0.4. F-09, NF-07/10/16.
+
+- [F05-01] Upload/preview de imagen, comprobación MIME/dimensiones/tamaño, metadata stripping según configuración, artefactos scoped y lifecycle.
+- [F05-02] Adapter capacidad visión (Strata configurado vision on **si viable** o worker independiente), profile por modalidad, mock y fixtures; modelos sin visión rechazan correctamente.
+- [F05-03] Pipeline resize/encode y presupuesto de VRAM/contexto, UI adjuntar/cancelar/estado; referencias de imagen por ID, no repetir base64 en eventos ni en prompts innecesarios.
+- [F05-04] Evaluar imágenes sintéticas (objeto/texto sencillo, ambigüedad, imagen borrosa), respuesta con incertidumbre, prueba de acceso cruzado, captura de desktop queda opcional y con permiso.
+- [F05-05] Probar en hardware objetivo o documentar incompatibilidad/fallback. No bajar otro modelo sin decisión.
+
+**Salida:** al menos un perfil compatible interpreta fixture de forma comprobable y puede rechazar capacidades ausentes; archivos grandes o falsos se bloquean; metadata y storage protegidos. No ComfyUI aún.
+
+## v0.6.0 · Herramientas, permisos y Device Agent
+
+**Resultado:** controlar archivos y comandos concretos en equipo autorizado con diff, confirmación y auditoría.
+**Depende:** 0.5. F-10/11, NF-10/12/15.
+
+- [F06-01] Tool registry JSON schemas + policy engine deny-by-default; scopes por workspace/device/root, expiry, grants, audit y preview. Confirmación ligada a hash y versión, negative tests.
+- [F06-02] Device Agent local/remote básico; pair role, roots permitidas, token por operación; list/read/search con canonicalización, symlink/junction/traversal. Fixtures fuera de root no accesibles.
+- [F06-03] Proponer y aplicar patch/crear con hash previo, diff, atomic write cuando posible, backup/rollback y confirmación de overwrite/delete. No repetir escritura incierta.
+- [F06-04] Terminal approved argv/cwd, timeout, output truncado, entorno limitado, sin admin; allowlist y sandbox por plataforma; herramienta no implementada no se anuncia.
+- [F06-05] Provider tools/JSON testado o modo confirmación manual; máximo rondas, cancelación, tool output no confiable; UI approvals y deny.
+- [F06-06] Prototipo de control GUI autorizado en Windows y Linux (Wayland portals; fallback no disponible). Solo acciones con consentimiento visible; no garantizar control global si SO lo impide.
+
+**Salida:** patch fixture solo tras aprobación, rechazo mantiene bytes, permisos expiran y no se reutilizan con cambios, log sin secretos, lectura fuera bloqueada, comando permitido termina/timeout. GUI es S y puede quedar pendiente con nota. Ninguna acción destructiva sobre datos reales.
+
+## v0.7.0 · Modo proyectos/programador
+
+**Resultado:** asistente de código que retoma un repo, entiende arquitectura contextual y modifica/testea con permiso.
+**Depende:** 0.6 y memoria. F-12/13; NF-10/16.
+
+- [F07-01] Proyecto workspace con roots/device, repo branch/commit, tareas, decisiones, AGENTS.md propio; UI selector proyecto y estado.
+- [F07-02] Tree/search ripgrep/FTS + índice incremental code/docs por hash; ignore secretos y binarios; lectura rangos/símbolos; fuente file+commit/working tree.
+- [F07-03] Flujo issue→plan→diff→test→resultado; tool broker, test/formatter sandbox, no sobrescribir user changes; Git status/diff, commit opcional con autorización.
+- [F07-04] Evaluar OpenCode como adapter aislado (probar con modelo local que siga tools); si no permite policy gate, mantener herramientas propias, agente externo solo en sandbox/fixture. Comparar OpenHands solo si aporta valor.
+- [F07-05] Eval en repo sintético: bug, archivo no relevante, test fails/passes, cambio usuario concurrente, repos distintos/metadatos, proyecto recordado tras reinicio.
+- [F07-06] UI tarea/panel diff/test output/recordar decisiones; grant opcional de disponibilidad personal (no vault).
+
+**Salida:** una tarea de código realista sobre fixture, diff revisado, test ejecutado y resultado verdadero, proyecto recuperable tras reinicio y no acceso a otro repo. No publicar/push automático.
+
+## v0.8.0 · Llamada y voces
+
+**Resultado:** conversación hablada streaming con interrupción y voces elegibles sin API de pago obligatoria.
+**Depende:** 0.2/0.3/0.6 para scopes. F-14/15; NF-04/05/06/07.
+
+- [F08-01] PoC audio local desde cliente (mic permiso, sample rate/resampling, jitter buffers) y transporte WebRTC/Opus, fallback acotado; comprobar Windows/Linux realmente.
+- [F08-02] Worker STT Faster Whisper CPU INT8, transcripción parcial/ventanas, Silero VAD y Pipecat Smart Turn; fixtures es/en, silencios y ruido. PTT fallback.
+- [F08-03] Conectar turn aggregator a chat streaming con perfil breve, sentence chunking y TTS Kokoro CPU. Voice picker/preview, velocidad y volumen; alternativa Piper si necesario.
+- [F08-04] Barge-in: stop reproductor, cancelar upstream, drop old frames, reconciliar historial, eco. UI mute/hangup y estado listening/thinking/speaking.
+- [F08-05] Integrar scopes y persistencia de transcripción opt-config, ausencia de audio bruto por defecto; desconexión y cierre sesión liberan mic.
+- [F08-06] Benchmark caliente/frío en hardware (primer audio, turn end, p50/p95, CPU, RSS, interrupción), test 10+ turnos y pausas, registrar fallos y alternativas.
+
+**Salida:** llamada breve real con voz local, interrupción funcional, permiso denegado manejado, sin grabaciones residuales, métrica publicada. Objetivo 0.5–2 s aspiracional; si no se alcanza, registrar bottleneck/perfil y decisión antes de declarar calidad. No ambient automático aún.
+
+## v0.9.0 · Audio contextual e iniciativa
+
+**Resultado:** sonidos como contexto y comentarios oportunos opcionales, sin interrumpir constantemente.
+**Depende:** 0.8. F-16/17/33.
+
+- [F09-01] PoC YAMNet CPU para clips etiquetados, catálogo clases realmente disponibles, threshold/smoothing, precisión/confusión (respirar vs ruido).
+- [F09-02] Event bus audio con timestamp/confidence/TTL, dedupe y límites; no generar tokens por cada frame. Distinguir audio ambiental de habla y del TTS propio.
+- [F09-03] Policy iniciativa por workspace: off, context-only, proactive; cooldown, budget, quiet/mute y prioridad a habla; test tormenta de clicks.
+- [F09-04] UI ajustes y diagnóstico agregados sin audio bruto; evaluar clips grabados con consentimiento, falsa detección y latencia coexistiendo con STT.
+- [F09-05] Confirmar comportamiento sin modelo disponible, cancel y sin acceso privado cruzado.
+
+**Salida:** reconocer clases seleccionadas con incertidumbre y pruebas, contexto relevante llega al turno, no comentarios repetidos en ráfaga, desactivado se detiene. No afirmar emociones/identidad por sonido.
+
+## v0.10.0 · ComfyUI y gestor de recursos
+
+**Resultado:** imágenes desde chat y trabajos en GPU local/remota, vídeos si workflows/hardware compatibles.
+**Depende:** 0.4/0.5/0.6/0.2. F-18/19/20/32, NF-07/15.
+
+- [F10-01] Cola durable job/attempt, idempotencia, progress/cancel/reconcile, heartbeat recursos, scheduler prioridad y reserva GPU single-heavy; mock de crash/unknown.
+- [F10-02] Adapter lifecycle de Strata/Ollama, detectar VRAM real, unload/stop/reload allowlisted, preservar turno/contexto, no matar proceso ajeno. Probar fallback sin GPU.
+- [F10-03] ComfyUI local existente: catalogar workflows/modelos/nodos y metadata; adapter /prompt + WS, history/results, /free si soportado, sandbox perfiles. Workflow fixture pequeño aprobado.
+- [F10-04] Asistente media selecciona template, completa schema parámetros, muestra estimates, ejecuta bajo permiso, archiva output/hash/seed y referencias.
+- [F10-05] Borrador de workflow nuevo con nodos permitidos, validación y prueba pequeña, no instalar/download automático.
+- [F10-06] Test con conversación → generar → recuperar chat, error OOM/timeouts, GPU ocupada, cancel, caída worker, duplicado y NAS inconexo. Validar RTX 5050 y opcional GTX 1660; vídeo únicamente si workflow cabe, no descargar modelos nuevos sin autorización.
+- [F10-07] UI cola/nodos/VRAM, selección worker, progreso, pausa/cancel, prioridad llamada y configuración de fallback.
+
+**Salida:** una imagen local con workflow existente aprobado, progreso y resultado archivado, sin co-residencia peligrosa, regreso a conversación, recuperación fallo. Vídeo muestra compatibilidad/limitación y no promete generación si hardware insuficiente.
+
+## v0.11.0 · Modo privado de ficción
+
+**Resultado:** simulador de historias persistente, voces por personaje e imágenes opcionales; vault aislado.
+**Depende:** 0.4/0.8/0.9/0.10. F-21/22/33/34.
+
+- [F11-01] Completar DB/índice/assets privados cifrados con gestión clave, PIN/lock/auto-lock, restore vault, caché/log/notif separados; threat model y test acceso fuera.
+- [F11-02] Character sheet, world/event/state, relaciones/ropa/ubicación ficticia, conocimientos por actor, canon vs rumor y edición/retcon. Fixtures de dos personajes.
+- [F11-03] Orquestador escena (narrador opcional, turnos individuales/grupo, iniciativa limitada), contexto filtrado por personaje; memoria episódica y structured state. Estilo y límites configurables.
+- [F11-04] Voz por personaje/perfil, adjuntar imagen, render escena opcional (programación y presupuesto), archivo privado y prioridad de llamada.
+- [F11-05] UI acceso discreto/PIN, no modo en historial general, desactivar voz/ambient/iniciativa/media, salida rápida a pantalla normal sin prometer ocultación perfecta.
+- [F11-06] Test historia continúa tras restart y retcon, personaje B desconoce secreto A, ningún índice/push/búsqueda fuera filtra actividad, prohibición conectores externos por default.
+
+**Salida:** historia persistente coherente, prueba aislamiento/lock/backup, toggles, voz y media según workers. Si vault no supera seguridad, la fase no se publica.
+
+## v0.12.0 · Asistente, integraciones y automatizaciones
+
+**Resultado:** asistente proactivo con tareas, agenda, consultas autorizadas, avisos útiles y fuentes.
+**Depende:** 0.4/0.6/0.7. F-23/24/25 parcial/33.
+
+- [F12-01] Scheduler durable + outbox, one-shot/recurrent, TZ, next_run, dedupe/idempotencia, retries, quiet hours, snooze, catch-up sin inundar; no LLM idle.
+- [F12-02] UI bandeja, tareas, prioridad, intereses, horarios y “motivo”; aviso in-app, offline explicito.
+- [F12-03] OAuth Google: scopes mínimos, secure store, revocación; mocks, Gmail read-only search/incremental, Calendar list, Drive opt-in. Confirmación precisa para enviar/modificar. Probar con cuenta de prueba consentida, nunca cuenta real en CI.
+- [F12-04] Fuente web/RSS/API permitida con fecha/URL, cuotas, intervalos y dedupe; summarization solo ante novedad/perfil; no almacenar todo Internet. Permitir consulta manual.
+- [F12-05] Automatizaciones de ejemplo (evento próximo, email importante, tarea de interés, resumen diario); no acciones externas sin aprobación. Test horario/Doze futuro, cambios de hora y apagado/reinicio.
+- [F12-06] Diseño/piloto de importación Timeline si datos exportables disponibles; de no serlo, registrar limitación; sin seguimiento de ubicación sin opt-in. No depender de WhatsApp/Telegram.
+
+**Salida:** recordatorio sobrevive restart y no se duplica, evento próximo visible, conector read-only autorizado y revocable demostrado (mocks siempre, prueba real solo autorizada), sin alertas privadas ni correo enviado sin permiso. Apagado Core explícitamente limita novedades.
+
+## v0.13.0 · Android y notificaciones
+
+**Resultado:** chat y llamadas en Android por conexión segura, bandeja y push, recordatorios ya sincronizados.
+**Depende:** 0.2/0.8/0.12. F-26; NF-01/08/10/13.
+
+- [F13-01] Tauri 2 build Android, revisar SDK/webview/permisos, UI responsive y reusar tipos/UI. PoC login/emparejamiento.
+- [F13-02] Chat SSE/reconexión/estado offline/cache mínimo, adjuntar desde picker/cámara con permiso; servidor remoto por VPN.
+- [F13-03] Voz WebRTC, audio focus/background solo en llamada iniciada y permitido por SO, mute/hangup; screen lock y permisos; fallback PTT.
+- [F13-04] FCM opt-in mediante plugin/Kotlin, token vinculado a device, payload opaco y backend sender, notifs in-app/directas; sin contenido privado. Programar recordatorios locales aceptados, gestionar Doze/permiso notificación.
+- [F13-05] Revocar dispositivo + cache purge/bloqueo, prueba WiFi/4G/VPN caída, app en background/locked, notificación genérica, Core apagado, expiración token.
+- [F13-06] Empaquetar APK de prueba firmado con clave privada fuera de Git, manual instalación/actualización y rollback.
+
+**Salida:** prueba en teléfono Android real, chat remoto y llamada autorizada, aviso llega con pantalla bloqueada según sistema, evento ya sincronizado offline probado, revocación bloquea. Si FCM no activado, mostrar alternativa in-app y limitación; no asegurar avisos en cada dispositivo sin prueba.
+
+## v1.0.0 · Estabilización y migración
+
+**Resultado:** producto personal completo, reproducible, administrable y restaurable.
+**Depende:** todas las fases M. F-27/32/34; todos NF.
+
+- [F14-01] Inventario de requisitos M con evidencia/tests y gaps; resolver fallos de seguridad, corrupción, memoria, crashes y UX bloqueo.
+- [F14-02] Benchmark hardware de referencia local/remoto, RAM/VRAM/CPU/latencia, modelo quality/tool eval; optimizar bottlenecks medidos, no prometer velocidad por modelo.
+- [F14-03] Ensayo backup/restore de todo (vault incluido), cambio Core Windows→Linux, escritor único, token revocation, provider paths y rollback. Probar pérdida NAS/worker.
+- [F14-04] Instaladores/arranque, actualización, migraciones y downgrade policy; AB/fixtures anteriores, guía administración/dispositivo, troubleshooting, registro licencias y versiones.
+- [F14-05] Revisión externa o independiente de scopes, tool permissions, log/no secretos, OSS/licenses, accesibilidad, pruebas E2E y matriz Windows/Linux/Android.
+- [F14-06] Changelog, tag v1.0.0 solo tras gate, release privado si autorizado, plan mantenimiento y extensión.
+
+**Salida:** checklist README/producto muestra tests reales para requisitos M; restore y migración demostrados, aislamiento verificado y ningún blocker sin resolver. Si alguna plataforma o requisito M sigue sin prueba, publicar prerelease/notas de limitación, no certificar 1.0.
+
+## v1.x · Extensiones futuras (no dependencias de v1)
+
+- [FX-01] SDK interno de módulos estabilizado + manifest/scopes/versiones; módulo demo fixture con registro y actualización.
+- [FX-02] Fitness: CRUD sesiones, unidades, rutina/objetivos configurables, progreso y propuestas con confirmación; notas privadas. Test registrar/recuperar último ejercicio, export, permisos y no mezclar con otros modos.
+- [FX-03] Home Assistant/MQTT: leer estados autorizados, acciones no críticas con permisos, simulador de sensores, dedupe y outage. No actuadores sensibles en automático.
+- [FX-04] Object Finder: Frigate/visión en nodo compute dedicado, última observación (timestamp/cámara/zone/confidence/ref), control de privacidad/retención, etiquetas opcionales. Test con objetos y clips consentidos, no confundir última vista con ubicación actual.
+- [FX-05] Adaptador juegos: contrato de telemetría y eventos, NPC ficticios reactivos con contexto/ropa, permisos y cooldown. Solo juegos propios o mods permitidos, no replicar activos.
+- [FX-06] Re-evaluar pgvector, búsqueda ANN, almacenamiento a escala, múltiples usuarios y gateway siempre encendido solo con métricas y necesidad. No asumir NAS como compute.
+- [FX-07] Modelos voz/visión más avanzados, GPU nueva, workflows de vídeo pesados, idiomas y mayor offline; introducir por perfiles/capabilities sin migrar recuerdos.
+
+## Gestión de tickets y cambios
+
+- Por ticket: objetivo → plan breve → commit pequeño → tests → diff/review → STATUS → siguiente; rama feature con scope. Dependencias comprobadas antes de iniciar.
+- Criterio de aceptación debe ser reproducible (comando, fixture, comportamiento) y indicar prueba no ejecutada. Cambios en requisitos/arquitectura con ADR, no improvisación.
+- Si una fase se alarga por riesgo, dividir en versión prerelease o tickets con feature flag; no activar funciones incompletas por defecto. Los módulos futuros no bloquean MVP.

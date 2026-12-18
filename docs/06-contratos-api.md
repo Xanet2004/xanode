@@ -1,0 +1,131 @@
+# 06 · Contratos técnicos preliminares
+
+Propuesta versionada para implementar de forma incremental, no API existente. JSON UTF-8, ids opacos, fechas RFC3339/UTC, scopes por workspace; OpenAPI para REST y schemas de eventos/herramientas. No resolver endpoints futuros en fase 0.1. Cada contrato se ajusta con tests y documenta breaking changes mediante ADR.
+
+## REST /v1 (por versiones)
+
+| Método/ruta | Alcance | Fase |
+|---|---|---|
+| GET /v1/health | estado mínimo sin secretos; detalles admin | 0.0 |
+| GET /v1/capabilities | protocolos/versión/módulos | 0.1 |
+| GET /v1/providers, /v1/models | estado/perfiles efectivos | 0.1 |
+| POST /v1/conversations | crear conversación en workspace | 0.1 |
+| GET /v1/conversations/{id}/messages | cursor/paginación | 0.1 |
+| POST /v1/conversations/{id}/turns | idempotency key, mensaje, perfil, adjuntos | 0.1 |
+| GET /v1/turns/{id}/stream | SSE desde cursor o estado final | 0.1 |
+| POST /v1/turns/{id}/cancel | detener generación/reproducción | 0.1 |
+| POST /v1/pair/start, /v1/pair/finish | admin inicia código, nuevo device finish | 0.2 |
+| POST /v1/devices/{id}/revoke | revocar | 0.2 |
+| GET /v1/workers | estado/capabilities/last_seen | 0.2 |
+| GET /v1/workspaces | solo autorizados/desbloqueados | 0.4 |
+| POST /v1/memory/search | consulta explícita filtrada | 0.3 |
+| PATCH /v1/memory/{id} | corregir/invalidar/fijar con procedencia | 0.3 |
+| DELETE /v1/memory/{id} | purga controlada | 0.4 |
+| POST /v1/artifacts | upload autorizado, límites/mime/hash | 0.5 |
+| GET /v1/artifacts/{id} | download autorizado, range opcional | 0.5 |
+| GET /v1/tool-requests/{id} | preview y estado | 0.6 |
+| POST /v1/tool-requests/{id}/decision | approve/deny + nonce + hash | 0.6 |
+| POST /v1/jobs, GET /v1/jobs/{id} | crear trabajo permitido/estado | 0.10 |
+| POST /v1/jobs/{id}/cancel | cancelar best-effort | 0.10 |
+| POST /v1/calls, POST /v1/calls/{id}/end | señalización, perfiles/consentimiento | 0.8 |
+| GET /v1/tasks, POST /v1/tasks | planificaciones, confirmación | 0.12 |
+| GET /v1/notifications, POST /v1/notifications/{id}/ack | bandeja, read/snooze | 0.12 |
+| GET /v1/events | WS auth + cursor/reconnect | 0.2+ |
+
+El endpoint turn devuelve id+status; cliente abre SSE autenticado. Si EventSource no admite header auth, usar fetch streaming o cookie segura con protección CSRF, no tokens en query strings. Streaming se reanuda por cursor/estado y no requiere recrear turno. Modelo/worker no accesibles directamente desde cliente.
+
+### Ejemplo de nuevo turno
+
+```json
+{
+  "client_message_id": "uuid",
+  "workspace_id": "ws-personal",
+  "text": "¿Qué habíamos decidido sobre la base de datos?",
+  "profile_id": "chat-default",
+  "artifact_ids": [],
+  "options": {
+    "memory": "auto",
+    "tools": "approved",
+    "voice": false
+  }
+}
+```
+
+Los campos de options solo pueden reducir permisos o seleccionar perfiles ya concedidos. Core resuelve identity y scope del token (no confía en user_id del body). Validar texto, tamaño, modelo y contexto. Usar códigos HTTP coherentes: 400 schema, 401 auth, 403 permiso, 404 recurso no visible, 409 conflicto/version, 413 tamaño, 429 cuota, 503 modelo/nodo no disponible, 504 timeout. Respuesta normalizada `code`, `message` segura, `request_id`, `retryable`, `details` redactados. No devolver stderr, rutas privadas, credenciales o prompts sin autorización específica.
+
+## Eventos y streaming
+
+Envelope común JSON:
+
+```json
+{
+  "schema_version": 1,
+  "event_id": "uuid",
+  "sequence": 21,
+  "type": "turn.delta",
+  "created_at": "2026-12-18T18:00:00Z",
+  "workspace_id": "opaque",
+  "correlation_id": "turn-or-job-id",
+  "payload": {"text": "Propusimos"}
+}
+```
+
+Tipos iniciales: turn.started/delta/completed/cancelled/failed; tool.proposed/approval_required/approved/denied/finished/failed; worker.available/unavailable; job.queued/progress/finished/failed; memory.updated; notification.created/ack; call.start/speech_started/turn_finished/interrupted/end; archive.failed/complete. Eventos sensibles solo suscripción autorizada, privada excluida de canal general. Secuencia por stream, dedupe por event_id, cursor durable donde corresponda; delta de streaming efímero puede reconstruirse desde mensaje parcial/estado final, no persistir cada token. Cola limitada, indicar gap y recargar estado.
+
+## Interfaces del proveedor y workers
+
+Pseudocódigo conceptual (no Rust definitivo):
+
+```text
+InferenceProvider:
+  capabilities(profile) -> CapabilitySet
+  stream(request, cancellation) -> Stream<ProviderEvent>
+  health() -> Health
+  unload(profile) -> Result (optional; report unsupported)
+
+CapabilitySet:
+  model_id, max_context_tokens?, tokenizer?,
+  text, image, tools, structured_output, streaming, cancel, unload,
+  supported_effort, health, hardware_profile
+
+Worker:
+  register(capabilities, resources) -> worker_id + credential
+  heartbeat(version, resources, active_jobs)
+  accept_job(id, type, input_refs, scoped_token, deadline)
+  progress(id, stage, status, metrics)
+  result(id, artifact_refs, metadata, checksum)
+  cancel(id) best_effort
+```
+
+Registrar capabilities verificadas y versiones. Si desconexión, lease expire → unknown y reconciliar antes de repetir efectos. Heartbeat sin datos privados; no retransmitir secretos en indicadores. Jobs persistidos por Core, worker nunca escribe SQLite del maestro. Start/stop de proveedor con allowlist de ejecutables/perfiles; no concatenar comandos del LLM.
+
+## Contrato de herramienta y seguridad
+
+```json
+{
+  "id": "files.apply_patch",
+  "version": 1,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "file_id": {"type": "string"},
+      "expected_hash": {"type": "string"},
+      "patch": {"type": "string"}
+    },
+    "required": ["file_id", "expected_hash", "patch"],
+    "additionalProperties": false
+  },
+  "side_effect": "write",
+  "scope": "project.files.write",
+  "confirmation": "policy",
+  "max_duration_ms": 10000
+}
+```
+
+Request runtime añade workspace, target_device, caller, correlation_id, expiry, idempotency. Output tipado con status, refs, summary, error_code y duración, contenido externo como dato no confiable. Core valida, evalúa policy, muestra diff, espera confirmación si procede, ejecuta broker/agent, registra resultado y se lo devuelve al LLM. Ningún mensaje inventa éxito. Tools no disponibles se omiten del prompt.
+
+Herramientas iniciales: memory.search/lookup/save_candidate, files.list/read/search/propose_patch/apply_patch, terminal.run_approved, project.status, vision.describe, media.workflow.search/generate, calendar.list, mail.search, task.create, notify.schedule. El LLM nunca recibe una herramienta SQL arbitraria ni shell irrestricta. MCP adapters registran schemas y scopes dentro del mismo policy gate. Los conectores no confiables no tienen acceso cruzado.
+
+## API de módulos y compatibilidad
+
+Manifest declarado: module_id, version, min_core_version, dependency_ids, data_scope, tool_ids+schemas, consumed/emitted events, UI routes, migrations, required_credentials, resources. Registrar explícitamente en v1. Versionado SemVer 0.x permite cambios documentados; clientes detectan incompatibilidad y muestran “actualizar Core/cliente” sin corromper datos. Schema migration independiente del número de versión de app. Usar generación de tipos TS desde contrato o tests de equivalencia; evitar duplicar definiciones manuales. Fixture de compatibilidad para cliente anterior y secrets nunca serializados.

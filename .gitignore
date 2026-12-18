@@ -1,0 +1,55 @@
+# Dependencies and build output
+node_modules/
+.pnpm-store/
+target/
+dist/
+build/
+*.tsbuildinfo
+coverage/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+# Private configuration and runtime artifacts
+.env
+.env.*
+!.env.example
+*.local
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+# Models and user data (keep production data outside the repository)
+data/
+storage/
+backups/
+cache/
+models/
+outputs/
+recordings/
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.ckpt
+# Tools and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+@eaDir/
+\#recycle/

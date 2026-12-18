@@ -1,0 +1,83 @@
+# 09 · Decisiones arquitectónicas (ADR) y riesgos vivos
+
+ADRs propuestas/aceptadas para plan inicial, todas pendientes de prueba donde se indique. Si la implementación contradice una decisión, añadir ADR numerada con evidencia y alternativas; no editar silenciosamente la historia.
+
+| ADR | Decisión | Razón | Coste / cuándo reconsiderar |
+|---|---|---|---|
+| 001 | Local-first, Core único + cliente + worker + device agent | Distribuir uso sin sumar VRAM por VPN, datos bajo control | No HA activo-activo; reconsiderar servidor siempre encendido al ampliar |
+| 002 | Rust Core, React/TS y Tauri 2 | bajo overhead, portabilidad, experiencia previa React | validar webview/audio/Android; si bloquea móvil, cliente Kotlin dedicado con misma API |
+| 003 | Python workers solo especializados | ecosistema STT/TTS/visión y reuso ComfyUI | memoria de procesos y empaquetado; medir, spawn bajo demanda |
+| 004 | Monolito modular inicial | evita microservicios, Kafka/Redis/K8s y sobrecarga | extraer servicio solo por aislamiento/carga medidos |
+| 005 | Provider-agnostic, Strata/Ollama primero | modelos reemplazables, API compatible con matices | tests de capacidades por modelo; llama.cpp opcional |
+| 006 | SQLite+FTS5+sqlite-vec local | una autoridad, fácil offline, índice pequeño | sqlite-vec pre-v1; fijar versión y fallback; Postgres+pgvector si métricas justifican |
+| 007 | NAS cold objects/snapshots, nunca DB activa | baja latencia, seguridad de datos, no depender VPN | checksum/backup/restauración y caché; no compute en NAS |
+| 008 | RAG selectivo, scopes y presupuesto | no buscar en vano, contexto acotado | modelo puede no recordar: búsqueda explícita y eval; no router adicional por turno |
+| 009 | Vault físico e índices separados | privacidad de ficción + evitar contaminación | cifrado complejo, recuperación clave, no publicar hasta probar |
+| 010 | Tool policy fuera del modelo | seguridad de archivos/servicios/hosts | UX confirmaciones; grants temporales, diff, fail closed |
+| 011 | Pipeline voz cascada local | controlar CPU/GPU, interrupciones y voces | latencia/expresividad inferiores a audio end-to-end posibles; medir y sustituir |
+| 012 | Ambient eventos discretos no raw | coste, privacidad, iniciativa controlada | clasificaciones imperfectas, opt-in y confianza |
+| 013 | GPU single-heavy scheduler | 8 GB VRAM/16 GB RAM y ComfyUI | reload lento; fallback opcional/worker remoto, no garantía simultánea |
+| 014 | REST+SSE+WS, WebRTC voz | simple en texto, full duplex para audio | compatibilidad webviews/TLS/NAT, PoC de transporte |
+| 015 | Scheduler durable en Core, FCM opt-in | no LLM idle, móvil nativo, no Telegram obligatorio | Core apagado no notifica novedades; recordatorios locales, privacidad y restricciones Android |
+| 016 | Extensiones por manifest/scopes | módulos futuros sin rediseñar Core | v1 sin plugins no confiables dinámicos |
+| 017 | Git monorepo + tags y ramas cortas | continuidad Codex, PR pequeñas, reproducibilidad | solo crear directorios cuando haya código; no secrets |
+| 018 | No cloud/pago obligatorio | autonomía y costes controlados | conectores externos opcionales con licencias/quotas/consentimiento |
+| 019 | Cliente sin modelos, Core migrable | cambiar Windows/Linux, teléfono ligero | escritor único y snapshots; migración ensayada |
+| 020 | Codex principal, OpenHands/Langflow opcionales | evitar herramientas redundantes/recursos | evaluar experimentos aislados cuando haya tarea |
+
+## ADR-021 — Public repository and consistent commit conventions
+
+- Date: 2026-12-18.
+- Status: Accepted by the project owner.
+- Context: The initial plan assumed a private GitHub repository. The owner confirmed that the existing `xanode` repository should remain public and authorized the first local documentation commit and creation of the v0.0.1 issues. The owner also requested consistent English commit messages.
+- Decision: Use a public repository and Conventional Commits (`type(scope): description`, with an optional scope). Write commit messages, issue content and new technical documentation in English. Use neutral project-focused messages without authorship or tool attribution footers. Retain the current no-license decision until a distribution license is explicitly selected. Repository publication and release authorization remain separate decisions.
+- Consequences: Public issues, tracked files and Git history must be suitable for public disclosure. Keep credentials, personal information, private workspace data, active databases, models and generated runtime artifacts outside version control. Preserve the existing runtime network and privacy requirements. Pushes and releases continue to require owner authorization. The current task changes no runtime architecture.
+- Validation: Verify the remote visibility through GitHub, review the staged baseline for sensitive material, verify the phase issues and initial local commit, and retain the evidence in `docs/STATUS.md`.
+- Affected documents: `AGENTS.md`, `README.md`, `docs/07-roadmap.md`, `docs/08-desarrollo-calidad.md`, and `docs/STATUS.md`.
+
+## Registro de riesgos prioritarios
+
+| ID | Riesgo | Probabilidad / impacto inicial cualitativo | Mitigación y fase de comprobación |
+|---|---|---|---|
+| R-01 | LLM cuantizado repite/olvida y tool JSON no fiable | alta / alta | eval 0.1, 0.3, 0.6; capacidades y perfiles, fallback heurístico/manual |
+| R-02 | Contexto sobre límite o prefill lento | alta / alta | budget/tokenizer, resúmenes y selección, 0.1/0.3 |
+| R-03 | VRAM/RAM insuficiente para coexistencia | alta / alta | single-heavy, medir, liberar/reload, 0.5/0.8/0.10 |
+| R-04 | GTX 1660/Strata no compatible | posible / media | verificar engine actual; Ollama/llama.cpp/worker alterno; portátil local no depende |
+| R-05 | VPN/WOL y NAS inaccesibles | alta / media | local DB, caché y retry, no perder turno, 0.2/0.4 |
+| R-06 | Fallos de cifrado o fuga de memoria privada | posible / crítica | separación física + tests deny, 0.4/0.11 bloqueante |
+| R-07 | Prompt injection o tool destructiva | alta / crítica | policy/diff/confirmación/sandbox, 0.6 |
+| R-08 | Corrupción por sincronizar DB viva | posible / crítica | snapshots consistentes y sin SMB DB directa, pruebas restore 0.4 |
+| R-09 | Tauri Android/audio WebView/Wayland no compatible | posible / alta | PoCs 0.0/0.8/0.13, cliente web/Kotlin separado si necesario |
+| R-10 | Voz lenta por CPU ocupada / interrupción deficiente | alta / alta | pipeline streaming, perfiles, benchmark, PTT 0.8 |
+| R-11 | Sonidos falsos o proactividad molesta | alta / media | umbrales, cooldown, opt-in, expiración 0.9 |
+| R-12 | ComfyUI custom nodes/modelos incompatibles o inseguros | posible / alta | catálogo, pin/allowlist/consentimiento, 0.10 |
+| R-13 | OAuth/push Google/FCM límites o permisos cambiantes | posible / media | APIs oficiales, polling incremental, scopes y opt-in 0.12/0.13 |
+| R-14 | Core apagado, avisos no llegan | alta / media | recordatorios locales y estado última sync, no inferir nuevas tareas |
+| R-15 | Demasiada arquitectura antes de MVP | alta / alta | vertical slices, un ticket, no dependencia futura, status |
+| R-16 | Licencias voz/modelos o datos externos impiden uso | posible / alta | revisión de cada licencia/peso y consentimiento, no distribuir assets sin permiso |
+| R-17 | Retención de backups contradice borrado | posible / alta | policy retención, tombstones, informar purga diferida 0.4 |
+| R-18 | Uso exagerado de tokens Codex o dependencia agente | posible / media | docs compactas, Sol por defecto, fixtures y review acotada |
+| R-19 | Cámara futura no identifica objeto pequeño | alta / media | última observación + confianza/evidencia, etiquetas, no prometer verdad actual |
+| R-20 | Name/slug ocupado o marca existente | posible / baja | confirmar disponibilidad antes de publicar; provisional editable |
+
+## Preguntas abiertas por puerta de decisión
+
+- **0.0.1:** project name and slug, repository owner, minimum toolchain, browser/Tauri desktop and initial licensing decision (see ADR-021).
+- **0.1.0:** endpoint/modelos que realmente funcionan en cada máquina; contexto/sampling; RAM/VRAM cold/warm; APIs disponibles.
+- **0.2.0:** conexión OpenVPN y TLS, pairing UX, arranque sin UI, puertos/config del host, política de worker.
+- **0.3.0:** integración real sqlite-vec+rusqlite y embeddings ONNX, validez del corpus, thresholds y retención.
+- **0.4.0:** share NAS, espacio, cifrado, tiempo de backup, recovery key, política snapshots y purga; no almacenar datos privados en docs.
+- **0.5–0.10:** visión disponible, STT/TTS idiomas/calidad, WebRTC y audio, detector ambiente, workflows existentes y compatibilidad GPU.
+- **0.11:** seguridad vault y backups; persistencia, permisos, UI discreta, contenido configurable y pruebas.
+- **0.12–0.13:** proveedor búsqueda (costes/cuotas), cuentas/scopes Google, FCM opt-in, intervalos y notificaciones, Android reales.
+- **1.0:** migración Windows→Linux, recuperación y estabilidad; no afirmar capacidades no probadas.
+
+### Plantilla para una ADR nueva
+- ID, fecha, título:
+- Estado: propuesta / aceptada / sustituida / rechazada
+- Contexto y métricas:
+- Alternativas consideradas:
+- Decisión y razones:
+- Consecuencias / compromisos:
+- Prueba de validación / criterio de reevaluación:
+- Requisitos y documentos afectados:

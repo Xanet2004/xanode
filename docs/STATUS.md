@@ -1,0 +1,101 @@
+# Project status and handoff
+
+Last reviewed: 2026-12-18 · Phase v0.0.1 (foundations).
+
+| Field | Status |
+|---|---|
+| Name / slug | Xanode / `xanode` |
+| Last released version | None |
+| Last completed ticket | F00-01 — repository and documentation setup |
+| Next ticket | F00-02 — minimal Rust Core and health server (not started) |
+| Implementation | Documentation only; no application code or services |
+| Application tests | Not applicable yet; no manifests or source code |
+| Platforms | Windows development environment inspected; Linux not verified |
+| Models verified by Xanode | None |
+
+## F00-01 — repository and development environment
+
+The requested name and slug match the existing public GitHub repository, with `main` as its default branch. The owner confirmed public visibility and authorized the first local documentation commit and creation of the v0.0.1 issues. ADR-021 records the change from the original private-repository proposal. The remote remains without published source or documentation.
+
+| Acceptance criterion | Evidence |
+|---|---|
+| Confirm the project name and slug | Confirmed from the development request and existing remote name. |
+| Public GitHub repository | Confirmed by owner and GitHub repository metadata. |
+| First documentation revision | Recorded in the first local commit, `docs: define Xanode architecture and roadmap`. |
+| Create issues for the active phase | All five issues created (see below). |
+| Maintain `docs/STATUS.md` | Updated with inspection results and outstanding checks. |
+
+Reviewed `AGENTS.md`, `README.md`, this file, the v0.0.1 roadmap, development and quality guidance, and the directly relevant requirements and data-storage rules. No application scaffolding, dependencies, models or services were added. The README and development rules are in English. Existing product and architecture specifications are preserved in their original language, with the affected repository guidance and new technical documentation in English.
+
+Changes in this ticket:
+
+- `.gitignore`: English comments and additional exclusions for SQLite rollback journals, private certificates, pnpm and build artifacts, and Synology metadata. Example environment files and lockfiles remain versionable.
+- `.gitattributes`: consistent LF text across Windows and Linux, with CRLF for Windows batch and command scripts.
+- `AGENTS.md` and `README.md`: English baseline, public repository policy and consistent Conventional Commits.
+- `docs/09-decisiones-riesgos.md`: added ADR-021 covering public repository visibility and commit conventions; corrected existing whitespace findings.
+- `docs/07-roadmap.md` and `docs/08-desarrollo-calidad.md`: aligned the repository requirement and Git conventions with ADR-021.
+
+### Phase issues
+
+| Ticket | GitHub issue |
+|---|---|
+| F00-01 | [#1 Establish the repository and documentation baseline](https://github.com/Xanet2004/xanode/issues/1) |
+| F00-02 | [#2 Implement the minimal Rust Core and health server](https://github.com/Xanet2004/xanode/issues/2) |
+| F00-03 | [#3 Build the web health client and evaluate Tauri desktop](https://github.com/Xanet2004/xanode/issues/3) |
+| F00-04 | [#4 Configure cross-platform CI and development quality checks](https://github.com/Xanet2004/xanode/issues/4) |
+| F00-05 | [#5 Record resource preflight and platform smoke tests](https://github.com/Xanet2004/xanode/issues/5) |
+
+### Environment inventory
+
+| Component | Observed result |
+|---|---|
+| Windows / PowerShell | x64, Windows build 26300 (26H2), PowerShell 7.7.0 |
+| Git / ripgrep | Git 2.52.0.windows.1, ripgrep 15.2.0 |
+| Git configuration | SHA-1, `core.autocrlf=true`, `core.filemode=false`, `main` upstream configured, global `user.name` and `user.email` present. Configured a repository-local GitHub noreply author email to protect the existing global email. Verify account attribution before publishing. |
+| Rust | `rustup`, `rustc` and `cargo` unavailable on PATH and in the default Cargo binary directory. Needed for F00-02. |
+| Windows native tools | Visual Studio 18.4.11620.152 detected with MSVC x64 tools, developer shell available, Windows SDK 10.0.26100.0 headers present. Compiler not exercised. |
+| Node.js / npm / pnpm | Node v26.14.0 (reported LTS codename Lithium), npm 11.21.3, pnpm 11.25.0. |
+| WebView2 | Runtime directory version 159.0.4402.55 present; no desktop build or runtime test yet. |
+| Python | Python 3.14.3 runs; the `py` launcher could not be started. Python workers are out of scope. |
+| Optional utilities | CMake 4.3.0, Ninja 1.12.0, `winget` and Docker CLI present; `gh` and `corepack` not on PATH. No additional utilities needed for this audit. |
+| Linux | `wsl --list --quiet` failed with `Wsl/E_ACCESSDENIED`; no Linux environment was exercised. |
+
+### Synology Drive
+
+The checkout is within a Synology Drive synchronized directory. Git ignore rules control versioning only; they do not prevent the sync client from copying files. Avoid concurrent Git and sync operations against the same working tree and `.git` metadata. Before builds or runtime data are introduced, prefer a development checkout on a non-synchronized local disk, keeping a separately managed code backup. Keep active databases, SQLite sidecars, logs, environments, build outputs, models and other application data in OS-local paths outside synchronized roots; the NAS receives only coherent snapshots and verified objects as specified in the data architecture. The current directory and sync configuration were not moved or changed.
+
+### Checks performed
+
+| Check | Result |
+|---|---|
+| `git status --short --branch`, `git ls-files`, `git log -1`, `git rev-parse --show-object-format`, selected Git configuration queries | Initial repository state inspected; no committed/tracked files or local branch history. |
+| `git fsck --full --no-reflogs` | Passed; Git reported the expected unborn branch and no default references. |
+| GitHub repository metadata and issue search | Existing repository found; public visibility, size zero before issue creation. Five active-phase issues created. |
+| Tool version commands and Windows SDK / WebView2 inspection | Results recorded above; no installers executed. |
+| Local Markdown link inspection | 13 relative links checked; no broken targets. |
+| `git check-ignore --no-index` with synthetic paths | Passed: 50 expected exclusions, 14 expected versionable paths, zero mismatches. An initial PowerShell stdin invocation was corrected by passing paths as arguments. |
+| `git check-attr text eol` | Passed: LF for Markdown, Rust and TypeScript paths; CRLF for `.bat` and `.cmd`. |
+| Common credential and personal-path pattern scan (`rg` / PowerShell) | No credential or actual personal-path matches in the reviewed starter files. This is a limited pattern check. |
+| `git diff --cached --check` | Passed after correcting starter Markdown whitespace. |
+| `git ls-files --eol` | All 15 staged files are LF in the index and working tree. |
+| `git commit -m "docs: define Xanode architecture and roadmap"` | Initial local documentation commit authorized by the owner. The earlier attempt was blocked by automatic permission review before authorization. |
+| Build, format, lint and application tests | Not run; no source code or build manifest exists. |
+
+## Decisions and next steps
+
+The documented direction remains a modular Rust Core and Axum server, React/TypeScript, Tauri and on-demand Python workers, with local SQLite and NAS archive. The initial proposed providers are Strata and Ollama. See [decisions and risks](09-decisiones-riesgos.md) for ADR-021 and choices that require later prototypes. Runtime architecture remains unchanged. The active phase depends on verified Windows and Linux builds before its release gate may be declared complete.
+
+- The first revision remains local. Push it only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
+- Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.
+- Next recommended ticket after F00-01 closes: **F00-02**, the minimal stable Rust/Cargo workspace, Axum loopback `/health`, OS-local configuration defaults, redacted tracing, fixture-based success/error tests and graceful shutdown. Install or make Rust stable and Cargo available when authorized. Verify on Windows and arrange Linux testing. No workers or inference dependencies.
+
+## Handoff template
+
+- Date / version / ticket
+- Changes and rationale
+- Main files
+- Checks and results
+- Outstanding OS, hardware or network checks
+- New decisions / ADRs
+- Risks or debt
+- Next ticket and acceptance criteria

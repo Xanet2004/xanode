@@ -1,0 +1,139 @@
+# 02 · Arquitectura del sistema
+
+## Principios
+
+Monolito modular de Rust como autoridad (Core), cliente independiente y workers especializados fuera de proceso cuando aporten aislamiento o acceso a bibliotecas. El cliente no llama directamente a motores o bases de datos. El sistema es personal, no un clúster activo-activo: solo un Core tiene autoridad de escritura sobre un conjunto de datos. Los procesos locales se comunican en loopback o IPC; conexiones remotas via LAN/VPN autenticada. No asumir Red fiable.
+
+```mermaid
+flowchart TD
+  D[Cliente escritorio / web] --> C
+  A[Cliente Android] --> C
+  C[Core Rust / API]
+  C --> M[Conversaciones y memoria]
+  C --> P[Política y permisos]
+  C --> S[Scheduler y eventos]
+  C --> R[Router de trabajos]
+  M --> L[SQLite + FTS + vectores local]
+  M --> N[NAS: archivo y snapshots]
+  R --> W[Worker inferencia local / remoto]
+  R --> V[Worker audio / visión / embeddings]
+  R --> I[Worker ComfyUI]
+  P --> E[Device Agent local / remoto]
+  S --> G[Google / búsqueda / avisos opt-in]
+  S --> H[Módulos externos futuros]
+```
+
+## Componentes y ownership
+
+| Componente | Responsable de | No debe |
+|---|---|---|
+| Core | Identidad, autorización, conversaciones, routing, políticas, jobs, DB, auditoría, API | Ejecutar arbitrariamente shell de LLM o cargar modelos pesados como parte de su memoria habitual |
+| Client | UI, entrada, micrófono, dispositivos, estado de streaming, reproducción, confirmaciones, caché limitada | Acceder a DB del Core, interpretar mensajes LLM como permisos o requerir modelo propio |
+| Worker | Tarea especializada, capacidades, progreso, cancelación, límites y resultado | Escribir directamente en memoria, modificar políticas o conectarse a herramientas privadas |
+| Device Agent | Herramientas autorizadas sobre un host, ficheros/procesos/GUI, verificación local de permisos | Escalar privilegios o ejecutar órdenes fuera del ámbito concedido |
+| Storage | Persistencia local, archivo, manifiestos, backups y verificación | Inferencia en el NAS o archivo de DB viva por SMB |
+| Módulo | Capabilities, herramientas, esquema de datos, eventos y vistas declaradas | Bypassear autorización o acceder directamente a otras memorias |
+
+### Componentes internos del Core
+
+- API Axum/Tokio: REST JSON, SSE, WS; validación y auth en middleware, límites de tamaño/timeouts.
+- Conversation service: turnos, ramas/regeneración, adjuntos por ID, estado parcial; contexto y prompt versionados.
+- Inference gateway: trait de proveedor + adaptadores, perfiles por tarea, negociación de capacidades, normalizador streaming, cancelación, métricas.
+- Memory service: hechos, resúmenes, recuperación híbrida, scope, procedencia, extracción diferida.
+- Tool registry y policy engine: contratos tipados, registro de autorizaciones, confirmaciones y dispatch.
+- Device/worker registry: dispositivos emparejados, capabilities, estado, heartbeats, trabajos y reconciliación.
+- Scheduler: jobs durables, ventanas/zonas horarias, deduplicación, prioridades, outbox, notificadores.
+- Storage service: DB writer, object store, cuotas, archivo, snapshots y migraciones.
+- Observabilidad: métricas agregadas y logs estructurados redactados; trazas por request/job; nunca prompts por defecto.
+- Module registry: módulos compilados/integraciones explícitas en v1; cargar plugins arbitrarios es posterior y requeriría sandbox/signatura.
+
+## Topologías
+
+| Topología | Core | Inferencia | Cliente | Persistencia |
+|---|---|---|---|---|
+| Ahora | Portátil Windows | Strata local; Ollama opcional | Mismo equipo | SSD; snapshots NAS cuando VPN disponible |
+| Cliente remoto | Portátil | Portátil | Arch / web / Android | Igual; no duplicar DB |
+| Trabajo remoto | Portátil | GTX 1660 si compatible; modelo ligero o ComfyUI apropiado | Varios | Igual |
+| Cambio de anfitrión | Nuevo Linux o PC | Worker local/remoto | Cualquier cliente | Backup/restauración con escritor único |
+| A futuro | Equipo siempre encendido | Nodos GPU dedicados | Móvil/desktop | SSD del Core + NAS |
+
+El PC de casa no es un prerrequisito. Ni la suma de VRAM ni el offload entre España y Suecia se intentan: despachar tareas completas a un worker es mucho más robusto que pasar activaciones entre GPUs vía WAN. NAS no ejecuta LLM, visión, STT ni TTS; tampoco se instala un servicio de DB en él por defecto.
+
+## Comunicaciones y latencia
+
+- REST para CRUD y comandos; SSE para texto en streaming y estado de una petición; WebSocket autenticado para eventos bidireccionales, control/confirmación y heartbeats.
+- WebRTC para audio full duplex (Opus donde sea viable); fallback WS audio en prototipo/LAN si WebRTC no está listo. No enviar WAV enteros para simular una llamada.
+- Worker remoto inicia conexión autenticada hacia Core (o transporte mutuamente autenticado acordado en LAN/VPN). No publicar el puerto de Strata/ComfyUI al exterior; worker puentea solo acciones permitidas. Rutas alternativas si NAT/VPN no permite conexión directa. No asumir que VPN está activa.
+- Limitar mensajes grandes: adjuntos por upload resumible cuando haga falta, miniaturas, streaming de resultados; no insertar archivos multimedia en eventos de control.
+- Cancelación propagada por request_id/job_id. Backpressure con colas acotadas; descartar audio/salida obsoletos. Reintento de lectura idempotente; una escritura sensible no se reintenta a ciegas.
+- Cliente conserva IDs y último cursor de eventos; al reconectar pide estado autoritativo y no duplica turnos. Las notificaciones y el estado de cola se recuperan por ID.
+- No establecer certificados inseguros por defecto para hacer funcionar WebRTC: TLS confiable o túnel autenticado y pruebas de origen/permisos de micrófono.
+
+## Flujo: chat y memoria
+
+```mermaid
+sequenceDiagram
+  participant U as Cliente
+  participant C as Core
+  participant M as Memoria
+  participant L as Proveedor
+  U->>C: turno + workspace + perfil
+  C->>C: autorización y presupuesto
+  C->>L: contexto mínimo + herramientas aprobadas
+  alt respuesta directa
+    L-->>C: tokens
+  else necesita recordar
+    L-->>C: memory.search(query, scope)
+    C->>M: búsqueda autorizada
+    M-->>C: fragmentos + procedencia
+    C->>L: contexto + resultado
+    L-->>C: tokens
+  end
+  C-->>U: SSE y estado final
+  C->>M: persistir turno; cola opcional de extracción
+```
+
+Proveedor sin tools: heurística conservadora (pregunta explícita de pasado/proyecto/documento), selección manual o prompt estructurado probado con validación; nunca permitir que JSON no verificado ejecute acciones. No insertar un router LLM extra en cada turno. Pedir memoria por comando explícito siempre disponible.
+
+## Flujo: trabajo GPU
+
+```mermaid
+stateDiagram-v2
+  [*] --> Queued
+  Queued --> Reserved: capacidad y permiso
+  Reserved --> Running: recursos listos
+  Running --> Succeeded
+  Running --> Failed
+  Running --> CancelRequested
+  CancelRequested --> Cancelled
+  CancelRequested --> Succeeded: finalizó antes de cancelar
+  Queued --> Cancelled
+  Reserved --> Failed
+  Running --> Unknown: worker desconectado
+  Unknown --> Succeeded: reconciliación
+  Unknown --> Failed: confirmado
+```
+
+- El Core registra trabajos durables con ID/idempotencia y propietario. Workers informan GPU/RAM/disco, motores y perfiles disponibles; telemetría es orientativa, no reserva garantizada.
+- Per GPU, empezar con **un trabajo pesado a la vez**, reserva por perfil y margen configurable. Verificar memoria efectiva; no depender solo de un cálculo nominal de VRAM. En portátil híbrido no asumir que la iGPU sirve para el modelo.
+- Prioridad: interacción/llamada > tareas iniciadas por usuario > automatizaciones > extracción/indexado de fondo, con aging y control de hambre. Si un trabajo GPU no es preemptible, informar tiempo/estado y dejar cancelación.
+- Antes de ComfyUI: terminar/cancelar turno, guardar contexto, parar/descargar modelo mediante adaptador, comprobar VRAM liberada, running. Al finalizar, liberar ComfyUI, comprobar y recargar LLM cuando se necesite. No matar procesos ajenos, no suponer que la descarga es instantánea.
+- Mientras no haya LLM: progreso determinista; seguir capturando audio solo si autorizado; fallback a worker remoto o CPU **si previamente habilitado y funcional**, nunca enviar automáticamente a cloud. Informar si chat queda en espera.
+- Los perfiles de modelos almacenan contexto, quant, RAM/VRAM observada, capacidades, calidad, ruta local y licencia; no copiar pesos a Git. Contexto 16K del Strata instalado es una configuración inicial, no una API universal.
+- Evitar recargar cada pocas frases: histéresis/idle timeout configurables y cache; liberar según demanda. Windows y Linux tienen mecanismos de proceso distintos.
+
+## Contratos de módulos
+
+Cada módulo declara id/version, capabilities, dependencias, esquema/migración de sus tablas, herramientas tipadas, eventos emitidos/consumidos, scopes y vistas. El Core autoriza antes de pasar datos. Un módulo no comparte datos por tener acceso a la misma DB. Las métricas se aíslan por scope. En v1, registrar módulos de forma estática o explícita, no descarga/ejecución dinámica de código.
+
+Ejemplo módulo fitness: `fitness.log_workout` emite `workout.completed`; scheduler puede evaluar un recordatorio sin acceder a recuerdos privados. El asistente solo sabe los registros que el usuario autoriza a compartir.
+
+## Despliegue multiplataforma
+
+- Rutas de datos con API de directorios de aplicación (no constantes C:\Users ni /home). Separar configuración, cache, datos, binarios y modelos; serializar IDs y rutas relativas a raíces autorizadas, nunca rutas de otro equipo.
+- Core binario y servidor web opcional en desktop. Tauri lanza/descubre Core local como proceso independiente; cerrar UI no implica cerrar Core si está configurado como servicio. Linux user service / Windows mecanismo de inicio de usuario se valida en 0.2; evitar root/admin.
+- Python workers aíslan entornos con uv/venv y lock; arrancar cuando se pidan. No instalar intérprete/modelos en cliente puro.
+- Desktop Tauri 2 usa webview del SO; validar media, CSP, selección de archivos y Linux Wayland (portales/consentimiento, no simular permisos globales).
+- Android es cliente, no maestro por defecto; SDK nativo Kotlin para push/servicios permitidos si plugins no cubren la necesidad, probar segundo plano/Doze y permisos. Web/PWA fallback sin prometer las mismas capacidades.
+- Migrar Core: detener escrituras, snapshot verificado, exportar configuración sin secretos en claro, restaurar en nuevo host, validar esquema y reparear/revocar. No abrir el mismo archivo DB desde dos hosts.
+- Evitar contenedores obligatorios para GPU de Windows. Opcional Docker para pruebas/servicios específicos cuando aporte valor; no usarlo como única forma de ejecutar el sistema.

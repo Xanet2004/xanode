@@ -1,0 +1,101 @@
+# 01 · Visión, alcance y requisitos
+
+## Usuario, entorno y propósito
+
+La plataforma sirve inicialmente a una sola persona, con varios dispositivos y datos propios. Debe resultar útil con recursos modestos, sin suscripciones obligatorias, y crecer hacia nuevos nodos. Prioridades: continuidad, baja latencia percibida, privacidad, control humano, portabilidad, reducción del despiste y modularidad. No es un servicio multiusuario público ni una réplica de interfaces propietarias.
+
+### Entorno objetivo de partida (datos de planificación; detectar hardware real al arrancar)
+
+| Equipo | Capacidad | Papel inicial |
+|---|---|---|
+| Portátil actual ASUS V16 | Windows 11, Core 7 240H, RTX 5050 Laptop 8 GB, 16 GB RAM | Core, cliente, inferencia y GPU multimedia por turnos |
+| PC doméstico | Arch Linux, i5-9400F, GTX 1660 6 GB, 16 GB RAM | Cliente y worker opcional cuando esté disponible por VPN |
+| NAS DS925+ | 4 GB RAM de origen, almacenamiento | Archivo, copias, objetos; **sin modelos ni servicios de inferencia** |
+| Teléfono Android | Capacidad variable | Cliente, audio, cámara opcional, avisos |
+| Futuro Linux en portátil / PC más potente | Variable | Migración reversible, mismos datos y contratos |
+
+OpenVPN ya es la vía prevista. La disponibilidad del PC remoto no está garantizada (Wake-on-LAN puede fallar). El Core debe funcionar sin NAS ni worker remoto cuando el SSD conserva los datos necesarios.
+
+## Historias de uso
+
+- Chat: preguntar algo breve y obtener respuesta sin buscar recuerdos irrelevantes.
+- Recuperación: retomar una conversación semanas después, obtener hechos con referencias y corregir un recuerdo equivocado.
+- Proyecto: abrir un repo propio, recuperar decisiones, buscar símbolos, proponer un diff y ejecutar pruebas autorizadas.
+- Llamada: escuchar, detectar cuándo termina un turno, hablar con voz elegida, admitir interrupciones y recibir señales ambientales opcionales.
+- Ficción privada: continuar una historia y un mundo persistente, cambiar voz, actitud, narrador y personajes; mantener conocimientos distintos por personaje; generar imágenes opcionalmente.
+- Multimodal: adjuntar captura y preguntar por ella; pedir una ilustración o un vídeo mediante un workflow local.
+- Asistente: recordar un evento, consultar el correo permitido, detectar información relevante y avisar sin abrir el chat.
+- Distribuido: conversar desde otro dispositivo, elegir worker disponible, no perder historial al cambiar de ordenador o SO.
+- Futuro: registrar entrenamientos; preguntar dónde fue visto un objeto; controlar dispositivos domésticos autorizados; integrar simulaciones o juegos propios/mods permitidos.
+
+## Requisitos funcionales trazables
+
+Prioridad M = imprescindible en su fase; S = debería; O = opcional. La versión indica primera entrega útil; mejorar después no cambia el identificador.
+
+| ID | Prioridad | Requisito | Fase |
+|---|---|---|---|
+| F-01 | M | Chat con streaming, cancelar, reintentar, historial, selección de modelo por conversación | 0.1 |
+| F-02 | M | Adaptadores Strata/OpenAI-compatible y Ollama, endpoint configurable, detección de capacidades y errores | 0.1 |
+| F-03 | M | Core independiente del cliente; sesión autenticada, emparejar/revocar dispositivos, funcionamiento LAN/VPN | 0.2 |
+| F-04 | S | Registro de workers con heartbeat, capacidades y ejecución remota sin repartir un modelo por WAN | 0.2; ampliar 0.10 |
+| F-05 | M | Memoria selectiva: búsqueda explícita solo si se necesita; hechos y resúmenes; procedencia, edición y borrado | 0.3 |
+| F-06 | M | Contexto acotado por tokens, historial reciente, resúmenes y resultados de recuperación presupuestados | 0.3 |
+| F-07 | M | Workspaces aislados por defecto; compartir fragmentos explícitos, revocables y auditables | 0.4 |
+| F-08 | M | Archivo NAS asíncrono, backup coherente, caché, cuotas, restauración y modo degradado sin NAS | 0.4 |
+| F-09 | M | Comprensión de imágenes adjuntas con modelo compatible local; errores de tamaño/capacidad | 0.5 |
+| F-10 | M | Registro de herramientas con schema, scopes y confirmación; operaciones de archivos, terminal controlada | 0.6 |
+| F-11 | S | Device Agent en host autorizado; lectura, cambios diff, acciones GUI bajo permiso, auditoría | 0.6; GUI posterior según SO |
+| F-12 | M | Proyecto: repo, archivos, búsqueda/indexado incremental, decisiones, tareas, tests, Git local | 0.7 |
+| F-13 | S | Adaptador de agente de código (OpenCode u otro validado), sandboxes y acciones mediadas | 0.7 |
+| F-14 | M | Llamada audio streaming, STT, VAD, fin de turno, LLM streaming, TTS streaming, interrupción y cancelación | 0.8 |
+| F-15 | M | Voces predefinidas configurables (idioma, timbre, estilo, ritmo); probar voces femeninas/masculinas sin coste obligatorio | 0.8 |
+| F-16 | S | Sonidos ambientales como eventos probabilísticos; no confundirlos con habla ni deducir emociones como hechos | 0.9 |
+| F-17 | S | Iniciativa limitada, activable, con cooldown, modo silencio y control de frecuencia | 0.9 |
+| F-18 | M | Catálogo de workflows ComfyUI, parámetros, cola, progreso, cancelación, imágenes/vídeos locales | 0.10 |
+| F-19 | S | Crear workflows nuevos validados; no instalar nodos/modelos sin aprobación explícita | 0.10 |
+| F-20 | M | Gestor de GPU/RAM: reservas, descargas, estado ocupado, priorización de llamada, fallback si disponible | 0.10 |
+| F-21 | M | Modo privado: personajes, mundo canónico, relaciones, recuerdos individuales, narrador, voz y multimedia opcionales | 0.11 |
+| F-22 | M | PIN/bloqueo, cifrado separado y ausencia de pistas privadas en vistas, logs y notificaciones generales | 0.11 (aislamiento base 0.4) |
+| F-23 | M | Asistente general: correo/calendario/Drive mediante OAuth y scopes; búsqueda de fuentes, confirmación de escrituras | 0.12 |
+| F-24 | M | Planificador persistente, deduplicación, prioridades, horarios, snooze, resúmenes, consultas periódicas configurables | 0.12 |
+| F-25 | S | Importación voluntaria de ubicación/historial si está disponible; no presuponer API Google Timeline en vivo | Posterior 0.12 |
+| F-26 | M | Android: autenticación, chat, archivos, voz, notificaciones, tareas locales ya sincronizadas | 0.13 |
+| F-27 | M | Configuración exportable, restauración, cambio Windows/Linux, migración de Core con escritor único | 1.0 (base 0.4) |
+| F-28 | S | Fitness: registros, objetivos, métricas y propuestas de rutinas que el usuario aprueba | 1.x |
+| F-29 | S | Hogar: integración Home Assistant/MQTT, estado de dispositivos, permiso para acciones | 1.x |
+| F-30 | S | Localización de objetos: última observación con evidencia, visión de cámaras/etiquetas; retención/consentimiento | 1.x |
+| F-31 | O | Adaptadores para juegos propios/mods permitidos: telemetría y contexto, reacciones autónomas, permisos, no acoplar Core | 1.x |
+| F-32 | M | Panel de gestión de servicios, permisos, modelos, nodos, trabajo, espacio y estado de salud | incremental 0.1–1.0 |
+| F-33 | M | Usuario puede desactivar voz, micrófono, ambient, iniciativa, búsqueda, herramientas, automatizaciones y generación por workspace | incremental |
+| F-34 | M | Exportación, corrección y borrado coherente de datos propios, incluido índice y copias conforme a retención | 0.4–1.0 |
+
+## Requisitos no funcionales y métricas
+
+Los objetivos numéricos son **presupuestos iniciales de diseño**, no benchmarks medidos; medir y ajustar mediante ADR. Separar tiempos de red, cola, prefill, generación, STT/TTS y carga de modelo. No cambiar una meta para ocultar una regresión.
+
+| ID | Requisito / objetivo |
+|---|---|
+| NF-01 | Windows 11 y Linux x86-64 desde el núcleo; cliente web como fallback; Android validado en 0.13 |
+| NF-02 | Local-first sin cuenta cloud requerida para chat, memoria o ComfyUI; cada conector externo opt-in |
+| NF-03 | Respuesta en streaming inmediata al recibir tokens; sobrecarga Core/UI local objetivo p95 <150 ms con proveedor simulado, sin contar inferencia |
+| NF-04 | Voz objetivo 0,5–2 s hasta primer audio tras fin de turno en conversación breve, modelo caliente y sin herramienta; medir p50/p95 y degradación, no garantizar |
+| NF-05 | Barge-in: cortar audio local rápidamente (objetivo <250 ms desde detección); cancelar upstream cuando esté soportado y descartar frames obsoletos |
+| NF-06 | Core idle ligero: medir RAM/CPU (objetivo RSS Core <200 MB sin modelos/workers/UI); sin bucles de LLM constantes |
+| NF-07 | Capacidad en 8 GB VRAM/16 GB RAM: evitar OOM por co-residencia; presupuesto configurable, no suponer que un modelo 35B y ComfyUI caben juntos |
+| NF-08 | Operaciones de red con timeout, respuesta clara y retry limitado; sin NAS/worker, chat local sigue cuando sea posible |
+| NF-09 | Persistencia transaccional y restauraciones ensayadas; no perder turnos confirmados ni borrar datos no archivados |
+| NF-10 | Privacidad y permisos fuera del modelo; TLS/autenticación, scopes mínimos, aislamiento de información, sin exposición pública |
+| NF-11 | API versionada; migraciones hacia adelante, backups previos y exportación neutral; modelos reemplazables |
+| NF-12 | Trazabilidad de recuperaciones/acciones, latencia, cola y errores sin guardar contenido sensible por defecto |
+| NF-13 | Accesibilidad: teclado, focus, contraste, control de sonido/volumen, estados claros, i18n es/en, responsive |
+| NF-14 | Coste: software/modelos de uso permitido sin pago obligatorio, con límites explícitos; electricidad, espacio y conectores opcionales pueden costar |
+| NF-15 | Fallo de worker no corrompe historial; jobs idempotentes, reconciliación y cancelación best-effort |
+| NF-16 | Resultados de IA probabilísticos: reconocer incertidumbre, hechos con fuentes, no inventar resultados de herramientas ni confirmar acciones inexistentes |
+
+## Fuera de alcance v1
+
+Distribución tensor-parallel de un LLM sobre Internet, entrenamiento de modelos desde cero, servidor multiusuario público, acceso ilimitado al equipo, vigilancia permanente sin consentimiento, clonación de voces de terceros sin permiso, gestión financiera autónoma, decisiones médicas/fitness peligrosas, edición de juego propietario sin autorización, control de cerraduras/alarma en automático, reproducción de diseños ajenos y un sistema de alta disponibilidad activo-activo. No hay promesa de paridad con un asistente comercial en inteligencia, velocidad de llamada o visión.
+
+## Definición de éxito v1
+
+El usuario puede instalar Core y cliente en un ordenador compatible, conectar otro cliente por VPN, conversar y recuperar recuerdos apropiados, aislar workspaces, trabajar sobre un proyecto con permisos, hablar por voz, solicitar imágenes a ComfyUI, recibir avisos y restaurar datos desde copia. Se han probado interrumpir, desconectar, perder un worker, rechazar permisos, recuperar backup y cambiar de SO (o se documenta como bloqueo para declarar 1.0). Cada requisito M tiene prueba manual o automática referenciada en el roadmap.
