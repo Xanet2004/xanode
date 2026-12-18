@@ -4,7 +4,7 @@
 
 **Xanode** (Xa + node) is a modular, local-first personal AI platform. A self-hosted server governs memory, permissions, tools and automation. Clients connect from Windows, Linux, Android or the web, and models run on available compute nodes. The design allows users to change models, computers or operating systems while preserving their data.
 
-**Status:** v0.0.1 foundations are in development. The minimal local Core and health server are implemented. The broader documented interfaces and product objectives remain planned.
+**Status:** v0.0.1 foundations are in development. The minimal local Core, health server, web client and Tauri desktop client are implemented. The broader documented interfaces and product objectives remain planned.
 
 ## Goals
 

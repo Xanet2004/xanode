@@ -70,6 +70,39 @@ async fn errors_have_safe_bodies() {
 }
 
 #[tokio::test]
+async fn cors_allows_only_known_local_client_origins() {
+    for (origin, allowed) in [
+        ("http://127.0.0.1:5173", true),
+        ("http://localhost:4173", true),
+        ("http://tauri.localhost", true),
+        ("tauri://localhost", true),
+        ("https://example.invalid", false),
+        ("null", false),
+    ] {
+        let response = xanode_server::router()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/health")
+                    .header("origin", origin)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let header = response.headers().get("access-control-allow-origin");
+        assert_eq!(
+            header.and_then(|value| value.to_str().ok()),
+            allowed.then_some(origin)
+        );
+        assert!(
+            !response
+                .headers()
+                .contains_key("access-control-allow-credentials")
+        );
+    }
+}
+
+#[tokio::test]
 async fn serves_real_http_and_stops_cleanly() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

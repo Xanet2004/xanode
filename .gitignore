@@ -6,6 +6,9 @@ dist/
 build/
 *.tsbuildinfo
 coverage/
+playwright-report/
+test-results/
+apps/desktop/src-tauri/gen/schemas/
 .venv/
 __pycache__/
 .pytest_cache/

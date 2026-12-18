@@ -1,0 +1,16 @@
+{
+  "name": "xanode",
+  "version": "0.0.1",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": { "node": "^24.0.0 || ^26.0.0" },
+  "scripts": {
+    "dev": "pnpm --filter @xanode/web dev",
+    "build": "pnpm --filter @xanode/web build",
+    "preview": "pnpm --filter @xanode/web preview",
+    "lint": "pnpm --filter @xanode/web lint",
+    "typecheck": "pnpm --filter @xanode/web typecheck",
+    "test": "pnpm --filter @xanode/web test",
+    "test:e2e": "pnpm --filter @xanode/web test:e2e"
+  }
+}

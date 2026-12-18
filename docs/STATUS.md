@@ -6,11 +6,11 @@ Last reviewed: 2026-12-18 · Phase v0.0.1 (foundations).
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
-| Last completed ticket | F00-02 — minimal Rust Core and health server (local verification) |
-| Next ticket | F00-03 — web and desktop health client |
-| Implementation | Rust Core and loopback health server |
-| Application tests | 10 Rust tests passed on Windows |
-| Platforms | Windows native server verified; Linux not verified |
+| Last completed ticket | F00-03 — web and desktop health client (local verification) |
+| Next ticket | F00-04 — CI and quality checks |
+| Implementation | Rust Core, loopback health server, web and Tauri desktop clients |
+| Application tests | 11 Rust tests, seven web unit tests and two browser tests passed on Windows |
+| Platforms | Windows native server, Edge web client and Tauri/WebView2 desktop verified; Linux not verified |
 | Models verified by Xanode | None |
 
 ## F00-01 — repository and development environment
@@ -98,13 +98,31 @@ The checkout is within a Synology Drive synchronized directory. Git ignore rules
 
 F00-02 meets the local implementation and verification criteria. The GitHub issue remains open because the commit has not been pushed. Linux execution and cross-platform CI remain pending. The next ticket is F00-03.
 
+## F00-03 — web and desktop health client
+
+- React 19.3.1, TypeScript 5.9.3, Vite 8.4.4 and pnpm 11.25.0 with a committed workspace lockfile. Package scripts ran on pnpm's Node 24.24.0 runtime; both Node 24 and 26 LTS lines are accepted by the project.
+- The web and Tauri 2.13.1 desktop clients reuse the same React UI, shared health fixture and typed response validation. The view reports checking, online or offline, displays the Core version, retries on demand and polls with a bounded timeout. English and Spanish messages are available based on the client locale.
+- Web servers bind loopback only; the Rust health CORS policy allows the specific local Vite and Tauri origins, GET only, without credentials or wildcard origins. The desktop CSP permits the local health endpoint and has no capabilities or extra native commands. Bundling/installers remain outside this proof of concept.
+- The web and Rust builds and package stores were exercised in temporary local directories outside Synology Drive. Only lockfiles and source are versioned. Playwright 1.65.0 was selected instead of the just-published 1.66.1, which triggered pnpm's minimum-release-age policy; the final lockfile passed without age exclusions.
+
+| Verification on Windows x64 | Result |
+|---|---|
+| `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` | Passed; seven unit tests |
+| `pnpm test:e2e` using existing Microsoft Edge and `XANODE_SERVER_BIN` | Passed; two browser tests including actual server start/health/stop and offline recovery. Corrected Node ESM JSON fixture imports before rerunning. |
+| `cargo +stable build -p xanode-desktop -p xanode-server` | Passed with installed MSVC, Windows SDK and WebView2 |
+| `cargo +stable test --workspace --locked`, `cargo +stable clippy --workspace --all-targets --locked -- -D warnings`, `cargo +stable fmt --all -- --check` | Passed; 11 Rust tests, including the additional CORS allow/deny test |
+| Run Tauri executable and inspect its UI | Passed on Windows: offline without Core, online and version 0.0.1 with the real Core running, offline after stopping the server. Confirmed rendered layout and accessible text, then closed the client. |
+| Linux environment discovery | WSL lists only a stopped Docker Desktop backend. Docker Engine was not running. No Linux build or desktop runtime test performed. |
+
+F00-03 is implemented and verified on the available Windows platform; Linux native Tauri remains to be verified. The GitHub issue is deliberately open because its commit is local. Continue with F00-04.
+
 ## Decisions and next steps
 
 The documented direction remains a modular Rust Core and Axum server, React/TypeScript, Tauri and on-demand Python workers, with local SQLite and NAS archive. The initial proposed providers are Strata and Ollama. See [decisions and risks](09-decisiones-riesgos.md) for ADR-021 and choices that require later prototypes. Runtime architecture remains unchanged. The active phase depends on verified Windows and Linux builds before its release gate may be declared complete.
 
 - The first revision remains local. Push it only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
 - Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.
-- Continue with **F00-03** using the shared health contract, then CI and resource preflight. No workers or inference dependencies.
+- Continue with **F00-04** for repeatable CI and quality checks, then resource preflight. No workers or inference dependencies.
 
 ## Handoff template
 
