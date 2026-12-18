@@ -75,6 +75,12 @@ The two clients share the same interface. Start and stop the Core to verify the 
 
 ## Quality checks
 
+Run the local resource preflight from the checkout to report OS, memory, filesystem capacity and available GPU adapter names. It uses standard OS probes, including optional Linux PCI/DRM discovery. GPU discovery is best-effort and does not require NVIDIA tooling or model downloads. The report is printed locally and may indicate unavailable metrics.
+
+```text
+node scripts/preflight.mjs
+```
+
 ```text
 pnpm typecheck
 pnpm lint

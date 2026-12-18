@@ -72,6 +72,8 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
           pnpm --version
           rustc --version
+      - name: Resource preflight
+        run: node scripts/preflight.mjs
       - name: Web checks and production build
         run: |
           pnpm install --frozen-lockfile

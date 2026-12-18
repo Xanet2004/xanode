@@ -8,9 +8,10 @@
     "dev": "pnpm --filter @xanode/web dev",
     "build": "pnpm --filter @xanode/web build",
     "preview": "pnpm --filter @xanode/web preview",
-    "lint": "pnpm --filter @xanode/web lint",
+    "lint": "pnpm --filter @xanode/web lint && node --check scripts/preflight.mjs && node --check scripts/preflight.test.mjs",
     "typecheck": "pnpm --filter @xanode/web typecheck",
-    "test": "pnpm --filter @xanode/web test",
+    "test": "pnpm --filter @xanode/web test && node --test scripts/preflight.test.mjs",
+    "preflight": "node scripts/preflight.mjs",
     "test:e2e": "pnpm --filter @xanode/web test:e2e"
   }
 }

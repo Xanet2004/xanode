@@ -6,16 +6,18 @@ Last reviewed: 2026-12-18 · Phase v0.0.1 (foundations).
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
-| Last locally implemented ticket | F00-04 — CI and quality checks (remote CI pending) |
-| Next ticket | F00-05 — resource preflight and milestone verification |
+| Last locally implemented ticket | F00-05 — resource preflight and milestone verification |
+| Milestone implementation | F00-01 through F00-05 implemented; all available local checks passed |
+| Release gate | Blocked: hosted Windows/Linux CI has not run on the local foundation commits |
+| Next step | Verify CI and the Linux platform when the owner authorizes publication; no subsequent milestone started |
 | Implementation | Rust Core, loopback health server, web and Tauri desktop clients |
-| Application tests | 11 Rust tests, seven web unit tests and two browser tests passed on Windows |
+| Application tests | 24 tests passed on Windows (11 Rust, seven web unit, four preflight, two browser) |
 | Platforms | Windows native server, Edge web client and Tauri/WebView2 desktop verified; Linux not verified |
 | Models verified by Xanode | None |
 
 ## F00-01 — repository and development environment
 
-The requested name and slug match the existing public GitHub repository, with `main` as its default branch. The owner confirmed public visibility and authorized the first local documentation commit and creation of the v0.0.1 issues. ADR-021 records the change from the original private-repository proposal. The remote remains without published source or documentation.
+The requested name and slug match the existing public GitHub repository, with `main` as its default branch. The owner confirmed public visibility and authorized the first local documentation commit and creation of the v0.0.1 issues. ADR-021 records the change from the original private-repository proposal. The documentation baseline is now present on `origin/main`; none of the foundation implementation commits have been pushed.
 
 | Acceptance criterion | Evidence |
 |---|---|
@@ -132,13 +134,59 @@ F00-03 is implemented and verified on the available Windows platform; Linux nati
 
 F00-04 is implemented and locally verified. Cross-platform hosted CI remains a mandatory milestone gate, so the issue stays open. Proceed with the independent local preflight and final smoke checks in F00-05.
 
+## F00-05 — resource preflight and final milestone verification
+
+- `scripts/preflight.mjs` reports the OS/kernel, architecture, RAM, filesystem capacity and available GPU adapter names using built-in Node OS/filesystem APIs, Windows CIM and optional Linux PCI/DRM discovery. Unavailable GPU and disk metrics degrade safely. No NVIDIA-specific tooling or model download is required. `pnpm preflight` prints the report locally; CI also runs the probe. Individual adapter names and current free resource measurements were reported to the owner rather than stored in repository data.
+- Windows x64 preflight returned valid RAM and disk readings and detected both integrated and discrete graphics. The probe and four automated tests passed. Linux PCI parsing and missing-probe behavior were tested with synthetic fixtures; the Linux OS and hardware probe itself has not been exercised.
+- A fresh staged-source export outside Synology Drive passed the complete available test suite with frozen pnpm dependencies and locked Cargo dependencies. The web production assets and both Rust binaries built successfully. No active databases, models, personal data or build artifacts were introduced into the source checkout.
+
+| Final local check (Windows x64) | Result |
+|---|---|
+| `pnpm install --frozen-lockfile` and `pnpm preflight` | Passed; resource discovery returned valid readings |
+| `pnpm typecheck`, `pnpm lint`, `pnpm build` | Passed; TypeScript, ESLint, Node syntax checks and Vite production build |
+| `pnpm test` | 11 passed (seven Vitest tests, four Node preflight tests) |
+| `cargo +stable fmt --all -- --check`, `cargo +stable clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `cargo +stable test --workspace --locked` | 11 passed (six Core, five server) |
+| `cargo +stable build --workspace --locked` | Passed; server and Tauri desktop binaries |
+| `pnpm test:e2e` using Edge and the actual Core binary | Two passed, zero skipped; both synthetic and actual online/offline transitions |
+| Native desktop runtime smoke | Passed in F00-03 on the unchanged UI/server implementation; actual WebView2 showed offline, online/version 0.0.1, then offline |
+| `pnpm audit --audit-level high` | Passed; npm reported no known vulnerabilities in the locked JavaScript dependencies |
+| actionlint 1.7.12 and Gitleaks 8.30.1 | Passed; no leaks reported in history or working files |
+| Tracked file and repository integrity checks | Passed; no forbidden generated/secret artifact paths, no Git integrity errors |
+
+### Platform matrix
+
+| Verification | Windows 11 x64 | Linux x86-64 |
+|---|---|---|
+| Core build and runtime | Passed locally | Pending |
+| Rust automated tests, formatting and Clippy | Passed locally | Pending |
+| Web build, lint, typecheck and unit tests | Passed locally | Pending |
+| Browser live Core smoke | Passed with Edge locally | Pending |
+| Native Tauri build/runtime | Passed with WebView2 locally | Pending (WebKitGTK) |
+| Resource preflight | Passed locally | Synthetic PCI parser tested; runtime pending |
+| Hosted clean CI | Configured, not executed on these commits | Configured, not executed on these commits |
+
+The local host has no general-purpose WSL Linux distribution available. Its only registered distribution is the stopped Docker Desktop backend, and the engine is unavailable. No Linux distro, container infrastructure or desktop environment was introduced in this milestone. Linux CI is configured for Ubuntu 24.04 with the official Tauri build prerequisites; the browser is the fallback where native desktop support is unavailable.
+
+### v0.0.1 release gate
+
+| Roadmap exit criterion | Status |
+|---|---|
+| Clean checkout builds in hosted CI on Windows and Linux | **Pending** — workflow implemented and validated; remote `main` still points to the documentation baseline |
+| `/health` responds | Passed locally; `/v1/health` also tested |
+| Client shows online/offline | Passed in actual web and Tauri runtime tests on Windows |
+| No tracked secrets or generated artifacts | Passed; Gitleaks and tracked-path checks |
+| Local smoke test documented | Passed; see results above and the [development guide](development.md) |
+
+All foundation tasks are implemented and the available local checks have passed. The milestone remains unreleased until the mandatory hosted CI gate succeeds. F00-02 through F00-05 remain open on GitHub because their commits exist locally only. The release tag `v0.0.1` has not been created. The owner has prohibited pushing these commits, so hosted CI and closing those issues remain pending authorization. No work on v0.1.0 has started.
+
 ## Decisions and next steps
 
 The documented direction remains a modular Rust Core and Axum server, React/TypeScript, Tauri and on-demand Python workers, with local SQLite and NAS archive. The initial proposed providers are Strata and Ollama. See [decisions and risks](09-decisiones-riesgos.md) for ADR-021 and choices that require later prototypes. Runtime architecture remains unchanged. The active phase depends on verified Windows and Linux builds before its release gate may be declared complete.
 
-- The first revision remains local. Push it only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
+- The foundation implementation commits remain local. Publish them only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
 - Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.
-- Continue with **F00-05** for resource preflight and final smoke checks. Keep the release blocked until hosted Windows and Linux CI succeeds. No workers or inference dependencies.
+- When publication is authorized, push the foundation commits, supervise hosted Windows and Linux CI, record the results and close verified GitHub issues with remotely available commits. Create the local `v0.0.1` tag only when the mandatory release gate is satisfied. No workers or inference dependencies have been introduced.
 
 ## Handoff template
 
