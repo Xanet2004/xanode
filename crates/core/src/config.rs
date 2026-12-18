@@ -1,0 +1,152 @@
+use directories::ProjectDirs;
+use serde::Deserialize;
+use std::{
+    error::Error,
+    fmt, fs, io,
+    net::{Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPaths {
+    pub config_file: PathBuf,
+    pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
+}
+
+impl AppPaths {
+    pub fn discover() -> Result<Self, ConfigError> {
+        let directories =
+            ProjectDirs::from("", "", "Xanode").ok_or(ConfigError::DirectoriesUnavailable)?;
+        Ok(Self {
+            config_file: directories.config_local_dir().join("config.toml"),
+            data_dir: directories.data_local_dir().to_path_buf(),
+            cache_dir: directories.cache_dir().to_path_buf(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub bind: SocketAddr,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            bind: SocketAddr::from((Ipv4Addr::LOCALHOST, 3210)),
+        }
+    }
+}
+
+impl Config {
+    pub fn load(paths: &AppPaths, override_path: Option<&Path>) -> Result<Self, ConfigError> {
+        let path = override_path.unwrap_or(&paths.config_file);
+        match fs::read_to_string(path) {
+            Ok(contents) => Self::parse(&contents),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && override_path.is_none() => {
+                Ok(Self::default())
+            }
+            Err(_) => Err(ConfigError::ReadFailed),
+        }
+    }
+
+    pub fn parse(contents: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(contents).map_err(|_| ConfigError::InvalidFormat)?;
+        if !config.bind.ip().is_loopback() || config.bind.port() == 0 {
+            return Err(ConfigError::InvalidBindAddress);
+        }
+        Ok(config)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigError {
+    DirectoriesUnavailable,
+    ReadFailed,
+    InvalidFormat,
+    InvalidBindAddress,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::DirectoriesUnavailable => {
+                "Operating system application directories are unavailable"
+            }
+            Self::ReadFailed => "Configuration could not be read",
+            Self::InvalidFormat => "Configuration format is invalid",
+            Self::InvalidBindAddress => "The bind address must use loopback and a nonzero port",
+        })
+    }
+}
+
+impl Error for ConfigError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_defaults_to_loopback() {
+        assert_eq!(Config::parse("").unwrap(), Config::default());
+        assert_eq!(Config::default().bind.to_string(), "127.0.0.1:3210");
+    }
+
+    #[test]
+    fn accepts_explicit_loopback_addresses() {
+        for address in ["127.0.0.1:4321", "[::1]:4321"] {
+            let config = Config::parse(&format!("bind = \"{address}\"")).unwrap();
+            assert_eq!(config.bind.to_string(), address);
+        }
+    }
+
+    #[test]
+    fn rejects_non_loopback_and_zero_port() {
+        for address in ["0.0.0.0:3210", "[::]:3210", "192.0.2.1:3210", "127.0.0.1:0"] {
+            assert_eq!(
+                Config::parse(&format!("bind = \"{address}\"")),
+                Err(ConfigError::InvalidBindAddress)
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_config_does_not_disclose_contents() {
+        let error = Config::parse("unknown = \"synthetic-private-value\"").unwrap_err();
+        assert_eq!(error, ConfigError::InvalidFormat);
+        assert!(!error.to_string().contains("synthetic-private-value"));
+    }
+
+    #[test]
+    fn discovers_absolute_local_paths() {
+        let paths = AppPaths::discover().unwrap();
+        assert!(paths.config_file.is_absolute());
+        assert!(paths.data_dir.is_absolute());
+        assert!(paths.cache_dir.is_absolute());
+        assert_eq!(paths.config_file.file_name().unwrap(), "config.toml");
+    }
+
+    #[test]
+    fn loads_explicit_config_and_handles_missing_files() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let paths = AppPaths {
+            config_file: fixtures.join("absent-config.toml"),
+            data_dir: fixtures.clone(),
+            cache_dir: fixtures.clone(),
+        };
+        assert_eq!(Config::load(&paths, None).unwrap(), Config::default());
+        assert_eq!(
+            Config::load(&paths, Some(&fixtures.join("config.toml")))
+                .unwrap()
+                .bind
+                .to_string(),
+            "127.0.0.1:4321"
+        );
+        assert_eq!(
+            Config::load(&paths, Some(&paths.config_file)),
+            Err(ConfigError::ReadFailed)
+        );
+    }
+}

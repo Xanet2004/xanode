@@ -6,11 +6,11 @@ Last reviewed: 2026-12-18 · Phase v0.0.1 (foundations).
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
-| Last completed ticket | F00-01 — repository and documentation setup |
-| Next ticket | F00-02 — minimal Rust Core and health server (not started) |
-| Implementation | Documentation only; no application code or services |
-| Application tests | Not applicable yet; no manifests or source code |
-| Platforms | Windows development environment inspected; Linux not verified |
+| Last completed ticket | F00-02 — minimal Rust Core and health server (local verification) |
+| Next ticket | F00-03 — web and desktop health client |
+| Implementation | Rust Core and loopback health server |
+| Application tests | 10 Rust tests passed on Windows |
+| Platforms | Windows native server verified; Linux not verified |
 | Models verified by Xanode | None |
 
 ## F00-01 — repository and development environment
@@ -81,13 +81,30 @@ The checkout is within a Synology Drive synchronized directory. Git ignore rules
 | `git commit -m "docs: define Xanode architecture and roadmap"` | Initial local documentation commit authorized by the owner. The earlier attempt was blocked by automatic permission review before authorization. |
 | Build, format, lint and application tests | Not run; no source code or build manifest exists. |
 
+## F00-02 — minimal Core and health server
+
+- Rust stable 1.100.1, Cargo 1.100.1, rustfmt and Clippy installed from the official Rust distribution after verifying the installer SHA-256. The pinned toolchain matches the installed stable version; local commands used `+stable` to reuse it without duplicating the installation.
+- Cargo workspace with `crates/core` and `crates/server`, lockfile, Tokio/Axum HTTP server, Serde/TOML configuration, OS application directories via `directories`, structured tracing, UUID error request IDs and shared JSON health fixture.
+- Both `/health` and `/v1/health` return the minimal status and version. Unknown paths and unsupported methods return normalized JSON errors. Configuration defaults to `127.0.0.1:3210`, resolves OS-local paths, accepts an explicit `XANODE_CONFIG` file and rejects non-loopback or zero-port bindings. Startup errors exclude paths and file contents. Graceful shutdown uses Ctrl+C and Unix termination signals.
+- Local generated Rust build artifacts were placed in a temporary directory outside Synology Drive using `CARGO_TARGET_DIR`; no application data or database was created.
+
+| Verification on Windows x64 | Result |
+|---|---|
+| `cargo +stable fmt --all -- --check` | Passed |
+| `cargo +stable clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `cargo +stable test --workspace` | 10 passed (six Core, four server), including live HTTP, graceful listener shutdown, configuration defaults/errors and startup-log redaction |
+| `cargo +stable build --workspace --locked` | Passed |
+| Execute the server binary with synthetic config | `/health` and `/v1/health` responded with status `ok` and version `0.0.1`; test process stopped afterward |
+
+F00-02 meets the local implementation and verification criteria. The GitHub issue remains open because the commit has not been pushed. Linux execution and cross-platform CI remain pending. The next ticket is F00-03.
+
 ## Decisions and next steps
 
 The documented direction remains a modular Rust Core and Axum server, React/TypeScript, Tauri and on-demand Python workers, with local SQLite and NAS archive. The initial proposed providers are Strata and Ollama. See [decisions and risks](09-decisiones-riesgos.md) for ADR-021 and choices that require later prototypes. Runtime architecture remains unchanged. The active phase depends on verified Windows and Linux builds before its release gate may be declared complete.
 
 - The first revision remains local. Push it only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
 - Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.
-- Next recommended ticket after F00-01 closes: **F00-02**, the minimal stable Rust/Cargo workspace, Axum loopback `/health`, OS-local configuration defaults, redacted tracing, fixture-based success/error tests and graceful shutdown. Install or make Rust stable and Cargo available when authorized. Verify on Windows and arrange Linux testing. No workers or inference dependencies.
+- Continue with **F00-03** using the shared health contract, then CI and resource preflight. No workers or inference dependencies.
 
 ## Handoff template
 
