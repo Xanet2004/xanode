@@ -6,8 +6,8 @@ Last reviewed: 2026-12-18 · Phase v0.0.1 (foundations).
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
-| Last completed ticket | F00-03 — web and desktop health client (local verification) |
-| Next ticket | F00-04 — CI and quality checks |
+| Last locally implemented ticket | F00-04 — CI and quality checks (remote CI pending) |
+| Next ticket | F00-05 — resource preflight and milestone verification |
 | Implementation | Rust Core, loopback health server, web and Tauri desktop clients |
 | Application tests | 11 Rust tests, seven web unit tests and two browser tests passed on Windows |
 | Platforms | Windows native server, Edge web client and Tauri/WebView2 desktop verified; Linux not verified |
@@ -116,13 +116,29 @@ F00-02 meets the local implementation and verification criteria. The GitHub issu
 
 F00-03 is implemented and verified on the available Windows platform; Linux native Tauri remains to be verified. The GitHub issue is deliberately open because its commit is local. Continue with F00-04.
 
+## F00-04 — CI and quality checks
+
+- `.github/workflows/ci.yml` defines Windows 2025 and Ubuntu 24.04 jobs for frozen pnpm installation, TypeScript, ESLint, web unit tests/build, Rust formatting/Clippy/tests/build, Chromium installation and the live Core browser test. The separate repository-quality job runs actionlint and Gitleaks against history and files, with read-only permissions. Checkout and Node actions are pinned to verified official commit SHAs. Tool releases and Linux scanner SHA-256 sums are pinned.
+- Gitleaks 8.30.1 and actionlint 1.7.12 were downloaded from their official release assets, checked against published Windows SHA-256 sums, and run locally. Both passed; no secrets were reported in history or the current files. No scanner license key or SonarQube service is required.
+- Added `config.example.toml` and the [development guide](development.md), including Windows/Linux prerequisites and exact setup, build, run and test commands. Both lockfiles are tracked and generated dependency, build and test outputs are ignored.
+
+| Verification | Result |
+|---|---|
+| actionlint 1.7.12 | Workflow static validation passed |
+| `gitleaks git --log-opts=--all --redact=100 --no-banner .`, `gitleaks dir --redact=100 --no-banner .` | Passed; no leaks reported |
+| Clean staged export via `git checkout-index --all --prefix=...` outside synchronization | Passed with `pnpm install --frozen-lockfile`, TypeScript, ESLint, seven web tests, web build, Rust fmt, Clippy, 11 Rust tests and workspace build, all with the verified Windows toolchains |
+| Live web smoke in the same clean export | Two Playwright tests passed with Edge, including the actual Core lifecycle |
+| GitHub Actions Windows/Linux execution | Pending: current changes are local and the owner has prohibited a push. Workflow validation and local checks are verified; hosted CI results remain unavailable. |
+
+F00-04 is implemented and locally verified. Cross-platform hosted CI remains a mandatory milestone gate, so the issue stays open. Proceed with the independent local preflight and final smoke checks in F00-05.
+
 ## Decisions and next steps
 
 The documented direction remains a modular Rust Core and Axum server, React/TypeScript, Tauri and on-demand Python workers, with local SQLite and NAS archive. The initial proposed providers are Strata and Ollama. See [decisions and risks](09-decisiones-riesgos.md) for ADR-021 and choices that require later prototypes. Runtime architecture remains unchanged. The active phase depends on verified Windows and Linux builds before its release gate may be declared complete.
 
 - The first revision remains local. Push it only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
 - Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.
-- Continue with **F00-04** for repeatable CI and quality checks, then resource preflight. No workers or inference dependencies.
+- Continue with **F00-05** for resource preflight and final smoke checks. Keep the release blocked until hosted Windows and Linux CI succeeds. No workers or inference dependencies.
 
 ## Handoff template
 

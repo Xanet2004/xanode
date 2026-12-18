@@ -1,0 +1,3 @@
+# Foundation configuration; copy to the OS-local Xanode config directory or
+# select an explicit file with XANODE_CONFIG. Only loopback addresses are valid.
+bind = "127.0.0.1:3210"

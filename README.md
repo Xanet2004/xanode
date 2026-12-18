@@ -27,6 +27,7 @@
 | [Technical contracts](docs/06-contratos-api.md) | Conceptual API, streaming, events, tools and errors |
 | [Roadmap](docs/07-roadmap.md) | Phases, dependencies, tickets, acceptance tests and exit criteria |
 | [Development and quality](docs/08-desarrollo-calidad.md) | Stack, structure, Git, CI, tests, metrics and development workflow |
+| [Development guide](docs/development.md) | Prerequisites, exact build and run commands, and quality checks |
 | [Decisions and risks](docs/09-decisiones-riesgos.md) | Initial ADRs, assumptions, alternatives and open questions |
 | [Official references](docs/10-referencias.md) | Primary sources and aspects requiring verification |
 | [Project status](docs/STATUS.md) | Concise status and session handoff |
