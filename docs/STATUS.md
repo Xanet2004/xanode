@@ -1,15 +1,15 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-18 · Phase v0.0.1 (foundations).
+Last reviewed: 2026-12-19 · Phase v0.0.1 (foundations).
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
-| Last locally implemented ticket | F00-06 — desktop UI evaluation and cross-platform strategy |
-| Milestone implementation | F00-01 through F00-05 implemented; F00-06 evaluation concluded with available evidence |
-| Release gate | Blocked: F00-06 decision pending and hosted Windows/Linux CI has not run on the local foundation commits |
-| Next step | Owner decision on proposed ADR-022, followed by only the approved v0.0.1 follow-up; no subsequent milestone started |
+| Last locally researched ticket | F00-07 — Hermes Agent reuse and architecture reassessment |
+| Milestone implementation | F00-01 through F00-05 implemented; F00-06 and F00-07 recommendations documented with outstanding verification |
+| Release gate | Blocked: owner architecture/UI decision, outstanding product and isolation verification relevant to any approved migration, and hosted Windows/Linux CI on foundation commits |
+| Next step | Owner decision on proposed ADR-023 and ADR-024, followed by only approved v0.0.1 follow-up; no subsequent milestone started |
 | Implementation | Rust Core, loopback health server, web and Tauri desktop clients |
 | Application tests | 24 tests passed on Windows (11 Rust, seven web unit, four preflight, two browser) |
 | Platforms | Windows native server, Edge web client and Tauri/WebView2 desktop verified; Linux not verified |
@@ -47,6 +47,7 @@ Changes in this ticket:
 | F00-04 | [#4 Configure cross-platform CI and development quality checks](https://github.com/Xanet2004/xanode/issues/4) |
 | F00-05 | [#5 Record resource preflight and platform smoke tests](https://github.com/Xanet2004/xanode/issues/5) |
 | F00-06 | [#6 Evaluate desktop UI frameworks and cross-platform strategy](https://github.com/Xanet2004/xanode/issues/6) |
+| F00-07 | [#7 Evaluate Hermes Agent reuse and reassess Xanode architecture](https://github.com/Xanet2004/xanode/issues/7) |
 
 ### Environment inventory
 
@@ -187,13 +188,30 @@ The owner extended v0.0.1 with the independent evaluation in [the roadmap](07-ro
 
 The recommendation is to retain the shared React/Tauri and browser frontend, with measured native alternatives considered only where their resource benefit justifies the duplicated UI. The estimated weighted results are 3.75/5 for Tauri and 3.65/5 for egui desktop with React web/mobile. This is a proposed decision, not an accepted ADR. Rust release builds, the shared fixture test, Rust formatter, TypeScript build, two Python summary tests and PowerShell syntax checks passed. The owner requested concluding with the available measurements. Linux/Wayland/Android runtime, GPU/VRAM, independent rich-client visual/assistive review, installed package size, individual clean build durations and long-duration memory behavior remain unverified. Computer-use permission for separate rich visual inspection was unavailable. The production client remains unchanged, and no release/tag/push or future-phase work was performed.
 
+## F00-07 — Hermes Agent reuse and architecture reassessment
+
+The owner requested an independent architecture review before v0.1.0. Audited stable Hermes Agent v1.0.7, commit `364f6582025d4c9c85690e1030924699f175b02d`, its source, tests, official documentation, licensing and dependency manifests. Added the research task to the official v0.0.1 roadmap, preserving future milestones. The proposal maps all 34 functional and 16 non-functional requirements, evaluates six reuse strategies, includes three complete architecture proposals, a weighted matrix and sensitivity analysis, a proposed revised roadmap and two ADRs.
+
+| Deliverable | Evidence/status |
+|---|---|
+| Source, security and license audit | [Hermes evaluation](research/hermes-agent-evaluation.md); unrestricted agent execution disqualified pending verified whole-process isolation and Core authorization |
+| Requirements coverage | [All 50 requirements](research/hermes-requirements-coverage.md) |
+| Reproducible backend experiment | [Comparison and reproduction](research/backend-architecture-comparison.md); isolated Rust and Python fixture implementations in `experiments/hermes-reassessment`, locked dependencies |
+| Measured results | [12 serial Windows runs](research/backend-benchmark-results.json); all passed; Rust fixture 1.71 MiB private idle, Python 44.61 MiB, Python with two actual upstream components 47.14 MiB |
+| UI quality | [Reassessment](research/ui-product-quality-review.md), reusing F00-06 measured results; comparable new screenshots unavailable, visual/assistive and platform acceptance remain incomplete |
+| Architecture and roadmap | [Decision matrix and migration](research/architecture-reassessment.md), [proposed roadmap](research/proposed-roadmap.md), [ADR-023](research/adr-023-hermes-architecture-proposal.md), [ADR-024](research/adr-024-desktop-strategy-reassessment.md) |
+
+Checks: Rust release build, rustfmt and release Clippy with warnings denied passed. Python syntax parsing and benchmark JSON assertions passed. All nine equivalent-workload runs passed mock streaming, cancellation, allowed echo, denied tool/workspace/history access, and persistence across restart; three runs also verified actual upstream provider profile and skill frontmatter parsing. The remaining three health-only baseline runs passed. Four additional smoke runs passed after strengthening process-tree cleanup; their results are excluded from the primary comparison. The requirement matrix has 34 functional and 16 non-functional rows, and all 13 new research relative links resolve. A limited personal-path/private-key pattern scan found no matches. Python 3.14.3, uv, FastAPI and related pinned libraries were used only in an outside-sync experimental environment. No full Hermes loop, real provider/model, OAuth account, cross-platform runtime, full transitive redistribution audit or simultaneous UI/backend run was verified. No complete Hermes memory cost can be inferred. Free disk was monitored, approximately 16.5 GiB remained after builds. No experiment binaries or credentials were added to Git.
+
+Recommendation: keep the Rust sovereign Core and adopt only pure reusable techniques/components immediately after approval. An optional isolated Hermes Python worker is the conditional target once its OS boundary, enforced broker, licensing and resource requirements pass. The fallback is a Rust Core with independent orchestration and selective reuse. Prefer egui on desktop subject to a product-quality and accessibility gate, keep React for browser and evaluate React/Tauri for Android; retain Tauri desktop as fallback. F00-07 research conclusions are delivered, but screenshot and full-runtime evidence remain outstanding. Issue #7 stays open. Production is unchanged, and the owner must approve the architecture before migration or v0.1.0.
+
 ## Decisions and next steps
 
 The documented direction remains a modular Rust Core and Axum server, React/TypeScript, Tauri and on-demand Python workers, with local SQLite and NAS archive. The initial proposed providers are Strata and Ollama. See [decisions and risks](09-decisiones-riesgos.md) for ADR-021 and choices that require later prototypes. Runtime architecture remains unchanged. The active phase depends on verified Windows and Linux builds before its release gate may be declared complete.
 
 - The foundation implementation commits remain local. Publish them only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
 - Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.
-- When publication is authorized, push the foundation commits, supervise hosted Windows and Linux CI, record the results and close verified GitHub issues with remotely available commits. Create the local `v0.0.1` tag only when the mandatory release gate is satisfied. No workers or inference dependencies have been introduced.
+- When publication is authorized, push the foundation commits, supervise hosted Windows and Linux CI, record the results and close verified GitHub issues with remotely available commits. Create the local `v0.0.1` tag only when the owner authorizes it and mandatory release gates are satisfied. No production workers or inference dependencies have been introduced.
 
 ## Handoff template
 
