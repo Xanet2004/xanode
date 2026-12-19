@@ -4,7 +4,9 @@
 
 **Xanode** (Xa + node) is a modular, local-first personal AI platform. A self-hosted server governs memory, permissions, tools and automation. Clients connect from Windows, Linux, Android or the web, and models run on available compute nodes. The design allows users to change models, computers or operating systems while preserving their data.
 
-**Status:** v0.0.1 foundations are implemented and verified locally on Windows. The minimal Core, health server, web client, Tauri desktop client and resource preflight are available for development testing. The release gate is pending hosted Windows/Linux CI and Linux platform verification. The broader product remains planned.
+**Status:** v0.0.1 foundations are under final verification. The minimal Core, health server, browser client, native egui desktop client, retained Tauri fallback and resource preflight are available for development testing. Publication requires owner approval and hosted Windows/Linux CI. The broader product remains planned.
+
+The approved architecture uses Rust/Axum for the sovereign Core, egui for desktop subject to acceptance, React/TypeScript for browser, and React/Tauri 2 for Android subject to future testing. SQLite and replaceable local inference providers remain planned. Hermes Agent is a primary technical reuse reference and an optional isolated Python worker candidate; all authorization and data ownership remain in Core. See [ADR-023](docs/research/adr-023-hermes-architecture-proposal.md) and [ADR-024](docs/research/adr-024-desktop-strategy-reassessment.md).
 
 ## Goals
 

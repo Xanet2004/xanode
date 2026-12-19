@@ -9,11 +9,11 @@
 | DB acceso | rusqlite con SQLite bundled o wrapper elegido en F00/F01 | Revisar compatibilidad de extensión sqlite-vec/SQLCipher antes de elegir; un writer acotado |
 | DB/índice | SQLite, FTS5, sqlite-vec versionado | exacta/FTS fallback; Postgres+pgvector solo si justificado |
 | Frontend | React, TypeScript, Vite, pnpm | Web fallback, UI compartida, i18n |
-| Desktop/mobile | Tauri 2 | Kotlin/plugin para Android específico; si PoC falla, cliente nativo separado detrás de misma API |
+| Desktop/mobile | Rust/egui desktop; React/Tauri 2 Android | Shared Core API; Tauri desktop retained during acceptance; validate Android in its milestone |
 | Contratos | REST/OpenAPI, SSE, WS; WebRTC para voz | Eventos tipados, tests de versión |
 | Logs | tracing JSON/redactado | Métricas locales, no SaaS obligatorio |
 | Config/security | TOML/JSON validado + keyring; TLS; hashing seguro tokens | Elegir librerías mantenidas y prueba multi-OS; no criptografía propia |
-| Workers | Python 3.x soportado por dependencias, uv + FastAPI/IPC según PoC | Procesos bajo demanda, lock y adapters |
+| Workers | Rust or Python with pinned dependencies | Optional isolated Hermes worker; reuse existing libraries, on-demand lifecycle and bounded adapters |
 | Inferencia | Strata, Ollama | llama.cpp después; API local primero |
 | Embeddings | multilingual E5 Small + ONNX CPU | modelo ligero compatible según eval |
 | Voz | Pipecat/WebRTC, Faster Whisper, Silero VAD/Smart Turn, Kokoro | Whisper.cpp/Piper, voces avanzadas después |
@@ -38,7 +38,7 @@ xanode/
 ├── README.md
 ├── docs/                       # especificaciones, ADR, STATUS, changelog
 ├── apps/
-│   ├── desktop/                # Tauri; frontend compartido
+│   ├── desktop/                # Native egui and retained Tauri fallback
 │   ├── web/                    # cliente web de acceso y pruebas
 │   └── mobile/                 # empaquetado Tauri Android / Kotlin cuando llegue
 ├── crates/
@@ -75,7 +75,9 @@ xanode/
 └── .gitignore
 ```
 
-En 0.0.1 basta con crates/core y server pequeños, cliente mínimo, fixtures/CI; la estructura puede evolucionar sin imponer 12 crates vacíos. No replicar Tauri desktop/mobile si un único paquete nativo soporta ambos en PoC. No crear archivos pyproject/lock de workers inexistentes.
+In 0.0.1 keep Core/server, native health client, browser, fallback, fixtures and CI small. Do not scaffold workers before their tickets. Use shared API/event contracts, fixtures, i18n and design assets across clients.
+
+Before each relevant implementation ticket, inspect pinned Hermes components and choose direct reuse, optional adapter/worker, selective source adaptation, necessary reimplementation or independent implementation. Record rationale, exact version, required copyright/license notices, dependency review, API and safety tests, update/rollback. Python is permitted for meaningful reuse. Do not fork or port entire modules simply for language uniformity. Keep Agent Skills compatibility where practical. Verify isolated worker execution and Core policy before enabling agent tools.
 
 ## Git y estrategia de versiones
 

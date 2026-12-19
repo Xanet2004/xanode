@@ -16,6 +16,9 @@ These instructions govern development work. Keep them separate from product func
 - Keep active SQLite files out of NAS, SMB and Synology Drive synchronization. Export coherent snapshots and verified objects. Verify remote archival before deleting local data.
 - LLM providers are replaceable. Test each model's support for tool calling, vision, context, cancellation and structured JSON.
 - Avoid premature complexity. Use a modular monolith, small interfaces and specialized processes where necessary. Avoid a microservice, worker or framework for every feature.
+- Before implementing providers, agent loops, context compression, retrieval, memory, Agent Skills, tools, MCP, delegation, coding, scheduling, Google integrations, computer control, ComfyUI, voice or plugins, inspect the relevant pinned Hermes Agent implementation. Record the chosen approach and rationale: direct reuse, adapter or optional worker, selective MIT source reuse, necessary behavior reimplementation, or independent implementation when unsuitable.
+- Prefer existing implementations and preserve the Agent Skills open standard where practical. Python is permitted when it materially reduces effort. Avoid porting large modules solely to unify languages. Record upstream version, provenance, notices, license compatibility, tests and upgrade/rollback strategy.
+- Hermes is optional and on demand. Do not execute unrestricted agents, tools, plugins, filesystem or network access before the OS isolation and fail-closed authorization gates approved in ADR-023 pass. Core exclusively owns policy, credentials, memory and workspace boundaries.
 
 ## Ticket delivery
 - Add tests appropriate to the change, run relevant formatting, lint and test commands, and verify the actual experience when a UI is involved.

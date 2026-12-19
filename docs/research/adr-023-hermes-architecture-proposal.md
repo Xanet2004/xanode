@@ -1,6 +1,6 @@
 # ADR-023 — Keep sovereign Rust authority and conditionally reuse Hermes
 
-Status: proposed, pending owner approval. Supplements prior architecture decisions and does not change production.
+Status: accepted by the project owner in F00-08. Optional Hermes runtime remains gated by OS isolation, Core authorization, licensing, resource and platform verification; no agent runtime is introduced in v0.0.1.
 
 Context: Hermes v1.0.7 contains reusable agent, provider, skill, context, persistence and integration code, but its documented security boundary is whole-process OS isolation and the pre-tool hook cannot solely enforce policy. Equivalent mock Rust uses 1.71 MiB private idle versus 44.61 MiB Python and 47.14 MiB with two Hermes module imports. Full runtime resource cost is unverified.
 

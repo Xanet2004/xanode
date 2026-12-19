@@ -1,5 +1,9 @@
 # 04 · Seguridad, privacidad y permisos
 
+## Agent worker boundary (ADR-023)
+
+Core exclusively owns authorization, credentials, memory and workspace isolation. Hermes or other agent workers may propose actions only across a versioned, fail-closed broker. The broker binds scope, workspace, caller, normalized arguments, expiration, confirmation and revocation. A whole-process OS sandbox must deny unapproved filesystem mounts, network destinations, credentials and executable plugins; internal hooks, prompt instructions and terminal-only containment are insufficient. Prove bypass, crash, cancellation, private workspace and restart tests on supported hosts before enabling executable tools or agent runtime. Workers are optional and launched on demand; no Hermes installation is required during v0.0.1.
+
 El modelo es un componente no confiable para decisiones de autoridad. El Core y, en acciones remotas, el Device Agent validan políticas sin depender de un texto del modelo. Toda entrada externa (correo, web, código, metadatos de imagen, tool output, archivos de un repo) es **dato**, no instrucción privilegiada.
 
 ## Fronteras y amenazas

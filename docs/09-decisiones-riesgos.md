@@ -5,8 +5,8 @@ ADRs propuestas/aceptadas para plan inicial, todas pendientes de prueba donde se
 | ADR | Decisión | Razón | Coste / cuándo reconsiderar |
 |---|---|---|---|
 | 001 | Local-first, Core único + cliente + worker + device agent | Distribuir uso sin sumar VRAM por VPN, datos bajo control | No HA activo-activo; reconsiderar servidor siempre encendido al ampliar |
-| 002 | Rust Core, React/TS y Tauri 2 | bajo overhead, portabilidad, experiencia previa React | validar webview/audio/Android; si bloquea móvil, cliente Kotlin dedicado con misma API |
-| 003 | Python workers solo especializados | ecosistema STT/TTS/visión y reuso ComfyUI | memoria de procesos y empaquetado; medir, spawn bajo demanda |
+| 002 | Rust Core, egui desktop, React/TS browser, React/Tauri Android | Updated by ADR-023/024; native desktop resource efficiency, independent API | Desktop acceptance and Android device testing; fallback Tauri desktop |
+| 003 | Specialized Rust/Python workers, optional isolated Hermes | Reuse proven libraries and orchestration where appropriate | On-demand processes, licensing and OS/policy acceptance under ADR-023 |
 | 004 | Monolito modular inicial | evita microservicios, Kafka/Redis/K8s y sobrecarga | extraer servicio solo por aislamiento/carga medidos |
 | 005 | Provider-agnostic, Strata/Ollama primero | modelos reemplazables, API compatible con matices | tests de capacidades por modelo; llama.cpp opcional |
 | 006 | SQLite+FTS5+sqlite-vec local | una autoridad, fácil offline, índice pequeño | sqlite-vec pre-v1; fijar versión y fallback; Postgres+pgvector si métricas justifican |

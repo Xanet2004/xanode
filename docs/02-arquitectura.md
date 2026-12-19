@@ -2,6 +2,10 @@
 
 ## Principios
 
+Approved direction (F00-08): Rust/Axum Core, native Rust/egui desktop for Windows and Linux subject to desktop acceptance, React/TypeScript browser, React/Tauri 2 Android subject to real-device acceptance, SQLite, interchangeable Strata/Ollama-compatible providers, and specialized Rust/Python workers on demand. The retained Tauri desktop is the fallback until egui acceptance. All clients use the same Core API and have independent lifecycles.
+
+Hermes Agent is a primary reuse reference and optional isolated Python worker. Core owns security, credentials, memory, workspace isolation, persistent writes and jobs. Evaluate direct reuse, bounded adapters, selective MIT source reuse, necessary behavior reimplementation or independent components in each applicable ticket. No unrestricted execution before ADR-023 isolation and policy verification.
+
 Monolito modular de Rust como autoridad (Core), cliente independiente y workers especializados fuera de proceso cuando aporten aislamiento o acceso a bibliotecas. El cliente no llama directamente a motores o bases de datos. El sistema es personal, no un clúster activo-activo: solo un Core tiene autoridad de escritura sobre un conjunto de datos. Los procesos locales se comunican en loopback o IPC; conexiones remotas via LAN/VPN autenticada. No asumir Red fiable.
 
 ```mermaid
@@ -131,9 +135,9 @@ Ejemplo módulo fitness: `fitness.log_workout` emite `workout.completed`; schedu
 ## Despliegue multiplataforma
 
 - Rutas de datos con API de directorios de aplicación (no constantes C:\Users ni /home). Separar configuración, cache, datos, binarios y modelos; serializar IDs y rutas relativas a raíces autorizadas, nunca rutas de otro equipo.
-- Core binario y servidor web opcional en desktop. Tauri lanza/descubre Core local como proceso independiente; cerrar UI no implica cerrar Core si está configurado como servicio. Linux user service / Windows mecanismo de inicio de usuario se valida en 0.2; evitar root/admin.
+- Run Core as an independent binary process with optional web server. Clients discover/connect to Core and may close independently. User-service installation remains in 0.2; avoid elevated privileges.
 - Python workers aíslan entornos con uv/venv y lock; arrancar cuando se pidan. No instalar intérprete/modelos en cliente puro.
-- Desktop Tauri 2 usa webview del SO; validar media, CSP, selección de archivos y Linux Wayland (portales/consentimiento, no simular permisos globales).
+- Desktop uses egui's native renderer with a Tauri fallback during acceptance. Validate Linux/Wayland, accessibility, file dialogs and feature-specific media integration. Android Tauri uses the system WebView and requires device, permission and lifecycle acceptance in its own milestone.
 - Android es cliente, no maestro por defecto; SDK nativo Kotlin para push/servicios permitidos si plugins no cubren la necesidad, probar segundo plano/Doze y permisos. Web/PWA fallback sin prometer las mismas capacidades.
 - Migrar Core: detener escrituras, snapshot verificado, exportar configuración sin secretos en claro, restaurar en nuevo host, validar esquema y reparear/revocar. No abrir el mismo archivo DB desde dos hosts.
 - Evitar contenedores obligatorios para GPU de Windows. Opcional Docker para pruebas/servicios específicos cuando aporte valor; no usarlo como única forma de ejecutar el sistema.
