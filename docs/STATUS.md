@@ -7,9 +7,9 @@ Last reviewed: 2026-12-19 · Phase v0.0.1 (foundations).
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
 | Last locally implemented ticket | F00-08 — Adopt egui desktop client and finalize architecture |
-| Milestone implementation | F00-01–05 foundation, F00-06/07 research and F00-08 native desktop implemented locally; conditional visual/platform acceptance and publication remain pending |
-| Release gate | Owner visual and publication approval; hosted clean Windows/Linux CI and outstanding Linux native runtime verification |
-| Next step | Review the actual native visual preview, obtain publication approval, push and verify hosted CI before closing completed issues and tagging v0.0.1 |
+| Milestone implementation | F00-01–05 foundation, F00-06/07 research and F00-08 native desktop implemented; owner approved the visual preview and migration |
+| Release gate | Owner approval received; clean hosted Windows/Linux CI remains mandatory. Linux native GUI runtime is unverified and the Tauri fallback remains available |
+| Next step | Verify the corrected release candidate in hosted CI before closing completed issues, tagging and publishing v0.0.1 |
 | Implementation | Rust Core, loopback health server, egui native desktop, React browser; Tauri desktop fallback retained |
 | Application tests | 28 tests passed on Windows (15 Rust, seven web unit, four preflight, two browser); additional native UI and resource smoke tests |
 | Platforms | Windows native Core, egui, Tauri/WebView2 and Edge verified; Linux/Wayland and Android runtime unverified |
@@ -241,6 +241,12 @@ Approximately 69.7% less private memory than the Tauri health client; see [raw r
 Dependency review: `cargo metadata --filter-platform x86_64-pc-windows-msvc --locked --offline` resolved 395 package records, including four local unlicensed workspace crates; all 391 registry packages declared license expressions. The graph includes MPL-2.0 packages, a dual Apache-2.0/GPL option, and the bundled egui font obligations (OFL-1.1 and Ubuntu-font-1.0); preserve applicable notices, attribution and MPL source obligations before distributing binaries. Review actual Linux and packaged dependencies before distribution. The project license remains undecided (ADR-021); no third-party source was copied and no binary redistribution is authorized. The locked JavaScript audit reported no known vulnerabilities; a Rust advisory database audit was unavailable. The new native production dependencies are locked and the Markdown/image libraries are development-only.
 
 Builds and dependencies ran outside Synology Drive; disk usage was monitored and only an old project-owned Cargo debug cache was removed to recover space. Production Core/browser contracts remain unchanged. The owner must review screenshots before publication. Linux GUI/Wayland, per-monitor DPI, complete assistive technology and Android remain unverified; Linux hosted compilation and tests are pending, Android and feature-specific accessibility tests retain their planned milestone. ADR-022 is historical and will be superseded after the conditional egui acceptance is satisfied. F00-06, F00-07 and F00-08 remain open until commits are remote and the relevant criteria pass.
+
+## Release candidate verification
+
+The owner approved F00-08, native egui migration and publication of v0.0.1. The foundation commits were pushed without force-pushing. GitHub [milestone v0.0.1](https://github.com/Xanet2004/xanode/milestone/1) groups F00-01–F00-08. The official exit criteria require clean hosted builds/tests on Windows and Linux, documented local health and native/browser smoke, and no tracked secrets/generated artifacts. The retained Tauri fallback and outstanding Linux GUI/Wayland, accessibility, GPU and Android limitations remain documented.
+
+The [first hosted run](https://github.com/Xanet2004/xanode/actions/runs/50492010753) on `042dbf4` passed repository quality, but both OS debug test suites failed at the keyboard input test because the headless egui context dropped unapplied texture updates. The test now explicitly clears these updates because no renderer is used. Production rendering and health logic are unchanged. Local formatting and the targeted release keyboard test passed on Windows. The corrected candidate must pass both hosted debug test jobs before publication.
 
 ## Decisions and next steps
 

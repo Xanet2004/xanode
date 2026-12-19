@@ -202,13 +202,24 @@ mod tests {
     fn keyboard_focus_activates_theme_and_refresh() {
         let ctx = egui::Context::default();
         let mut app = HealthApp::new(&ctx);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| app.render(ui));
-        let _ = ctx.run_ui(key(egui::Key::Tab), |ui| app.render(ui));
+        // This headless test exercises input, so it intentionally discards texture uploads.
+        ctx.run_ui(egui::RawInput::default(), |ui| app.render(ui))
+            .textures_delta
+            .clear();
+        ctx.run_ui(key(egui::Key::Tab), |ui| app.render(ui))
+            .textures_delta
+            .clear();
         assert!(ctx.memory(|memory| memory.focused()).is_some());
-        let _ = ctx.run_ui(key(egui::Key::Enter), |ui| app.render(ui));
+        ctx.run_ui(key(egui::Key::Enter), |ui| app.render(ui))
+            .textures_delta
+            .clear();
         assert!(app.theme == Theme::Light);
-        let _ = ctx.run_ui(key(egui::Key::Tab), |ui| app.render(ui));
-        let _ = ctx.run_ui(key(egui::Key::Enter), |ui| app.render(ui));
+        ctx.run_ui(key(egui::Key::Tab), |ui| app.render(ui))
+            .textures_delta
+            .clear();
+        ctx.run_ui(key(egui::Key::Enter), |ui| app.render(ui))
+            .textures_delta
+            .clear();
         assert!(app.pending.is_some());
     }
 }
