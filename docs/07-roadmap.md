@@ -20,7 +20,7 @@ Estado inicial: **ninguna fase implementada**. Las versiones son hitos previstos
 
 Approved reuse sequence (ADR-023): review Hermes source before each relevant ticket. Start with provider/profile and skill metadata in 0.1, without executing tools. In 0.2 define and verify worker isolation, protocol and fail-closed broker with mocks. In 0.3 evaluate selective retrieval/context adapters. In 0.6 require adversarial isolation, authorization, dependency licensing and actual resource tests before executable agent, skill, MCP or computer tools. Progressively evaluate coding/delegation (0.7), voice (0.8), ComfyUI (0.10), Google/scheduling (0.12) and plugins in their original milestones. Core retains all writes, credentials, memory, permissions and workspace isolation. Hermes installation is optional. Preserve every requirement and existing ticket acceptance criterion.
 
-**Salida:** clon limpio compila en CI de ambos OS, /health responde, cliente muestra online/offline, no secretos ni archivos generados trackeados. Smoke local documentado. Si Tauri falla en una plataforma, mantener cliente web y documentar bloqueo antes de incorporar empaquetado. No es un chatbot aún.
+**Exit:** a clean checkout builds in hosted Windows and Linux CI; /health responds and native desktop/browser show online/offline states; no tracked secrets or generated artifacts. Local smoke, resource and platform results are documented. Retain the Tauri and browser fallback if native desktop acceptance fails on a platform and record the blocker before packaging. The owner must approve visuals and publication. Chat remains in v0.1.0.
 
 ## v0.1.0 · Chatbot local
 

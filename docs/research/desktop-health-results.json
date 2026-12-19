@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "os": "Windows",
+  "kernel": "10.0.26300.0",
+  "logicalProcessors": 16,
+  "repetitions": 2,
+  "seconds": 5,
+  "extendedSeconds": 30,
+  "gpuMemory": "unavailable",
+  "installedSize": "unavailable (no installer built)",
+  "runs": [
+    {
+      "candidate": "health-egui",
+      "scenario": "idle-online",
+      "repetition": 1,
+      "profileState": "no app profile; OS caches unchanged",
+      "executableMiB": 7.74,
+      "status": "measured",
+      "startupMs": 209,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.16,
+          "processes": 1,
+          "privateMiB": 44.64,
+          "summedWorkingSetMiB": 90.12,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.2,
+          "processes": 1,
+          "privateMiB": 44.64,
+          "summedWorkingSetMiB": 90.12,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.17,
+          "processes": 1,
+          "privateMiB": 44.63,
+          "summedWorkingSetMiB": 90.12,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.14,
+          "processes": 1,
+          "privateMiB": 44.63,
+          "summedWorkingSetMiB": 90.12,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 5.12,
+          "processes": 1,
+          "privateMiB": 44.91,
+          "summedWorkingSetMiB": 90.36,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "clientClosedNormally": true,
+      "coreIndependent": true
+    },
+    {
+      "candidate": "health-egui",
+      "scenario": "idle-online",
+      "repetition": 2,
+      "profileState": "no app profile; OS caches unchanged",
+      "executableMiB": 7.74,
+      "status": "measured",
+      "startupMs": 34,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.12,
+          "processes": 1,
+          "privateMiB": 44.64,
+          "summedWorkingSetMiB": 90.16,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.33,
+          "processes": 1,
+          "privateMiB": 44.64,
+          "summedWorkingSetMiB": 90.16,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.49,
+          "processes": 1,
+          "privateMiB": 44.64,
+          "summedWorkingSetMiB": 90.16,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 4.66,
+          "processes": 1,
+          "privateMiB": 44.64,
+          "summedWorkingSetMiB": 90.16,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 5.85,
+          "processes": 1,
+          "privateMiB": 44.79,
+          "summedWorkingSetMiB": 90.23,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "clientClosedNormally": true,
+      "coreIndependent": true
+    },
+    {
+      "candidate": "health-tauri",
+      "scenario": "idle-online",
+      "repetition": 1,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 626,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.55,
+          "processes": 7,
+          "privateMiB": 145.05,
+          "summedWorkingSetMiB": 331.96,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.61,
+          "processes": 7,
+          "privateMiB": 147.86,
+          "summedWorkingSetMiB": 338.08,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.64,
+          "processes": 7,
+          "privateMiB": 147.62,
+          "summedWorkingSetMiB": 337.85,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 5.05,
+          "processes": 7,
+          "privateMiB": 148.5,
+          "summedWorkingSetMiB": 340.23,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "clientClosedNormally": true,
+      "coreIndependent": true
+    },
+    {
+      "candidate": "health-tauri",
+      "scenario": "idle-online",
+      "repetition": 2,
+      "profileState": "reused profile where applicable",
+      "executableMiB": 8.02,
+      "status": "measured",
+      "startupMs": 40,
+      "interactiveMarkerMs": null,
+      "samples": [
+        {
+          "second": 1.42,
+          "processes": 7,
+          "privateMiB": 143.57,
+          "summedWorkingSetMiB": 325.55,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 2.53,
+          "processes": 7,
+          "privateMiB": 149.12,
+          "summedWorkingSetMiB": 340.09,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 3.99,
+          "processes": 7,
+          "privateMiB": 148.89,
+          "summedWorkingSetMiB": 340.4,
+          "cpuCorePercent": 0.0
+        },
+        {
+          "second": 5.44,
+          "processes": 7,
+          "privateMiB": 149.22,
+          "summedWorkingSetMiB": 343.9,
+          "cpuCorePercent": 0.0
+        }
+      ],
+      "frameIntervals": null,
+      "clientClosedNormally": true,
+      "coreIndependent": true
+    }
+  ]
+}

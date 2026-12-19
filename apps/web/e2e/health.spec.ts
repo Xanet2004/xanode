@@ -7,7 +7,7 @@ test('displays offline, reconnects and reports the Core version', async ({ page 
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Offline');
   await page.unroute(healthEndpoint);
-  await page.route(healthEndpoint, (route) => route.fulfill({ json: fixture, headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' } }));
+  await page.route(healthEndpoint, (route) => route.fulfill({ json: fixture, headers: { 'Access-Control-Allow-Origin': new URL(page.url()).origin } }));
   await page.getByRole('button', { name: 'Refresh status' }).click();
   await expect(page.getByRole('status')).toContainText('Online');
   await expect(page.getByText(fixture.version, { exact: true })).toBeVisible();

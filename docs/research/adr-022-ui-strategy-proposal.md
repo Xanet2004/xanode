@@ -1,6 +1,6 @@
 # Proposed ADR-022: shared frontend and independent Core lifecycle
 
-- Status: Proposed — pending project-owner decision.
+- Status: Historical proposal. The owner conditionally accepted ADR-024 in F00-08; supersession follows completed egui acceptance. Tauri remains the fallback.
 - Context: F00-06 evaluates desktop resource use against the requirement for Windows, Linux, Android and accessible browser access. The Core is independent and owns data, permissions, model management and orchestration. The existing production path is Tauri 2 with React/TypeScript.
 - Proposed direction: Retain the shared React/Tauri and browser frontend for initial product development. Evaluate isolated Rust-native components or a separate native desktop client only when profiling a representative deployed workload demonstrates that the measured benefit justifies the additional UI surface. This proposal is contingent on the final evaluation evidence and owner approval.
 - Alternatives: A shared native Rust desktop/mobile frontend plus a separate DOM web client; a separate native desktop client and shared React web/mobile; incremental native platform adapters for individually demonstrated bottlenecks.

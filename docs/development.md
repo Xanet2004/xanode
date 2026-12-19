@@ -3,16 +3,19 @@
 ## Prerequisites
 
 - Git, Rust 1.100.1 with rustfmt and Clippy (the repository pins this toolchain), Node.js 24 or 26 LTS, and pnpm 11.25.0.
-- Windows 11: MSVC C++ build tools, Windows SDK and Microsoft Edge WebView2 Runtime.
-- Linux: native compiler, pkg-config, WebKitGTK 4.1, OpenSSL, xdo, AppIndicator and librsvg development packages. On Ubuntu 24.04, install the packages below. For other distributions, consult the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/).
+- Windows 11: MSVC C++ build tools and Windows SDK; Microsoft Edge WebView2 Runtime for the retained Tauri fallback.
+- Linux: native compiler, pkg-config, Wayland/X11, fontconfig and OpenGL libraries; WebKitGTK and associated libraries for the fallback. On Ubuntu 24.04, use the following packages. For the fallback, consult the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev \
-  libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+  libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+  libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev libfontconfig1-dev
 ```
 
 Install Rust with [rustup](https://rust-lang.org/tools/install/) and Node from the [official Node.js distributions](https://nodejs.org/en/download). With Node available, install the pinned pnpm version and check the tools.
+
+On Windows, reopen PowerShell after Rust installation or temporarily add the standard rustup executable directory to the current session with `$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"`.
 
 ```text
 npm install --global pnpm@11.25.0
@@ -65,13 +68,15 @@ For the browser client, run in a second terminal and open `http://127.0.0.1:5173
 pnpm dev
 ```
 
-The production web preview is available at `http://127.0.0.1:4173` with `pnpm preview` after building. Start the desktop proof of concept in a separate terminal after building the web assets.
+The production web preview is available at `http://127.0.0.1:4173` with `pnpm preview` after building. Start the native desktop in a separate terminal. It does not require the web assets.
 
 ```text
-cargo run -p xanode-desktop --locked
+cargo run -p xanode-desktop --release --locked
 ```
 
-The two clients share the same interface. Start and stop the Core to verify the online/offline indicator and Core version. The refresh button requests an immediate check, and the UI also polls periodically. The desktop client is a standalone executable for development testing; installers and automatic service startup are planned for later work.
+Both clients use the same health contract. Start and stop the Core to verify the online/offline indicator and Core version. The native refresh button requests an asynchronous check, and the UI polls every five seconds when visible. Closing the client leaves Core running. The retained Tauri fallback can be started with `cargo run -p xanode-desktop-tauri --locked` after building the web assets. Installers and automatic service startup remain planned for later work.
+
+The separate synthetic chat preview uses the existing F00-06 Markdown fixture. Launch with `cargo run -p xanode-desktop --release --locked --example visual_preview -- chat`. To capture a rendered application viewport, supply an absolute PNG output path after `chat`, `health-dark` or `health-light`. Health previews optionally accept an expected state (`online`, `offline`, `error`).
 
 ## Quality checks
 
@@ -106,3 +111,19 @@ XANODE_SERVER_BIN="$PWD/target/debug/xanode-server" pnpm test:e2e
 ```
 
 If the binary environment variable is absent, the live test is skipped and the synthetic UI test still runs. For full milestone verification, supply the binary and confirm no tests were skipped. Use Gitleaks 8.30.1 and actionlint 1.7.12 from their official releases with verified checksums to scan the repository and validate `.github/workflows/ci.yml` locally. CI runs both checks and the Windows/Linux build matrix when the revision becomes available remotely.
+
+If the default test preview port 4173 is already allocated, set `XANODE_E2E_PORT=5173` when that port is free. Both ports are already in the Core's explicit loopback development-origin allowlist.
+
+On Windows, run the native UI smoke using Windows PowerShell with the two release binaries and port 3210 free:
+
+```powershell
+powershell.exe -NoProfile -File scripts/desktop-smoke.ps1 -DesktopBinary target/release/xanode-desktop.exe -ServerBinary target/release/xanode-server.exe
+```
+
+The script opens only the test application, invokes its accessible buttons, resizes the window, starts and stops its own Core and confirms the Core survives closing the client. The release health-only resource comparison reuses the process-tree sampler from F00-06:
+
+```powershell
+& experiments/ui-frameworks/benchmark.ps1 -BuildRoot $buildRoot -Output $outputPath -Repetitions 2 -Seconds 5 -Candidates @('health-egui','health-tauri') -OnlyScenarios @('idle-online')
+```
+
+Use an outside-sync build root containing the workspace release binaries in `target/release` and an outside-sync output path. The earlier rich UI benchmark remains independent.

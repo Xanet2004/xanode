@@ -12,7 +12,7 @@ if (-not $IsWindows) { throw 'This process-tree sampler requires Windows PowerSh
 $BuildRoot = (Resolve-Path -LiteralPath $BuildRoot).Path
 $bin = Join-Path $BuildRoot 'target/release'
 $core = Join-Path $bin 'xanode-server.exe'
-$executables = @{ baseline = 'xanode-desktop.exe'; tauri = 'ui-study-tauri.exe'; egui = 'ui-study-egui.exe' }
+$executables = @{ baseline = 'xanode-desktop.exe'; tauri = 'ui-study-tauri.exe'; egui = 'ui-study-egui.exe'; 'health-egui' = 'xanode-desktop.exe'; 'health-tauri' = 'xanode-desktop-tauri.exe' }
 $sandbox = Join-Path $BuildRoot ('runs-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $sandbox | Out-Null
 $config = Join-Path $sandbox 'core.toml'
@@ -88,19 +88,21 @@ foreach ($candidate in $Candidates) {
     if (-not $executables.ContainsKey($candidate)) { throw "Unknown candidate: $candidate" }
     $exe = Join-Path $bin $executables[$candidate]
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Write-Warning "Skipping missing release executable: $candidate"; continue }
-    $profile = if ($candidate -ne 'egui') { Join-Path $sandbox "$candidate-profile" } else { '' }
+    $healthOnly = $candidate -in @('baseline','health-egui','health-tauri')
+    $native = $candidate -in @('egui','health-egui')
+    $profile = if (-not $native) { Join-Path $sandbox "$candidate-profile" } else { '' }
     foreach ($scenario in $scenarios) {
         if ($OnlyScenarios.Count -and $scenario.id -notin $OnlyScenarios) { continue }
-        if ($candidate -eq 'baseline' -and $scenario.id -notin @('startup','idle-online','idle-offline','minimized','background-hidden')) { continue }
+        if ($healthOnly -and $scenario.id -notin @('startup','idle-online','idle-offline','minimized','background-hidden')) { continue }
         for ($rep=1; $rep -le $Repetitions; $rep++) {
-            if ($candidate -ne 'egui') {
+            if (-not $native) {
                 $profile = if ($scenario.id -eq 'startup' -and $rep -gt 2) { Join-Path $sandbox "$candidate-profile-pair-$([math]::Ceiling($rep/2))" } else { Join-Path $sandbox "$candidate-profile" }
             }
             $server = $null; $app = $null
             $timer = [Diagnostics.Stopwatch]::StartNew(); $marker = Join-Path $sandbox "$candidate-$($scenario.id)-$rep.ready"
             $metrics = Join-Path $sandbox "$candidate-$($scenario.id)-$rep.metrics.json"
             $samples = [System.Collections.Generic.List[object]]::new()
-            $row = [ordered]@{candidate=$candidate;scenario=$scenario.id;repetition=$rep;profileState=if($candidate -eq 'egui'){'no app profile; OS caches unchanged'}elseif($scenario.id -eq 'startup' -and $rep%2 -eq 1){'fresh app profile, OS caches unchanged'}else{'reused profile where applicable'};executableMiB=[math]::Round((Get-Item -LiteralPath $exe).Length/1MB,2);status='failed';startupMs=$null;interactiveMarkerMs=$null;samples=$samples}
+            $row = [ordered]@{candidate=$candidate;scenario=$scenario.id;repetition=$rep;profileState=if($native){'no app profile; OS caches unchanged'}elseif($scenario.id -eq 'startup' -and $rep%2 -eq 1){'fresh app profile, OS caches unchanged'}else{'reused profile where applicable'};executableMiB=[math]::Round((Get-Item -LiteralPath $exe).Length/1MB,2);status='failed';startupMs=$null;interactiveMarkerMs=$null;samples=$samples}
             try {
                 if ($scenario.online) {
                     $server = Start-Process -FilePath $core -WindowStyle Hidden -PassThru -Environment @{XANODE_CONFIG=$config}
@@ -118,11 +120,11 @@ foreach ($candidate in $Candidates) {
                     if ($app.MainWindowHandle -ne 0 -and $null -eq $row.startupMs) { $row.startupMs = $timer.ElapsedMilliseconds }
                     if ($null -eq $row.interactiveMarkerMs -and (Test-Path -LiteralPath $marker)) { $row.interactiveMarkerMs = $timer.ElapsedMilliseconds }
                     if ($null -ne $row.startupMs -and $null -ne $row.interactiveMarkerMs) { break }
-                    if ($candidate -eq 'baseline' -and $row.startupMs) { break }
+                    if ($healthOnly -and $row.startupMs) { break }
                     Start-Sleep -Milliseconds 30
                 }
                 if (-not $row.startupMs -and $app.MainWindowHandle -ne 0) { $row.startupMs=$timer.ElapsedMilliseconds }
-                if ($candidate -ne 'baseline' -and $null -eq $row.interactiveMarkerMs) { throw 'Interactive marker not received' }
+                if (-not $healthOnly -and $null -eq $row.interactiveMarkerMs) { throw 'Interactive marker not received' }
                 if ($null -eq $row.startupMs) { throw 'Window not observed' }
                 $windowHandle = $app.MainWindowHandle
                 if ($scenario.minimize) {
@@ -150,6 +152,14 @@ foreach ($candidate in $Candidates) {
                 }
                 $row.frameIntervals = $null
                 if (Test-Path -LiteralPath $metrics) { try { $row.frameIntervals=Get-Content -LiteralPath $metrics -Raw | ConvertFrom-Json } catch { } }
+                if ($healthOnly -and $scenario.online) {
+                    $app.Refresh()
+                    $row.clientClosedNormally = $app.CloseMainWindow() -and $app.WaitForExit(5000)
+                    if (-not $row.clientClosedNormally) { Stop-OwnedProcess $app }
+                    $health = Invoke-RestMethod 'http://127.0.0.1:3210/v1/health' -TimeoutSec 2
+                    if ($server.HasExited -or $health.status -ne 'ok') { throw 'Core stopped when the client closed' }
+                    $row.coreIndependent = $true
+                }
                 $row.status='measured'
             } catch { $row.error = $_.Exception.Message } finally { Stop-OwnedProcess $app; Stop-OwnedProcess $server }
             $runs.Add([pscustomobject]$row)

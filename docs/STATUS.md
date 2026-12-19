@@ -6,13 +6,13 @@ Last reviewed: 2026-12-19 · Phase v0.0.1 (foundations).
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | None |
-| Last locally researched ticket | F00-07 — Hermes Agent reuse and architecture reassessment |
-| Milestone implementation | F00-01 through F00-05 implemented; F00-06 and F00-07 recommendations documented with outstanding verification |
-| Release gate | Blocked: owner architecture/UI decision, outstanding product and isolation verification relevant to any approved migration, and hosted Windows/Linux CI on foundation commits |
-| Next step | Owner decision on proposed ADR-023 and ADR-024, followed by only approved v0.0.1 follow-up; no subsequent milestone started |
-| Implementation | Rust Core, loopback health server, web and Tauri desktop clients |
-| Application tests | 24 tests passed on Windows (11 Rust, seven web unit, four preflight, two browser) |
-| Platforms | Windows native server, Edge web client and Tauri/WebView2 desktop verified; Linux not verified |
+| Last locally implemented ticket | F00-08 — Adopt egui desktop client and finalize architecture |
+| Milestone implementation | F00-01–05 foundation, F00-06/07 research and F00-08 native desktop implemented locally; conditional visual/platform acceptance and publication remain pending |
+| Release gate | Owner visual and publication approval; hosted clean Windows/Linux CI and outstanding Linux native runtime verification |
+| Next step | Review the actual native visual preview, obtain publication approval, push and verify hosted CI before closing completed issues and tagging v0.0.1 |
+| Implementation | Rust Core, loopback health server, egui native desktop, React browser; Tauri desktop fallback retained |
+| Application tests | 28 tests passed on Windows (15 Rust, seven web unit, four preflight, two browser); additional native UI and resource smoke tests |
+| Platforms | Windows native Core, egui, Tauri/WebView2 and Edge verified; Linux/Wayland and Android runtime unverified |
 | Models verified by Xanode | None |
 
 ## F00-01 — repository and development environment
@@ -48,6 +48,7 @@ Changes in this ticket:
 | F00-05 | [#5 Record resource preflight and platform smoke tests](https://github.com/Xanet2004/xanode/issues/5) |
 | F00-06 | [#6 Evaluate desktop UI frameworks and cross-platform strategy](https://github.com/Xanet2004/xanode/issues/6) |
 | F00-07 | [#7 Evaluate Hermes Agent reuse and reassess Xanode architecture](https://github.com/Xanet2004/xanode/issues/7) |
+| F00-08 | [#8 Adopt egui desktop client and finalize architecture](https://github.com/Xanet2004/xanode/issues/8) |
 
 ### Environment inventory
 
@@ -205,9 +206,45 @@ Checks: Rust release build, rustfmt and release Clippy with warnings denied pass
 
 Recommendation: keep the Rust sovereign Core and adopt only pure reusable techniques/components immediately after approval. An optional isolated Hermes Python worker is the conditional target once its OS boundary, enforced broker, licensing and resource requirements pass. The fallback is a Rust Core with independent orchestration and selective reuse. Prefer egui on desktop subject to a product-quality and accessibility gate, keep React for browser and evaluate React/Tauri for Android; retain Tauri desktop as fallback. F00-07 research conclusions are delivered, but screenshot and full-runtime evidence remain outstanding. Issue #7 stays open. Production is unchanged, and the owner must approve the architecture before migration or v0.1.0.
 
+## F00-08 — Native desktop and accepted architecture
+
+The owner accepted ADR-023 and conditionally accepted ADR-024. The official architecture, development rules, roadmap, modules, privacy and ADR index record Rust/Axum authority, egui desktop, React browser, React/Tauri Android subject to future device tests, SQLite and replaceable providers. Hermes remains a primary reuse reference and optional isolated worker subject to its future gates. No agent runtime, model, inference, production chat or new database was introduced.
+
+The native package `xanode-desktop` uses eframe/egui 0.37.0 with Glow/OpenGL, AccessKit, clipboard and system fonts. The retained Tauri package is `xanode-desktop-tauri`. The client checks the existing loopback endpoint with a bounded background request (three-second timeout, no redirects/proxy, limited response size); prevents overlapping checks, validates the response, schedules a five-second poll unless minimized and requests repaint on completion. It distinguishes loading, offline, invalid response and online/version. The native viewport has a responsive theme and widgets, light/dark palettes, descriptive labels and keyboard focus. The Core remains a separate process. The visual preview is a separate example reusing the research Markdown fixture and uses only synthetic chat.
+
+### Windows verification
+
+| Check | Result |
+|---|---|
+| Rust release workspace build, rustfmt, Clippy all targets with warnings denied | Passed on Windows; both native and Tauri fallback built |
+| Rust release workspace tests | 15 passed (six Core, five server, four native client); health contract, invalid HTTP/data, network failure/recovery, keyboard activation of theme and refresh |
+| React typecheck, lint, production build, seven web tests | Passed |
+| Resource preflight and four tests | Passed; Windows x64, 15.6 GiB visible RAM, discrete and integrated GPUs detected without measuring utilization |
+| Playwright Edge E2E | Two passed, including real Core lifecycle. Port 4173 was occupied by another process; used the existing allowlisted 5173 port instead of interrupting it |
+| Native Windows UI Automation | Actual app passed accessible element labels, theme toggles, resize, refresh, automatic offline/reconnect and closing UI while Core remains online (`scripts/desktop-smoke.ps1`). No screen-reader certification |
+| Viewport capture | Online/dark, offline/light resized to 520×500 logical points, and synthetic Markdown/code/input chat captured using egui's own viewport screenshot API. Corrected initial sidebar overlap and narrow clipping, then inspected recaptured output |
+| Release resource comparison | Four final serial runs passed; both clients closed normally and Core remained online in each |
+| CI syntax and secret scan | actionlint 1.7.12 passed; Gitleaks 8.30.1 passed for Git history and working files. The official cached archives matched the published SHA-256 checksums |
+
+Targeted health-only benchmark on the F00-06 Windows machine: two launches per candidate with the same online Core, five-second sampling after each window is observed. Private memory is the mean of per-run sample means, working sets are summed by associated process IDs (shared pages may repeat), CPU is active delta over the short sample window and can round to zero. The visible-window startup proxy varied across launches and is not time-to-interactive. Both clients are optimized release builds.
+
+| Metric | egui | Tauri fallback |
+|---|---:|---:|
+| Mean private memory (MiB) | 44.68 | 147.48 |
+| Mean summed working set (MiB) | 90.17 | 337.26 |
+| Mean sampled idle CPU (percent of one core) | 0.00 | 0.00 |
+| Startup to window (ms, two observations) | 209, 34 | 626, 40 |
+| Process count | 1 | 7 |
+
+Approximately 69.7% less private memory than the Tauri health client; see [raw runs](research/desktop-health-results.json). The first benchmark attempt collected samples but sometimes failed its normal-window-close check. Refreshed the process handle and separated normal closure from measurement status; all four final runs verified normal closure and independent Core. The prior 82 rich-client results remain the chat workload evidence. No reliable GPU/VRAM, long-duration or unique resident memory measurement is claimed.
+
+Dependency review: `cargo metadata --filter-platform x86_64-pc-windows-msvc --locked --offline` resolved 395 package records, including four local unlicensed workspace crates; all 391 registry packages declared license expressions. The graph includes MPL-2.0 packages, a dual Apache-2.0/GPL option, and the bundled egui font obligations (OFL-1.1 and Ubuntu-font-1.0); preserve applicable notices, attribution and MPL source obligations before distributing binaries. Review actual Linux and packaged dependencies before distribution. The project license remains undecided (ADR-021); no third-party source was copied and no binary redistribution is authorized. The locked JavaScript audit reported no known vulnerabilities; a Rust advisory database audit was unavailable. The new native production dependencies are locked and the Markdown/image libraries are development-only.
+
+Builds and dependencies ran outside Synology Drive; disk usage was monitored and only an old project-owned Cargo debug cache was removed to recover space. Production Core/browser contracts remain unchanged. The owner must review screenshots before publication. Linux GUI/Wayland, per-monitor DPI, complete assistive technology and Android remain unverified; Linux hosted compilation and tests are pending, Android and feature-specific accessibility tests retain their planned milestone. ADR-022 is historical and will be superseded after the conditional egui acceptance is satisfied. F00-06, F00-07 and F00-08 remain open until commits are remote and the relevant criteria pass.
+
 ## Decisions and next steps
 
-The documented direction remains a modular Rust Core and Axum server, React/TypeScript, Tauri and on-demand Python workers, with local SQLite and NAS archive. The initial proposed providers are Strata and Ollama. See [decisions and risks](09-decisiones-riesgos.md) for ADR-021 and choices that require later prototypes. Runtime architecture remains unchanged. The active phase depends on verified Windows and Linux builds before its release gate may be declared complete.
+The approved direction is a modular Rust/Axum Core, native egui desktop, React browser, React/Tauri Android candidate and optional isolated Python/Rust workers, with local SQLite and NAS archive. The initial providers are Strata and Ollama. The Tauri desktop remains a fallback until native acceptance. Hermes execution requires the future ADR-023 isolation and authorization gates. The active phase depends on owner approval and verified Windows/Linux CI before its release gate may be declared complete.
 
 - The foundation implementation commits remain local. Publish them only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
 - Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.

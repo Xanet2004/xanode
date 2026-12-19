@@ -65,7 +65,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev \
-            libayatana-appindicator3-dev librsvg2-dev
+            libayatana-appindicator3-dev librsvg2-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev libfontconfig1-dev
       - name: Install pinned toolchains
         run: |
           npm install --global pnpm@11.25.0
@@ -87,6 +88,7 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
           cargo build --workspace --locked
+          cargo build -p xanode-desktop --release --locked
       - name: Install Chromium and Linux browser dependencies
         if: runner.os == 'Linux'
         run: pnpm --filter @xanode/web exec playwright install --with-deps chromium

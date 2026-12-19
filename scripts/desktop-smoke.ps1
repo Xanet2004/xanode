@@ -1,0 +1,86 @@
+param(
+    [Parameter(Mandatory)][string]$DesktopBinary,
+    [Parameter(Mandatory)][string]$ServerBinary
+)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class NativeSmokeWindow {
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+}
+'@
+$DesktopBinary = (Resolve-Path -LiteralPath $DesktopBinary).Path
+$ServerBinary = (Resolve-Path -LiteralPath $ServerBinary).Path
+if (Get-NetTCPConnection -LocalPort 3210 -State Listen -ErrorAction SilentlyContinue) { throw 'Core port is already in use.' }
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('xanode-desktop-smoke-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $scratch | Out-Null
+$config = Join-Path $scratch 'core.toml'
+Set-Content -LiteralPath $config -Value 'bind = "127.0.0.1:3210"'
+$previousConfig = $env:XANODE_CONFIG
+$env:XANODE_CONFIG = $config
+$desktop = $null
+$server = $null
+
+function Find-Element([string]$Name) {
+    $desktop.Refresh()
+    if ($desktop.HasExited) { throw 'Desktop exited unexpectedly.' }
+    if ($desktop.MainWindowHandle -eq 0) { return $null }
+    $window = [Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty, $Name)
+    return $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Wait-Element([string]$Name) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 12) {
+        $element = Find-Element $Name
+        if ($null -ne $element) { return $element }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Accessible element not found: $Name"
+}
+
+function Invoke-Button([string]$Name) {
+    $button = Wait-Element $Name
+    $invoke = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $invoke.Invoke()
+}
+
+try {
+    $desktop = Start-Process -FilePath $DesktopBinary -PassThru -WindowStyle Normal
+    $null = Wait-Element 'Offline'
+    Invoke-Button 'Light theme'
+    $null = Wait-Element 'Dark theme'
+    Invoke-Button 'Dark theme'
+    $null = Wait-Element 'Light theme'
+    if (-not [NativeSmokeWindow]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, 0, 0, 650, 625, 0x0006)) { throw 'Resize failed.' }
+    $null = Wait-Element 'Refresh status'
+    $server = Start-Process -FilePath $ServerBinary -PassThru -WindowStyle Hidden
+    $ready = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            if ((Invoke-RestMethod 'http://127.0.0.1:3210/v1/health' -TimeoutSec 1).status -eq 'ok') { $ready = $true; break }
+        } catch { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $ready) { throw 'Core did not start.' }
+    Invoke-Button 'Refresh status'
+    $null = Wait-Element 'Online'
+    $null = Wait-Element '0.0.1'
+    $server.Kill()
+    $server.WaitForExit()
+    $null = Wait-Element 'Offline'
+    $server = Start-Process -FilePath $ServerBinary -PassThru -WindowStyle Hidden
+    $null = Wait-Element 'Online'
+    if (-not $desktop.CloseMainWindow() -or -not $desktop.WaitForExit(5000)) { throw 'Desktop did not close normally.' }
+    if ($server.HasExited -or (Invoke-RestMethod 'http://127.0.0.1:3210/v1/health').status -ne 'ok') { throw 'Core stopped when the desktop closed.' }
+    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, automatic offline/reconnect, Core independence.'
+} finally {
+    foreach ($process in @($desktop, $server)) {
+        if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    }
+    $env:XANODE_CONFIG = $previousConfig
+}
