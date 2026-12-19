@@ -1,5 +1,5 @@
 [package]
-name = "xanode-desktop"
+name = "xanode-desktop-tauri"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
