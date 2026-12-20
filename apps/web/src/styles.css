@@ -48,5 +48,9 @@ input, select, textarea { font: inherit; background: #101923; color: #e7edf5; bo
 .chat-main form { margin-top: 12px; display: grid; gap: 10px; }
 .chat-main form button { justify-self: end; }
 .chat-error { color: #ffb1a9; white-space: pre-wrap; }
+.memory-panel { margin-top: 24px; padding: 16px; border: 1px solid #304255; border-radius: 12px; background: #172534; }
+.memory-panel form { display: grid; gap: 8px; margin: 12px 0; }
+.memory-panel article { margin-top: 8px; }
+.memory-source { display: block; overflow-wrap: anywhere; }
 @media (max-width: 720px) { .chat-panel { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .shell { padding: 28px 16px; } .brand { margin-bottom: 28px; } .details div { grid-template-columns: 1fr; gap: 5px; } }

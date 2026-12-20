@@ -32,6 +32,7 @@ pub struct Config {
     pub bind: SocketAddr,
     pub profiles: Vec<crate::provider::Profile>,
     pub remote: Option<RemoteConfig>,
+    pub memory: crate::embedding::MemoryConfig,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -81,6 +82,7 @@ impl Default for Config {
             bind: SocketAddr::from((Ipv4Addr::LOCALHOST, 3210)),
             profiles: vec![crate::provider::Profile::mock()],
             remote: None,
+            memory: Default::default(),
         }
     }
 }
@@ -104,6 +106,9 @@ impl Config {
         }
         crate::provider::validate_profiles(&config.profiles)
             .map_err(|_| ConfigError::InvalidFormat)?;
+        if !config.memory.validate() {
+            return Err(ConfigError::InvalidFormat);
+        }
         if config
             .remote
             .as_ref()

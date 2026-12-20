@@ -52,8 +52,9 @@ async fn main() -> ExitCode {
     }
     let chat = match xanode_core::store::Store::open(&data_dir.join("xanode.sqlite"))
         .ok()
-        .and_then(|store| xanode_server::chat::Chat::new(store, config.profiles).ok())
-    {
+        .and_then(|store| {
+            xanode_server::chat::Chat::with_memory(store, config.profiles, config.memory).ok()
+        }) {
         Some(chat) => chat,
         None => {
             tracing::error!("Unable to initialize local chat storage or providers");

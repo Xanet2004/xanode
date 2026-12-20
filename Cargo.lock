@@ -7369,7 +7369,7 @@ dependencies = [
 
 [[package]]
 name = "xanode-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -7388,7 +7388,7 @@ dependencies = [
 
 [[package]]
 name = "xanode-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "directories",
  "eframe",
@@ -7404,7 +7404,7 @@ dependencies = [
 
 [[package]]
 name = "xanode-desktop-tauri"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tauri",
  "tauri-build",
@@ -7412,7 +7412,7 @@ dependencies = [
 
 [[package]]
 name = "xanode-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-stream",
  "axum",

@@ -193,6 +193,32 @@ enum Update {
     StreamError(String),
     Done,
     Error(String),
+    Memory(MemoryCatalog),
+}
+
+#[derive(Clone, Deserialize)]
+struct MemoryItem {
+    id: String,
+    text: String,
+    state: String,
+    pinned: bool,
+    version: i64,
+    sources: Vec<Value>,
+}
+#[derive(Deserialize)]
+struct MemoryCatalog {
+    enabled: bool,
+    semantic_configured: bool,
+    items: Vec<MemoryItem>,
+}
+#[derive(Default)]
+struct MemoryPanel {
+    open: bool,
+    catalog: Option<MemoryCatalog>,
+    draft: String,
+    query: String,
+    editing: Option<MemoryItem>,
+    delete: Option<String>,
 }
 
 pub struct ChatApp {
@@ -217,6 +243,7 @@ pub struct ChatApp {
     stream: Option<(String, Arc<AtomicBool>)>,
     sender: mpsc::Sender<Update>,
     receiver: mpsc::Receiver<Update>,
+    memory: MemoryPanel,
 }
 
 impl ChatApp {
@@ -254,6 +281,7 @@ impl ChatApp {
         self.busy = false;
         self.delete_pending = false;
         self.error.clear();
+        self.memory = MemoryPanel::default();
         self.health.set_endpoint(ctx, format!("{origin}/v1/health"));
         if let Some(path) = server_path()
             && let Some(parent) = path.parent()
@@ -297,6 +325,7 @@ impl ChatApp {
             stream: None,
             sender,
             receiver,
+            memory: MemoryPanel::default(),
         }
     }
     fn spawn(
@@ -473,6 +502,10 @@ impl ChatApp {
     fn updates(&mut self, ctx: &egui::Context) {
         while let Ok(update) = self.receiver.try_recv() {
             match update {
+                Update::Memory(catalog) => {
+                    self.memory.catalog = Some(catalog);
+                    self.busy = false;
+                }
                 Update::Catalog(conversations, models) => {
                     self.conversations = conversations;
                     self.models = models;
@@ -582,6 +615,130 @@ impl ChatApp {
                     .and_then(|m| m.turn_id.clone())
             })
     }
+    fn memory_action(
+        &mut self,
+        ctx: &egui::Context,
+        method: &'static str,
+        path: String,
+        body: Option<Value>,
+    ) {
+        self.busy = true;
+        self.error.clear();
+        self.spawn(ctx, move |client| {
+            client.api::<Value>(method, &path, body)?;
+            Ok(Update::Memory(client.api("GET", "/memory", None)?))
+        });
+    }
+    fn render_memory(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let enabled = self.online && !self.busy;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(enabled, egui::Button::new("Load memories"))
+                .clicked()
+            {
+                self.busy = true;
+                self.spawn(ctx, |client| {
+                    Ok(Update::Memory(client.api("GET", "/memory", None)?))
+                });
+            }
+            if let Some(catalog) = &self.memory.catalog {
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(if catalog.enabled {
+                            "Disable automatic recall"
+                        } else {
+                            "Enable automatic recall"
+                        }),
+                    )
+                    .clicked()
+                {
+                    let state = !catalog.enabled;
+                    self.memory_action(
+                        ctx,
+                        "POST",
+                        "/memory/settings".into(),
+                        Some(json!({"enabled":state})),
+                    );
+                }
+                if self
+                    .memory
+                    .catalog
+                    .as_ref()
+                    .is_some_and(|c| c.semantic_configured)
+                    && ui
+                        .add_enabled(enabled, egui::Button::new("Index next batch"))
+                        .clicked()
+                {
+                    self.memory_action(ctx, "POST", "/memory/reindex".into(), Some(json!({})));
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label("New memory").id;
+            ui.add(egui::TextEdit::singleline(&mut self.memory.draft).hint_text("New memory"))
+                .labelled_by(label);
+            if ui
+                .add_enabled(
+                    enabled && !self.memory.draft.trim().is_empty(),
+                    egui::Button::new("Save memory"),
+                )
+                .clicked()
+            {
+                let text = self.memory.draft.clone();
+                self.memory_action(ctx, "POST", "/memory".into(), Some(json!({"text":text})));
+            }
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label("Search memories").id;
+            ui.add(egui::TextEdit::singleline(&mut self.memory.query).hint_text("Search memories"))
+                .labelled_by(label);
+            if ui
+                .add_enabled(
+                    enabled && !self.memory.query.trim().is_empty(),
+                    egui::Button::new("Search"),
+                )
+                .clicked()
+            {
+                let query = self.memory.query.clone();
+                self.busy = true;
+                self.spawn(ctx, move |client| {
+                    let mut catalog: MemoryCatalog = client.api("GET", "/memory", None)?;
+                    catalog.items =
+                        client.api("POST", "/memory/search", Some(json!({"query":query})))?;
+                    Ok(Update::Memory(catalog))
+                });
+            }
+        });
+        let items = self
+            .memory
+            .catalog
+            .as_ref()
+            .map(|c| c.items.clone())
+            .unwrap_or_default();
+        egui::ScrollArea::vertical().id_salt("memory-results").max_height(240.).show(ui,|ui|{
+            for item in items {ui.separator();ui.label(&item.text);ui.label(format!("{} · revision {}{}",item.state,item.version,if item.pinned{" · pinned"}else{""}));
+                for source in &item.sources{if source["kind"]=="message"{ui.small(format!("Message {}",source["message_id"].as_str().unwrap_or("unknown")));}else{ui.small("Manually entered");}}
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_enabled(enabled,egui::Button::new("Edit")).clicked(){self.memory.editing=Some(item.clone());}
+                    if ui.add_enabled(enabled,egui::Button::new(if item.state=="candidate"{"Approve"}else if item.state=="active"{"Disable"}else{"Enable"})).clicked(){let state=if item.state=="active"{"disabled"}else{"active"};self.memory_action(ctx,"POST",format!("/memory/{}",item.id),Some(json!({"text":item.text,"state":state,"pinned":item.pinned,"version":item.version})));}
+                    if ui.add_enabled(enabled,egui::Button::new(if item.pinned{"Unpin"}else{"Pin"})).clicked(){self.memory_action(ctx,"POST",format!("/memory/{}",item.id),Some(json!({"text":item.text,"state":item.state,"pinned":!item.pinned,"version":item.version})));}
+                    if ui.add_enabled(enabled,egui::Button::new("Delete memory")).clicked(){self.memory.delete=Some(item.id.clone());}
+                    if self.memory.delete.as_ref()==Some(&item.id)&&ui.add_enabled(enabled,egui::Button::new("Confirm deletion")).clicked(){self.memory.delete=None;self.memory_action(ctx,"DELETE",format!("/memory/{}",item.id),None);}
+                });
+            }
+        });
+        if let Some(item) = &mut self.memory.editing {
+            ui.text_edit_multiline(&mut item.text);
+            if ui
+                .add_enabled(enabled, egui::Button::new("Save edit"))
+                .clicked()
+            {
+                let item = self.memory.editing.take().expect("Editing memory");
+                self.memory_action(ctx,"POST",format!("/memory/{}",item.id),Some(json!({"text":item.text,"state":item.state,"pinned":item.pinned,"version":item.version})));
+            }
+        }
+    }
 }
 
 impl eframe::App for ChatApp {
@@ -659,6 +816,12 @@ impl eframe::App for ChatApp {
                     self.change_server(&ctx);
                 }
             });
+            if ui.button("Memories").clicked() {
+                self.memory.open = !self.memory.open;
+            }
+            if self.memory.open {
+                self.render_memory(ui, &ctx);
+            }
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_id_salt("model-profile")
                     .selected_text(

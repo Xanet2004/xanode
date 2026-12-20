@@ -56,14 +56,21 @@ function Invoke-Button([string]$Name) {
         Start-Sleep -Milliseconds 100
     } while ($clock.Elapsed.TotalSeconds -lt 12)
     if (-not $button.Current.IsEnabled) { throw "Button did not become enabled: $Name" }
-    $invoke = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-    $invoke.Invoke()
+    $pattern = $null
+    if ($button.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($button.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+        if ($pattern.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) { $pattern.Collapse() }
+        else { $pattern.Expand() }
+    } elseif ($button.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Toggle()
+    } else { throw "Accessible control has no supported action: $Name" }
 }
 
-function Set-Message([string]$Text) {
+function Set-Message([string]$Text, [string]$Label = 'Message') {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $condition = [Windows.Automation.AndCondition]::new(
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Message'),
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label),
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
     while ($clock.Elapsed.TotalSeconds -lt 12) {
         $window = [Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
@@ -75,7 +82,7 @@ function Set-Message([string]$Text) {
         }
         Start-Sleep -Milliseconds 100
     }
-    throw 'Accessible message editor not found.'
+    throw "Accessible editor not found: $Label"
 }
 
 try {
@@ -97,11 +104,16 @@ try {
     if (-not $ready) { throw 'Core did not start.' }
     Invoke-Button 'Refresh status'
     $null = Wait-Element 'Online'
-    $null = Wait-Element '0.2.0'
+    $null = Wait-Element '0.3.0'
     Invoke-Button 'New conversation'
     Set-Message 'Synthetic native chat message'
     Invoke-Button 'Send'
     $null = Wait-Element 'This is a deterministic local mock response.'
+    Invoke-Button 'Memories'
+    Set-Message 'Synthetic native memory' 'New memory'
+    Invoke-Button 'Save memory'
+    $null = Wait-Element 'Synthetic native memory'
+    Invoke-Button 'Memories'
     $server.Kill()
     $server.WaitForExit()
     $null = Wait-Element 'Offline'
@@ -113,7 +125,9 @@ try {
     if ($history.Count -ne 1) { throw 'Saved native conversation was not restored.' }
     $messages = Invoke-RestMethod "http://127.0.0.1:3210/v1/conversations/$($history[0].id)/messages"
     if ($messages.messages.Count -ne 2 -or $messages.messages[1].status -ne 'committed') { throw 'Native chat history was not restored.' }
-    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, restart persistence, automatic offline/reconnect, Core independence.'
+    $memory = Invoke-RestMethod 'http://127.0.0.1:3210/v1/memory'
+    if ($memory.items.Count -ne 1 -or $memory.items[0].text -ne 'Synthetic native memory') { throw 'Native memory was not restored.' }
+    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, memory creation and restart persistence, automatic offline/reconnect, Core independence.'
 } finally {
     foreach ($process in @($desktop, $server)) {
         if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }

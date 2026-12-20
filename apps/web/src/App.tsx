@@ -3,6 +3,7 @@ import { fetchHealth, type Health } from './health';
 import { localServer, serverOrigin, type ServerConnection } from './chat';
 import { copy } from './messages';
 import ChatPanel from './ChatPanel';
+import MemoryPanel from './MemoryPanel';
 
 type Connection = { state: 'checking' | 'offline' } | { state: 'online'; health: Health };
 
@@ -76,7 +77,8 @@ export default function App() {
         </dl>
         <button type="button" onClick={() => setRefresh((value) => value + 1)}>{copy.refresh}</button>
       </section>
-      <ChatPanel key={serverRevision} online={connection.state === 'online'} connection={server} />
+      <ChatPanel key={`chat-${serverRevision}`} online={connection.state === 'online'} connection={server} />
+      <MemoryPanel key={`memory-${serverRevision}`} online={connection.state === 'online'} connection={server} />
     </main>
   );
 }

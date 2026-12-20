@@ -52,6 +52,12 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('First synthetic message');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByText('This is a deterministic local mock response.', { exact: true })).toBeVisible();
+    await page.getByText('Memories', { exact: true }).click();
+    await page.getByRole('textbox', { name: 'New memory' }).fill('Synthetic memory: bicycle is green');
+    await page.getByRole('button', { name: 'Save memory' }).click();
+    await expect(page.getByText('Synthetic memory: bicycle is green', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Pin', exact: true }).click();
+    await expect(page.getByText('active · revision 2 · pinned')).toBeVisible();
     await page.getByRole('textbox', { name: 'Conversation title' }).fill('Second synthetic conversation');
     await page.getByRole('button', { name: 'New conversation', exact: true }).click();
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Second synthetic message');
@@ -69,6 +75,11 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await expect(page.getByText('This is a deterministic local mock response.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Second synthetic conversation', exact: true }).click();
     await expect(page.getByText('Second synthetic message', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Load memories' }).click();
+    await expect(page.getByText('Synthetic memory: bicycle is green', { exact: true })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Search memories' }).fill('bicycle');
+    await page.getByRole('button', { name: 'Search memories', exact: true }).click();
+    await expect(page.getByText('Synthetic memory: bicycle is green', { exact: true })).toBeVisible();
   } finally {
     await stopServer(server);
     await rm(data, { recursive: true, force: true });

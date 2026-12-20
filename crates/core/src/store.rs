@@ -101,13 +101,19 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=2).contains(&version) {
+        } else if !(0..=3).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/002_devices.sql"))?;
             tx.pragma_update(None, "user_version", 2)?;
+            tx.commit()?;
+        }
+        if version < 3 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/003_memory.sql"))?;
+            tx.pragma_update(None, "user_version", 3)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -258,6 +264,9 @@ impl Store {
         }
         tx.execute("UPDATE messages SET text=?1,status=?2 WHERE id=(SELECT assistant_message_id FROM turns WHERE id=?3)",params![text,status,id])?;
         let turn = read_turn(&tx, id)?.ok_or(StoreError::Database)?;
+        if status == "committed" {
+            crate::memory::queue_candidate(&tx, &turn)?;
+        }
         tx.commit()?;
         Ok(turn)
     }
@@ -424,7 +433,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            2
+            3
         );
         assert!(Store::open(&path).is_err());
         drop(store);
