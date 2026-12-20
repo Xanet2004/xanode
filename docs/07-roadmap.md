@@ -69,6 +69,14 @@ ADR-025 (owner-approved scope evolution): v0.1.0 persists original history and s
 - [F03-05] Corpus de evaluación sintético es/en con preguntas directas, antiguas, ambiguas, fechas, versión corregida, desconocidas y separadas. Medir recall@5, llamadas evitadas, latencia, calidad, contexto.
 - [F03-06] Diagnóstico local de “buscó / no buscó” sin contenido sensible global; probar conversación larga y errores de contexto.
 
+Owner-requested v0.3.0 corrective tasks after manual v0.2.0 Windows testing:
+
+- [F03-07] Fix Ollama reasoning-only streams, output exhaustion and error classification; configurable reasoning per compatible profile and a short real-model smoke.
+- [F03-08] Discover local Ollama/Strata models and persist stable editable profiles and provider endpoints without routine TOML editing.
+- [F03-09] Provide observable generation progress, durable safe error diagnostics and regression tests without private logging.
+- [F03-10] Prepare optimized Windows/MSVC and Linux portable archives, checksums and optional local Core launcher; preserve independent and remote operation.
+- [F03-11] Construct concise configurable Core-owned system context with actual model/provider, permissions, memory scope and no unsupported tool claims.
+
 **Salida:** memoria persiste, muestra procedencia, recuerda hecho etiquetado y su corrección; suite sin fugas/saludos innecesarios, fixture de contexto no desborda; publicar resultados respecto a objetivos de doc 03. No archivar a NAS aún salvo backup manual seguro.
 
 Implementation decision ADR-026: the optional pinned sqlite-vec partition probe is kept outside production; use bounded exact similarity over scope-bound, rebuildable SQLite vectors and FTS5 with the local CPU E5 worker until production extension portability is verified. Broader workspace access, grants and NAS storage remain in their corresponding phases.

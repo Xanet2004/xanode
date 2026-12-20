@@ -65,6 +65,19 @@ Memory routes use the existing authenticated client boundary (local loopback or 
 
 The v0.1.0 and v0.2.0 conversation and event contracts remain unchanged. Memory and earlier-history excerpts are ephemeral additions to provider context. No new tool-call authority, model-managed memory or cross-scope grants are introduced. See [memory development](memory-development.md).
 
+### v0.3.0 model settings and generation diagnostics
+
+The local-only settings routes use the trusted loopback Host/Origin boundary. Paired remote clients can chat and refresh model availability, but cannot edit provider configuration.
+
+| Route | Request / response |
+|---|---|
+| GET /v1/settings/providers | Persistent local discovery and profile settings; excludes credentials |
+| POST /v1/settings/discovery | `{enabled,ollama_endpoint,strata_endpoint}` validates local endpoints, persists and refreshes discovery |
+| POST /v1/settings/discovery/refresh | Refreshes installed model discovery and returns provider availability/error codes |
+| POST /v1/settings/profiles/{id} | `{endpoint,context_tokens,max_output_tokens,reasoning}` updates an existing stable profile; reasoning is null, boolean or compatible named value |
+
+The existing turn response adds `phase`: `waiting_provider`, `processing`, `reasoning`, `streaming` or the terminal status. SSE uses existing snapshots/deltas to communicate phase changes, including reasoning-only activity. No reasoning text is persisted or sent to clients. A failed assistant message includes its durable `error` code in message history. Model metadata adds `reasoning_options` when advertised. The worker bridge can negotiate progress and safe failure codes with current workers while accepting previous records.
+
 | Método/ruta | Alcance | Fase |
 |---|---|---|
 | GET /v1/health | estado mínimo sin secretos; detalles admin | 0.0 |
