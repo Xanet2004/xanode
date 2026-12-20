@@ -1,0 +1,23 @@
+# Portable Xanode installation
+
+## Windows 11 x64
+
+1. Download the Windows x64/MSVC archive and its `.sha256` file from the approved release assets. Verify the archive using PowerShell `Get-FileHash <archive.zip> -Algorithm SHA256` and compare the reported hash with the checksum file.
+2. Extract into a normal local directory. Run `launch-xanode.cmd` to open the native desktop and start a local Core only if its default loopback address is free. Windows Defender or SmartScreen may show a prompt for an unsigned executable. The portable package does not install a system service.
+3. Keep the existing Ollama or Strata server running. Xanode discovers installed local models and can start inference through the provider API without `ollama run`. Use **Refresh models** and **Model settings** to configure endpoints or budgets. No automatic model download occurs.
+
+Rust, Cargo, pnpm and Visual Studio Build Tools are not required to run an MSVC archive. Windows 11 normally includes the required system graphics and UCRT components; if the host reports a missing MSVC runtime, install the official Microsoft Visual C++ x64 Redistributable. The native egui client uses OpenGL, so a supported graphics driver is required.
+
+## Linux x86_64
+
+Verify `sha256sum -c <archive.tar.gz.sha256>`, extract with `tar -xzf <archive.tar.gz>` and run `./launch-xanode.sh`. The hosted build targets Ubuntu 24.04 x86_64 (glibc 2.39 or compatible newer distribution). Install the distribution's OpenGL/EGL, X11/Wayland, xkbcommon, OpenSSL and system font runtime libraries if required. On Ubuntu 24.04 these are normally available through `libgl1`, `libegl1`, `libx11-6`, `libwayland-client0`, `libxkbcommon0`, `libssl3t64` and `libfontconfig1`. No development toolchain is required. Linux native GUI and other distribution runtime compatibility still require actual acceptance.
+
+## Core lifecycle and configuration
+
+The launcher invokes the adjacent native binary with `--start-core`. Existing listeners on the default Core port are reused or left alone. Selecting a remote origin prevents local Core auto-start. The Core continues independently when the desktop closes; start `xanode-server` directly for console diagnostics or stop it through the documented local administrative shutdown mechanism. For a managed launch, content-free Core messages are appended to `core-launch.log` in the OS-local Xanode data directory. On Windows this is `%LOCALAPPDATA%/Xanode/data`; on Linux use the OS application data directory (`$XDG_DATA_HOME` or `~/.local/share`). The database and configuration stay outside the application folder. See the startup log and health endpoint if the desktop is offline.
+
+The archive contains the native desktop, Core, inference worker and compiled browser assets. With the default local Core listener and packaged `web` directory, open `http://127.0.0.1:3210/`. For remote access, configure the existing private TLS listener and device pairing. The package does not include model weights, Python or an inference engine. Optional E5 embeddings require separate local configuration. See the repository's [memory setup](memory-development.md) and [remote setup](remote-development.md).
+
+## Packaging workflow
+
+The repository CI builds optimized native Core, worker and desktop executables on Windows/MSVC and Linux x86_64. A manual workflow dispatch additionally generates platform archives and SHA-256 files through `scripts/package-release.ps1` and uploads them as workflow artifacts after the mandatory checks. Download those artifacts for acceptance before attaching the verified archive and checksum to an approved GitHub release. Public binary redistribution remains subject to project licensing and third-party notice review (ADR-021). The GNU platform option is for local packaging tests only. No release is published automatically.
