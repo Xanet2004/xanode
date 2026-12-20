@@ -1,19 +1,19 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-20 · Phase v0.1.0 (local chatbot), local verification.
+Last reviewed: 2026-12-20 · Phase v0.1.0 (local chatbot), published.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
-| Last released version | [v0.0.1](https://github.com/Xanet2004/xanode/releases/tag/v0.0.1) |
-| Released commit | `628271a3ecdc2e404b97e6656ed38554ff7b3543` (annotated tag) |
+| Last released version | [v0.1.0](https://github.com/Xanet2004/xanode/releases/tag/v0.1.0) |
+| Released commit | `7bfe488e9d45178ea40b81b0af4c71d2a3b775e7` (annotated tag) |
 | Last locally implemented milestone | F01-01–F01-07 — local chatbot |
-| Milestone implementation | v0.1.0 local conversation persistence, providers, turns, context and clients implemented; [milestone opened](https://github.com/Xanet2004/xanode/milestone/2) |
-| Release gate | Local verification; remote CI and publication are pending owner authorization. No code has been pushed |
-| Next step | Review v0.1.0 local implementation and remaining platform checks; do not start v0.2.0 |
+| Milestone implementation | v0.1.0 local conversation persistence, providers, turns, context and clients implemented; [milestone closed](https://github.com/Xanet2004/xanode/milestone/2) |
+| Release gate | Required Windows/MSVC, Ubuntu and repository-quality CI checks passed; owner manual acceptance deferred |
+| Next step | Develop v0.2.0 locally under owner authorization |
 | Implementation | Rust Core, SQLite private local history, loopback chat API, configured Mock/Strata/Ollama, egui native desktop, React browser; Tauri desktop fallback retained |
 | Application tests | 35 local automated tests passed (22 Rust, seven web, four preflight, two browser), plus native UI smoke and actual Strata/Ollama inference |
-| Platforms | Local Windows GNU Core/egui and Edge; v0.1.0 Linux, MSVC and Android runtime not verified |
+| Platforms | Local Windows GNU Core/egui and Edge; hosted Windows/MSVC and Linux automated checks passed. Linux native GUI and Android runtime pending |
 | Models verified by Xanode | Existing local Strata and Ollama models, synthetic text turns only |
 
 ## v0.1.0 — local chatbot
@@ -51,6 +51,12 @@ Local checks: release builds for Core/server, egui and Tauri fallback passed; Ru
 Preflight, actionlint, Gitleaks history and working-file scans, frozen JavaScript install, pnpm audit and Git integrity checks passed. New Rust dependencies were reviewed through their installed manifests: rusqlite and bundled libsqlite3-sys, async-stream and tokio-util declare MIT; reqwest, async-trait and futures-util declare MIT/Apache-2.0 alternatives. No full Rust advisory database audit was run; license obligations for distributed binaries remain a packaging gate. WSL lists only Docker Desktop; no general-purpose Linux test environment was available. No generated dependency, build, model, database or benchmark log is tracked.
 
 Local implementation commits: `50cf383` (`docs(architecture): define future scoped memory ownership`) and `a705cad` (`feat(chat): implement persistent local chatbot and provider adapters`). The smoke script was subsequently verified again with one deterministic run after tightening pagination and failure exit handling. Keep all v0.1.0 issues and the milestone open until the corresponding commits are published and required hosted checks pass. No release tag or v0.2.0 work.
+
+### Published release verification
+
+Required [CI run 50643773039](https://github.com/Xanet2004/xanode/actions/runs/50643773039) completed successfully on the exact candidate `7bfe488`: repository-quality (actionlint and Gitleaks), Windows 2025/MSVC and Ubuntu 24.04 (Rust formatting, Clippy, tests and native build, web checks, preflight and Chromium smoke). Git integrity and tracked-path checks passed. Issues #9–#15 and milestone 2 were closed. The annotated tag was verified remotely and [v0.1.0](https://github.com/Xanet2004/xanode/releases/tag/v0.1.0) published as a source-only release. The owner explicitly deferred manual acceptance without blocking development or automated release approval.
+
+Pending owner acceptance: start Core and both clients on the home machine; exercise real Strata and Ollama text chat, stop, retry and switch profiles; restart Core and confirm original conversation history; check native GUI/Wayland where available and basic accessibility. Android runtime, full DPI/accessibility, GPU and Linux native GUI remain unverified.
 
 The following sections retain the historical v0.0.1 release evidence.
 
@@ -303,7 +309,7 @@ The approved direction is a modular Rust/Axum Core, native egui desktop, React b
 
 - The foundation release is complete. Its annotated tag remains fixed at the verified commit; this handoff record follows publication on main. Future pushes and releases require owner approval. Use English Conventional Commits.
 - Keep code, build outputs, models and personal data subject to the existing synchronization and storage rules. No production workers or inference dependencies have been introduced.
-- v0.1.0 has since been implemented locally as recorded above. Await owner instruction before publication or any v0.2.0 work.
+- v0.1.0 is published as recorded above. The owner authorized local v0.2.0 development, with manual acceptance pending.
 
 ## Handoff template
 
