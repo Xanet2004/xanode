@@ -1,20 +1,37 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-20 · Phase v0.1.0 (local chatbot), published.
+Last reviewed: 2026-12-20 · Phase v0.2.0 (secure remote connectivity), local verification.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.1.0](https://github.com/Xanet2004/xanode/releases/tag/v0.1.0) |
 | Released commit | `7bfe488e9d45178ea40b81b0af4c71d2a3b775e7` (annotated tag) |
-| Last locally implemented milestone | F01-01–F01-07 — local chatbot |
-| Milestone implementation | v0.1.0 local conversation persistence, providers, turns, context and clients implemented; [milestone closed](https://github.com/Xanet2004/xanode/milestone/2) |
-| Release gate | Required Windows/MSVC, Ubuntu and repository-quality CI checks passed; owner manual acceptance deferred |
-| Next step | Develop v0.2.0 locally under owner authorization |
-| Implementation | Rust Core, SQLite private local history, loopback chat API, configured Mock/Strata/Ollama, egui native desktop, React browser; Tauri desktop fallback retained |
-| Application tests | 35 local automated tests passed (22 Rust, seven web, four preflight, two browser), plus native UI smoke and actual Strata/Ollama inference |
-| Platforms | Local Windows GNU Core/egui and Edge; hosted Windows/MSVC and Linux automated checks passed. Linux native GUI and Android runtime pending |
+| Last locally implemented milestone | F02-01–F02-06 — secure remote connectivity and inference workers |
+| Milestone implementation | v0.2.0 local implementation in `codex/v0.2.0`; [milestone open](https://github.com/Xanet2004/xanode/milestone/3) |
+| Release gate | v0.1.0 Windows/MSVC, Ubuntu and repository-quality CI passed. v0.2.0 hosted CI and publication await owner approval; manual acceptance deferred |
+| Next step | Complete deferred manual acceptance when devices are available; owner approval required to publish v0.2.0 |
+| Implementation | Rust Core, SQLite private local history, loopback or explicit TLS remote chat, device authentication, worker inference bridge, egui native desktop, React browser; Tauri desktop fallback retained |
+| Application tests | 48 v0.2.0 local automated tests passed (32 Rust, ten web, four preflight, two browser), plus native UI smoke; v0.1.0 published with actual Strata/Ollama inference verification |
+| Platforms | Local Windows GNU and Edge; v0.1.0 hosted Windows/MSVC and Linux checks passed. v0.2.0 hosted CI, Linux native GUI, physical LAN/VPN and Android runtime pending |
 | Models verified by Xanode | Existing local Strata and Ollama models, synthetic text turns only |
+
+## v0.2.0 — secure remote connectivity and workers
+
+| Ticket | Issue | Implementation and evidence |
+|---|---|---|
+| F02-01 | [#16](https://github.com/Xanet2004/xanode/issues/16) | Local loopback unchanged; explicit private TLS listener, short single-use pairing code, local admin approval, hashed scoped device credentials, expiry and persistent revocation; verified trusted/untrusted TLS, role denial and revocation of active SSE |
+| F02-02 | [#17](https://github.com/Xanet2004/xanode/issues/17) | Independent desktop/browser, persisted server origin, session-only token, verified HTTPS transport, reconnect from durable SSE snapshots, existing idempotent retry; web and native URL validation tests |
+| F02-03 | [#18](https://github.com/Xanet2004/xanode/issues/18) | Opt-in Windows scheduled task and Linux systemd user unit; authenticated loopback shutdown or OS signal; tested clean shutdown, legacy migration and exclusive local SQLite writer; service activation remains manual |
+| F02-04 | [#19](https://github.com/Xanet2004/xanode/issues/19) | Authenticated whole-turn inference worker with model capabilities, per-process session, heartbeat lease, bounded sequenced stream and cancellation; real worker executable used with the deterministic provider in TLS integration; expired lease and revoked worker failure tested |
+| F02-05 | [#20](https://github.com/Xanet2004/xanode/issues/20) | Concurrent client idempotency, active turn conflict, cursor and retry history retention, worker/client/admin isolation, SSE reconnection and local chat after worker revocation; no NAS required |
+| F02-06 | [#21](https://github.com/Xanet2004/xanode/issues/21) | Verified loopback HTTPS synthetic chat and worker; physical LAN/OpenVPN and mobile browser testing remain pending because the owner is away |
+
+Migration 002 adds device metadata and token hashes while preserving the original v0.1.0 database; a legacy database migration test verifies existing conversation IDs and the single-writer rule. No provider engine, database, administration endpoint or paid service is exposed remotely. The approved sovereign Core and provider interface remain unchanged in authority. The pinned Hermes worker and delegation implementations were inspected; independent version-bounded Rust inference messages reuse framing and job-boundary principles. No Hermes runtime, unrestricted tool access or future memory feature is enabled. See [remote setup, API examples and pending manual checklist](remote-development.md) and [remote contract](06-contratos-api.md).
+
+Local verification on the existing official Rust Windows GNU toolchain: 32 Rust tests passed (14 Core, five native, 13 server including real TLS and worker subprocess); ten web unit tests, four preflight tests, two Edge/real Core browser tests passed. Rust workspace release build (including Tauri fallback), rustfmt, Clippy with warnings denied, frontend TypeScript/lint/build and pnpm audit passed. Native Windows UI Automation passed labels, themes, resize, refresh, actual mock chat, persistence across restart, automatic offline/reconnect and closing the UI without stopping Core. The Windows startup script parsed and its required scheduled-task cmdlets are available. TLS loopback samples observed 0.40–0.52 ms health RTT and 48–58 ms first mock delta (includes deterministic delay; no physical LAN/VPN inference); final sample 0.48 ms and 55.82 ms. No actual real model worker, Linux/MSVC v0.2.0 hosted CI, Android, physical LAN/VPN, mobile browser or installed service verification is claimed. These are deferred checks, documented in the manual checklist; publication requires separate owner approval.
+
+Dependency review: direct new TLS/hash libraries use permissive licenses (axum-server/tower-http MIT, sha2/native-tls/rcgen MIT or Apache-2.0, subtle BSD-3-Clause, rustls Apache-2.0/ISC/MIT, ring Apache-2.0 and ISC). Existing reqwest/ureq/url/directories retain MIT/Apache-2.0; rcgen is test-only. Cargo lockfile updated. Full Rust advisory database and binary redistribution audits remain pending. Pre-existing Tauri fallback retained for local use. All builds, SQLite fixtures and ephemeral certificates remained outside Synology Drive or in temporary test directories. Gitleaks history and source scans, actionlint, and PowerShell startup script syntax passed.
 
 ## v0.1.0 — local chatbot
 
@@ -50,11 +67,11 @@ Local checks: release builds for Core/server, egui and Tauri fallback passed; Ru
 
 Preflight, actionlint, Gitleaks history and working-file scans, frozen JavaScript install, pnpm audit and Git integrity checks passed. New Rust dependencies were reviewed through their installed manifests: rusqlite and bundled libsqlite3-sys, async-stream and tokio-util declare MIT; reqwest, async-trait and futures-util declare MIT/Apache-2.0 alternatives. No full Rust advisory database audit was run; license obligations for distributed binaries remain a packaging gate. WSL lists only Docker Desktop; no general-purpose Linux test environment was available. No generated dependency, build, model, database or benchmark log is tracked.
 
-Local implementation commits: `50cf383` (`docs(architecture): define future scoped memory ownership`) and `a705cad` (`feat(chat): implement persistent local chatbot and provider adapters`). The smoke script was subsequently verified again with one deterministic run after tightening pagination and failure exit handling. Keep all v0.1.0 issues and the milestone open until the corresponding commits are published and required hosted checks pass. No release tag or v0.2.0 work.
+Local implementation commits: `50cf383` (`docs(architecture): define future scoped memory ownership`) and `a705cad` (`feat(chat): implement persistent local chatbot and provider adapters`). The smoke script was subsequently verified again with one deterministic run after tightening pagination and failure exit handling. At that verification point the issues and milestone remained open pending publication and required hosted checks.
 
 ### Published release verification
 
-Required [CI run 50643773039](https://github.com/Xanet2004/xanode/actions/runs/50643773039) completed successfully on the exact candidate `7bfe488`: repository-quality (actionlint and Gitleaks), Windows 2025/MSVC and Ubuntu 24.04 (Rust formatting, Clippy, tests and native build, web checks, preflight and Chromium smoke). Git integrity and tracked-path checks passed. Issues #9–#15 and milestone 2 were closed. The annotated tag was verified remotely and [v0.1.0](https://github.com/Xanet2004/xanode/releases/tag/v0.1.0) published as a source-only release. The owner explicitly deferred manual acceptance without blocking development or automated release approval.
+Required [CI run 50643773039](https://github.com/Xanet2004/xanode/actions/runs/50643773039) completed successfully on the exact candidate `7bfe488`: repository-quality (actionlint and Gitleaks), Windows 2025/MSVC and Ubuntu 24.04 (Rust formatting, Clippy, tests and native build, web checks, preflight and Chromium smoke). The tag-triggered run `50644866686` and documentation follow-up run `50644990366` also passed. Git integrity and tracked-path checks passed. Issues #9–#15 and milestone 2 were closed. The annotated tag was verified remotely and [v0.1.0](https://github.com/Xanet2004/xanode/releases/tag/v0.1.0) published as a source-only release. The owner explicitly deferred manual acceptance without blocking development or automated release approval.
 
 Pending owner acceptance: start Core and both clients on the home machine; exercise real Strata and Ollama text chat, stop, retry and switch profiles; restart Core and confirm original conversation history; check native GUI/Wayland where available and basic accessibility. Android runtime, full DPI/accessibility, GPU and Linux native GUI remain unverified.
 

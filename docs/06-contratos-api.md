@@ -26,6 +26,27 @@ Retry a latest failed/cancelled attempt using a new client UUID, empty text and 
 
 Conversation creation time uses Unix UTC seconds in v0.1.0; opaque identifiers and ordered message sequences are stable. The conceptual contracts below describe later phases.
 
+### v0.2.0 remote transport and device contracts
+
+The v0.1.0 local chat routes and SSE events remain compatible. The optional HTTPS listener exposes the same chat routes with `Authorization: Bearer <device-token>` and client scope. The token must remain in headers and must never appear in a URL. Health and pairing are accessible before authentication; there are no administration routes on the remote listener. Remote requests are bound to the configured Host and approved Origin. SSE streams check the authenticated device's expiry/revocation while open; reconnect receives a full current snapshot before new deltas. A client disconnect does not cancel Core execution.
+
+| Route | Authorization and contract |
+|---|---|
+| POST /v1/pair/start | Loopback admin; `{scope: "client" \| "worker"}` returns short code and expiry |
+| POST /v1/pair/finish | HTTPS; `{code, label}` returns pending `id`, one-time `claim_token` |
+| GET /v1/pair/pending | Loopback admin; pending enrollment labels and approval state |
+| POST /v1/pair/{id}/approve | Loopback admin; approves that pending enrollment |
+| POST /v1/pair/{id}/claim | HTTPS; `{claim_token}` returns `pending` or approved device and token once |
+| GET /v1/devices | Loopback admin; device metadata; excludes token digests and raw credentials |
+| POST /v1/devices/{id}/revoke | Loopback admin; invalidates token persistently |
+| POST /v1/admin/shutdown | Loopback admin; graceful Core shutdown |
+| POST /v1/worker/heartbeat | HTTPS worker; list of model metadata/capabilities, renews heartbeat lease. All worker requests include `X-Xanode-Worker-Session` (random per process UUID) |
+| GET /v1/worker/jobs | HTTPS worker; assigned whole-turn job or null |
+| GET /v1/worker/jobs/{id} | HTTPS assigned worker; 204 while assignment active, 404 after release |
+| POST /v1/worker/jobs/{id} | HTTPS assigned worker; `{kind, sequence, text?}` delta/complete/failed; bounded, ordered and idempotent by sequence |
+
+Unapproved, expired or revoked tokens return 401; incorrect role returns 403. The worker bridge is text-only and grants neither access to conversation routes nor authority to invoke tools. Core selects configured worker/profile mappings and holds conversation, context and finalization authority. See [remote setup and manual acceptance](remote-development.md).
+
 | Método/ruta | Alcance | Fase |
 |---|---|---|
 | GET /v1/health | estado mínimo sin secretos; detalles admin | 0.0 |
