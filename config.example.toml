@@ -1,3 +1,32 @@
 # Foundation configuration; copy to the OS-local Xanode config directory or
 # select an explicit file with XANODE_CONFIG. Only loopback addresses are valid.
 bind = "127.0.0.1:3210"
+
+[[profiles]]
+id = "mock"
+label = "Deterministic mock (no model)"
+kind = "mock"
+model = "fixture"
+context_tokens = 4096
+max_output_tokens = 256
+
+# Copy and uncomment one profile per installed local model. Select the actual
+# loopback endpoint and model identifier reported by the provider. No model is downloaded.
+# [[profiles]]
+# id = "strata"
+# label = "Strata local"
+# kind = "strata"
+# endpoint = "http://127.0.0.1:8080/v1"
+# model = "installed-model-id"
+# context_tokens = 8192
+# max_output_tokens = 512
+# api_key_env = "XANODE_STRATA_API_KEY"
+
+# [[profiles]]
+# id = "ollama"
+# label = "Ollama local"
+# kind = "ollama"
+# endpoint = "http://127.0.0.1:11434"
+# model = "installed-model-name"
+# context_tokens = 4096
+# max_output_tokens = 512

@@ -81,7 +81,7 @@ mod tests {
     fn accepts_the_core_contract() {
         assert_eq!(
             parse_health(include_str!("../../../../tests/fixtures/health.json")),
-            Connection::Online("0.0.1".into())
+            Connection::Online("0.1.0".into())
         );
         assert_eq!(
             response("200 OK", r#"{"status":"ok","version":"0.0.1"}"#),

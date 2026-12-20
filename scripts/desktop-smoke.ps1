@@ -20,7 +20,9 @@ New-Item -ItemType Directory -Path $scratch | Out-Null
 $config = Join-Path $scratch 'core.toml'
 Set-Content -LiteralPath $config -Value 'bind = "127.0.0.1:3210"'
 $previousConfig = $env:XANODE_CONFIG
+$previousData = $env:XANODE_DATA_DIR
 $env:XANODE_CONFIG = $config
+$env:XANODE_DATA_DIR = $scratch
 $desktop = $null
 $server = $null
 
@@ -45,9 +47,33 @@ function Wait-Element([string]$Name) {
 }
 
 function Invoke-Button([string]$Name) {
-    $button = Wait-Element $Name
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $button = Wait-Element $Name
+        if ($button.Current.IsEnabled) { break }
+        Start-Sleep -Milliseconds 100
+    } while ($clock.Elapsed.TotalSeconds -lt 12)
+    if (-not $button.Current.IsEnabled) { throw "Button did not become enabled: $Name" }
     $invoke = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     $invoke.Invoke()
+}
+
+function Set-Message([string]$Text) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $condition = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Message'),
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
+    while ($clock.Elapsed.TotalSeconds -lt 12) {
+        $window = [Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+        $editor = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($null -ne $editor) {
+            $value = $editor.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+            $value.SetValue($Text)
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'Accessible message editor not found.'
 }
 
 try {
@@ -69,7 +95,11 @@ try {
     if (-not $ready) { throw 'Core did not start.' }
     Invoke-Button 'Refresh status'
     $null = Wait-Element 'Online'
-    $null = Wait-Element '0.0.1'
+    $null = Wait-Element '0.1.0'
+    Invoke-Button 'New conversation'
+    Set-Message 'Synthetic native chat message'
+    Invoke-Button 'Send'
+    $null = Wait-Element 'This is a deterministic local mock response.'
     $server.Kill()
     $server.WaitForExit()
     $null = Wait-Element 'Offline'
@@ -77,10 +107,15 @@ try {
     $null = Wait-Element 'Online'
     if (-not $desktop.CloseMainWindow() -or -not $desktop.WaitForExit(5000)) { throw 'Desktop did not close normally.' }
     if ($server.HasExited -or (Invoke-RestMethod 'http://127.0.0.1:3210/v1/health').status -ne 'ok') { throw 'Core stopped when the desktop closed.' }
-    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, automatic offline/reconnect, Core independence.'
+    $history = Invoke-RestMethod 'http://127.0.0.1:3210/v1/conversations'
+    if ($history.Count -ne 1) { throw 'Saved native conversation was not restored.' }
+    $messages = Invoke-RestMethod "http://127.0.0.1:3210/v1/conversations/$($history[0].id)/messages"
+    if ($messages.messages.Count -ne 2 -or $messages.messages[1].status -ne 'committed') { throw 'Native chat history was not restored.' }
+    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, restart persistence, automatic offline/reconnect, Core independence.'
 } finally {
     foreach ($process in @($desktop, $server)) {
         if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     }
     $env:XANODE_CONFIG = $previousConfig
+    $env:XANODE_DATA_DIR = $previousData
 }

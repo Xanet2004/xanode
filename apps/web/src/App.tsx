@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchHealth, healthEndpoint, type Health } from './health';
 import { copy } from './messages';
+import ChatPanel from './ChatPanel';
 
 type Connection = { state: 'checking' | 'offline' } | { state: 'online'; health: Health };
 
@@ -54,6 +55,7 @@ export default function App() {
         </dl>
         <button type="button" onClick={() => setRefresh((value) => value + 1)}>{copy.refresh}</button>
       </section>
+      <ChatPanel online={connection.state === 'online'} />
     </main>
   );
 }

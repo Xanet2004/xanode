@@ -4,6 +4,28 @@ Propuesta versionada para implementar de forma incremental, no API existente. JS
 
 ## REST /v1 (por versiones)
 
+### Implemented v0.1.0 local chat contract
+
+The Core is loopback-only and owns the sole personal workspace. Browser requests must originate from the existing local web/Tauri origins; non-loopback Host and unknown Origin are denied for chat endpoints. No device pairing or arbitrary remote provider endpoints are exposed.
+
+| Route | Request / response |
+|---|---|
+| GET /v1/capabilities | Supported API version and enabled modules |
+| GET /v1/providers | Configured profile IDs, model IDs, provider kind and token budgets; no credentials |
+| GET /v1/models | Profile availability, discovered capabilities, effective context and safe error code |
+| GET /v1/conversations | Personal workspace conversation list |
+| POST /v1/conversations | `{title, profile_id}`; returns durable conversation ID |
+| DELETE /v1/conversations/{id} | Remove from active list; preserve original history internally; active turns conflict |
+| GET /v1/conversations/{id}/messages?before=&limit= | Ordered messages and `next_before` cursor; latest page by default |
+| POST /v1/conversations/{id}/turns | `{client_message_id, profile_id, text, retry_of?}`; client UUID is idempotency key |
+| GET /v1/turns/{id} | Current persisted attempt status and text |
+| GET /v1/turns/{id}/stream | SSE `turn.snapshot` then `turn.delta` and terminal `turn.completed`, `turn.cancelled` or `turn.failed`; reconnect receives the latest full snapshot |
+| POST /v1/turns/{id}/cancel | Best-effort cancellation; final state follows via stream or GET |
+
+Retry a latest failed/cancelled attempt using a new client UUID, empty text and the previous turn ID in `retry_of`. This references the original user message and preserves the earlier assistant attempt. A repeated identical client UUID returns its existing attempt; conflicting reuse returns 409. Partial assistant text is checkpointed periodically; committed/cancelled/failed status and final text are transactional. Recovery marks interrupted attempts failed. Disconnecting a client does not cancel the Core's work. Profile metadata is configuration and capability detection only; tools, vision, memory, voice and arbitrary external actions remain disabled.
+
+Conversation creation time uses Unix UTC seconds in v0.1.0; opaque identifiers and ordered message sequences are stable. The conceptual contracts below describe later phases.
+
 | Método/ruta | Alcance | Fase |
 |---|---|---|
 | GET /v1/health | estado mínimo sin secretos; detalles admin | 0.0 |

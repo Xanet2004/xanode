@@ -1,13 +1,10 @@
-use axum::{
-    Json, Router,
-    http::{HeaderValue, Method, StatusCode},
-    routing::get,
-};
+use axum::{Json, Router, http::StatusCode, routing::get};
 use serde::Serialize;
 use std::{future::Future, io};
 use tokio::net::TcpListener;
-use tower_http::cors::CorsLayer;
 use uuid::Uuid;
+pub mod chat;
+use chat::Chat;
 
 #[derive(Serialize)]
 struct Health {
@@ -58,28 +55,39 @@ async fn method_not_allowed() -> (StatusCode, Json<ApiError>) {
 }
 
 pub fn router() -> Router {
-    let client_origins = [
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
-        "http://127.0.0.1:4173",
-        "http://localhost:4173",
-        "http://tauri.localhost",
-        "tauri://localhost",
-    ];
+    let chat = Chat::new(
+        xanode_core::store::Store::memory().expect("In-memory test storage"),
+        vec![xanode_core::provider::Profile::mock()],
+    )
+    .expect("Mock provider");
+    router_with_chat(chat)
+}
+
+pub fn router_with_chat(chat: Chat) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/health", get(health))
+        .merge(chat::routes(chat))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
-        .layer(
-            CorsLayer::new()
-                .allow_origin(client_origins.map(HeaderValue::from_static))
-                .allow_methods([Method::GET]),
-        )
+        .layer(chat::cors())
 }
 
 pub async fn serve(
     listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
+    let chat = Chat::new(
+        xanode_core::store::Store::memory().map_err(|_| io::Error::other("Storage unavailable"))?,
+        vec![xanode_core::provider::Profile::mock()],
+    )
+    .map_err(|_| io::Error::other("Provider unavailable"))?;
+    serve_with_chat(listener, chat, shutdown).await
+}
+
+pub async fn serve_with_chat(
+    listener: TcpListener,
+    chat: Chat,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     if !listener.local_addr()?.ip().is_loopback() {
@@ -88,7 +96,10 @@ pub async fn serve(
             "The server requires a loopback listener",
         ));
     }
-    axum::serve(listener, router())
-        .with_graceful_shutdown(shutdown)
+    axum::serve(listener, router_with_chat(chat.clone()))
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            chat.shutdown().await;
+        })
         .await
 }

@@ -8,7 +8,7 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 280px; min-height: 100vh; }
-.shell { max-width: 700px; padding: 48px 24px; margin: auto; }
+.shell { max-width: 1120px; padding: 24px; margin: auto; }
 .brand { display: flex; align-items: center; gap: 12px; font-size: 21px; font-weight: 650; margin-bottom: 48px; }
 .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; color: #10232b; background: #8edbcf; font-weight: 750; }
 .connection { padding: clamp(20px, 5vw, 36px); border: 1px solid #304255; background: #172534; border-radius: 16px; }
@@ -28,4 +28,22 @@ code { font-size: 0.9em; }
 button { font: inherit; font-weight: 600; color: #10232b; background: #8edbcf; border: 0; border-radius: 8px; padding: 12px 18px; cursor: pointer; }
 button:hover { background: #b1eee4; }
 button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+button:disabled { opacity: .5; cursor: default; }
+.chat-panel { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; margin-top: 24px; }
+.chat-sidebar, .chat-main { background: #172534; padding: 16px; border: 1px solid #304255; border-radius: 12px; min-width: 0; }
+.chat-sidebar nav, .chat-sidebar { display: flex; flex-direction: column; gap: 10px; }
+.chat-sidebar h2 { margin: 0; font-size: 19px; }
+.chat-sidebar button[aria-pressed=false] { background: #263b4a; color: #e7edf5; }
+.chat-sidebar button { overflow-wrap: anywhere; }
+.chat-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 12px; }
+.chat-toolbar label { display: grid; gap: 4px; flex: 1; min-width: 150px; }
+input, select, textarea { font: inherit; background: #101923; color: #e7edf5; border: 1px solid #476074; border-radius: 7px; padding: 10px; width: 100%; }
+.chat-history { max-height: 55vh; min-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 8px; }
+.message { background: #101923; padding: 12px; border-radius: 8px; overflow-wrap: anywhere; }
+.message.user { background: #263b4a; }
+.message p { margin: 8px 0; white-space: pre-wrap; line-height: 1.5; }
+.chat-main form { margin-top: 12px; display: grid; gap: 10px; }
+.chat-main form button { justify-self: end; }
+.chat-error { color: #ffb1a9; white-space: pre-wrap; }
+@media (max-width: 720px) { .chat-panel { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .shell { padding: 28px 16px; } .brand { margin-bottom: 28px; } .details div { grid-template-columns: 1fr; gap: 5px; } }

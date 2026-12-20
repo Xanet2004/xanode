@@ -1,4 +1,6 @@
+mod chat;
 mod health;
+pub use chat::ChatApp;
 pub mod theme;
 
 use eframe::egui::{self, RichText};

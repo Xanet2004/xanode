@@ -30,12 +30,14 @@ impl AppPaths {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub bind: SocketAddr,
+    pub profiles: Vec<crate::provider::Profile>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             bind: SocketAddr::from((Ipv4Addr::LOCALHOST, 3210)),
+            profiles: vec![crate::provider::Profile::mock()],
         }
     }
 }
@@ -57,6 +59,8 @@ impl Config {
         if !config.bind.ip().is_loopback() || config.bind.port() == 0 {
             return Err(ConfigError::InvalidBindAddress);
         }
+        crate::provider::validate_profiles(&config.profiles)
+            .map_err(|_| ConfigError::InvalidFormat)?;
         Ok(config)
     }
 }

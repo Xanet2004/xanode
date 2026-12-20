@@ -30,15 +30,45 @@ async fn main() -> ExitCode {
         }
     };
 
-    tracing::info!("Health server started");
-    if xanode_server::serve(listener, shutdown_signal())
+    let data_dir = env::var_os("XANODE_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or(paths.data_dir);
+    if !data_dir.is_absolute()
+        || data_dir.components().any(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("SynologyDrive")
+        })
+        || data_dir.to_string_lossy().starts_with("\\\\")
+    {
+        tracing::error!(
+            "The database must use an absolute local directory outside synchronized storage"
+        );
+        return ExitCode::FAILURE;
+    }
+    if std::fs::create_dir_all(&data_dir).is_err() {
+        tracing::error!("Unable to prepare local storage");
+        return ExitCode::FAILURE;
+    }
+    let chat = match xanode_core::store::Store::open(&data_dir.join("xanode.sqlite"))
+        .ok()
+        .and_then(|store| xanode_server::chat::Chat::new(store, config.profiles).ok())
+    {
+        Some(chat) => chat,
+        None => {
+            tracing::error!("Unable to initialize local chat storage or providers");
+            return ExitCode::FAILURE;
+        }
+    };
+    tracing::info!("Core started");
+    if xanode_server::serve_with_chat(listener, chat, shutdown_signal())
         .await
         .is_err()
     {
-        tracing::error!("Health server stopped with an error");
+        tracing::error!("Core stopped with an error");
         return ExitCode::FAILURE;
     }
-    tracing::info!("Health server stopped");
+    tracing::info!("Core stopped");
     ExitCode::SUCCESS
 }
 

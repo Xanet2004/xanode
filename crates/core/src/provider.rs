@@ -1,0 +1,597 @@
+use crate::store::Message;
+use async_trait::async_trait;
+use futures_util::{Stream, StreamExt};
+use reqwest::{Client, Response, Url};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::HashSet, net::IpAddr, pin::Pin, time::Duration};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Mock,
+    Strata,
+    Ollama,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub id: String,
+    pub label: String,
+    pub kind: Kind,
+    pub model: String,
+    #[serde(default)]
+    pub endpoint: String,
+    pub context_tokens: usize,
+    pub max_output_tokens: usize,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+}
+
+impl Profile {
+    pub fn mock() -> Self {
+        Self {
+            id: "mock".into(),
+            label: "Deterministic mock (no model)".into(),
+            kind: Kind::Mock,
+            model: "fixture".into(),
+            endpoint: String::new(),
+            context_tokens: 4096,
+            max_output_tokens: 256,
+            api_key_env: None,
+        }
+    }
+
+    fn url(&self, path: &str) -> Result<Url, ProviderError> {
+        let mut url = Url::parse(&self.endpoint).map_err(|_| ProviderError::InvalidProfile)?;
+        let host = url
+            .host_str()
+            .ok_or(ProviderError::InvalidProfile)?
+            .trim_matches(['[', ']']);
+        if host == "localhost" {
+            url.set_host(Some("127.0.0.1"))
+                .map_err(|_| ProviderError::InvalidProfile)?;
+        } else if !host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+            return Err(ProviderError::InvalidProfile);
+        }
+        if url.scheme() != "http"
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(ProviderError::InvalidProfile);
+        }
+        let base = url.path().trim_end_matches('/').to_owned();
+        url.set_path(&format!("{base}/{path}"));
+        Ok(url)
+    }
+}
+
+pub fn validate_profiles(profiles: &[Profile]) -> Result<(), ProviderError> {
+    if profiles.is_empty() || profiles.len() > 16 {
+        return Err(ProviderError::InvalidProfile);
+    }
+    let mut ids = HashSet::new();
+    for p in profiles {
+        if p.id.is_empty()
+            || p.id.len() > 80
+            || !p
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !ids.insert(&p.id)
+            || p.label.trim().is_empty()
+            || p.label.len() > 200
+            || p.model.trim().is_empty()
+            || p.model.len() > 200
+            || p.context_tokens < 512
+            || p.context_tokens > 262144
+            || p.max_output_tokens == 0
+            || p.max_output_tokens > 16384
+            || p.max_output_tokens + 96 >= p.context_tokens
+            || p.model.to_ascii_lowercase().contains(":cloud")
+            || p.model.to_ascii_lowercase().ends_with("-cloud")
+            || p.api_key_env.as_ref().is_some_and(|s| {
+                s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+        {
+            return Err(ProviderError::InvalidProfile);
+        }
+        if p.kind != Kind::Mock {
+            p.url("")?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderError {
+    Offline,
+    Timeout,
+    MissingModel,
+    InvalidProfile,
+    ContextLimit,
+    InvalidResponse,
+    Rejected,
+}
+impl ProviderError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Offline => "provider_offline",
+            Self::Timeout => "provider_timeout",
+            Self::MissingModel => "model_unavailable",
+            Self::InvalidProfile => "invalid_profile",
+            Self::ContextLimit => "context_limit",
+            Self::InvalidResponse => "invalid_provider_response",
+            Self::Rejected => "provider_error",
+        }
+    }
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Offline => "The local provider is unavailable.",
+            Self::Timeout => "The local provider timed out.",
+            Self::MissingModel => "The configured model is not available locally.",
+            Self::InvalidProfile => "The model profile is invalid or missing credentials.",
+            Self::ContextLimit => "The model context limit was exceeded.",
+            Self::InvalidResponse => "The provider returned an invalid or incomplete response.",
+            Self::Rejected => "The provider rejected the request.",
+        }
+    }
+}
+fn network(e: reqwest::Error) -> ProviderError {
+    if e.is_timeout() {
+        ProviderError::Timeout
+    } else {
+        ProviderError::Offline
+    }
+}
+fn provider_error(text: &str) -> ProviderError {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("context")
+        && (lower.contains("limit")
+            || lower.contains("length")
+            || lower.contains("exceed")
+            || lower.contains("window"))
+    {
+        ProviderError::ContextLimit
+    } else {
+        ProviderError::Rejected
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Capabilities {
+    pub available: bool,
+    pub streaming: Option<bool>,
+    pub tools: Option<bool>,
+    pub vision: Option<bool>,
+    pub reasoning: Option<bool>,
+    pub structured_output: Option<bool>,
+    pub context_tokens: usize,
+}
+
+impl Capabilities {
+    fn unknown(p: &Profile) -> Self {
+        Self {
+            available: true,
+            streaming: None,
+            tools: None,
+            vision: None,
+            reasoning: None,
+            structured_output: None,
+            context_tokens: p.context_tokens,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub label: String,
+    pub model: String,
+    pub kind: Kind,
+    pub capabilities: Capabilities,
+    pub error: Option<String>,
+}
+
+pub type TextStream = Pin<Box<dyn Stream<Item = Result<String, ProviderError>> + Send>>;
+
+#[async_trait]
+pub trait Provider: Send + Sync {
+    async fn probe(&self, p: &Profile) -> Result<Capabilities, ProviderError>;
+    async fn stream(&self, p: &Profile, context: &[Message]) -> Result<TextStream, ProviderError>;
+}
+
+pub struct MockProvider;
+#[async_trait]
+impl Provider for MockProvider {
+    async fn probe(&self, p: &Profile) -> Result<Capabilities, ProviderError> {
+        Ok(Capabilities {
+            available: true,
+            streaming: Some(true),
+            tools: Some(false),
+            vision: Some(false),
+            reasoning: Some(false),
+            structured_output: Some(false),
+            context_tokens: p.context_tokens,
+        })
+    }
+    async fn stream(&self, _: &Profile, _: &[Message]) -> Result<TextStream, ProviderError> {
+        Ok(Box::pin(async_stream::stream! {
+            for chunk in ["This ","is ","a ","deterministic ","local ","mock ","response."]{
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                yield Ok(chunk.to_owned());
+            }
+        }))
+    }
+}
+
+pub struct HttpProvider {
+    client: Client,
+    kind: Kind,
+}
+impl HttpProvider {
+    pub fn new(kind: Kind) -> Result<Self, ProviderError> {
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .read_timeout(Duration::from_secs(120))
+            .timeout(Duration::from_secs(600))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()
+            .map_err(network)?;
+        Ok(Self { client, kind })
+    }
+    fn request(
+        &self,
+        p: &Profile,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::RequestBuilder, ProviderError> {
+        let mut r = self.client.request(method, p.url(path)?);
+        if let Some(name) = &p.api_key_env {
+            let key = std::env::var(name).map_err(|_| ProviderError::InvalidProfile)?;
+            if key.is_empty() {
+                return Err(ProviderError::InvalidProfile);
+            }
+            r = r.bearer_auth(key);
+        }
+        Ok(r)
+    }
+    async fn metadata(&self, req: reqwest::RequestBuilder) -> Result<Value, ProviderError> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let response = checked(req.send().await.map_err(network)?).await?;
+            let bytes = bounded_body(response, 2 * 1024 * 1024).await?;
+            serde_json::from_slice(&bytes).map_err(|_| ProviderError::InvalidResponse)
+        })
+        .await
+        .map_err(|_| ProviderError::Timeout)?
+    }
+}
+
+async fn bounded_body(response: Response, limit: usize) -> Result<Vec<u8>, ProviderError> {
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(network)?;
+        if bytes.len() + chunk.len() > limit {
+            return Err(ProviderError::InvalidResponse);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+async fn checked(response: Response) -> Result<Response, ProviderError> {
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(ProviderError::MissingModel);
+    }
+    let bytes = bounded_body(response, 16384).await.unwrap_or_default();
+    Err(provider_error(&String::from_utf8_lossy(&bytes)))
+}
+
+#[async_trait]
+impl Provider for HttpProvider {
+    async fn probe(&self, p: &Profile) -> Result<Capabilities, ProviderError> {
+        let mut caps = Capabilities::unknown(p);
+        match self.kind {
+            Kind::Strata => {
+                let info = self
+                    .metadata(self.request(p, reqwest::Method::GET, "models")?)
+                    .await?;
+                let model = info["data"]
+                    .as_array()
+                    .ok_or(ProviderError::InvalidResponse)?
+                    .iter()
+                    .find(|m| m["id"].as_str() == Some(p.model.as_str()))
+                    .ok_or(ProviderError::MissingModel)?;
+                let context = model["context_length"]
+                    .as_u64()
+                    .or_else(|| model["context_window"].as_u64());
+                if let Some(context) = context
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n > 0)
+                {
+                    caps.context_tokens = caps.context_tokens.min(context);
+                }
+                // OpenAI-compatible model listing does not standardize these capabilities.
+                caps.streaming = model["supports_streaming"].as_bool();
+                caps.tools = model["supports_tools"].as_bool();
+                caps.vision = model["supports_vision"].as_bool();
+                caps.reasoning = model["supports_reasoning"].as_bool();
+                caps.structured_output = model["supports_structured_output"].as_bool();
+            }
+            Kind::Ollama => {
+                let tags = self
+                    .metadata(self.request(p, reqwest::Method::GET, "api/tags")?)
+                    .await?;
+                let models = tags["models"]
+                    .as_array()
+                    .ok_or(ProviderError::InvalidResponse)?;
+                let present = models.iter().any(|m| {
+                    ["name", "model"]
+                        .iter()
+                        .filter_map(|k| m[*k].as_str())
+                        .any(|name| {
+                            name == p.model
+                                || (!p.model.contains(':') && name == format!("{}:latest", p.model))
+                        })
+                });
+                if !present {
+                    return Err(ProviderError::MissingModel);
+                }
+                let info = self
+                    .metadata(
+                        self.request(p, reqwest::Method::POST, "api/show")?
+                            .json(&json!({"model":p.model})),
+                    )
+                    .await?;
+                if ["remote_host", "remote_model"]
+                    .iter()
+                    .any(|k| info[*k].as_str().is_some_and(|s| !s.is_empty()))
+                {
+                    return Err(ProviderError::MissingModel);
+                }
+                if let Some(values) = info["capabilities"].as_array() {
+                    let has = |name: &str| values.iter().any(|x| x.as_str() == Some(name));
+                    caps.streaming = Some(has("completion"));
+                    caps.tools = Some(has("tools"));
+                    caps.vision = Some(has("vision"));
+                    caps.reasoning = Some(has("thinking"));
+                }
+                if let Some(info) = info["model_info"].as_object() {
+                    let context = info
+                        .iter()
+                        .filter(|(k, _)| k.ends_with(".context_length"))
+                        .filter_map(|(_, v)| v.as_u64())
+                        .min();
+                    if let Some(context) = context
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|n| *n > 0)
+                    {
+                        caps.context_tokens = caps.context_tokens.min(context);
+                    }
+                }
+            }
+            Kind::Mock => return Err(ProviderError::InvalidProfile),
+        }
+        Ok(caps)
+    }
+    async fn stream(&self, p: &Profile, context: &[Message]) -> Result<TextStream, ProviderError> {
+        let messages: Vec<_> = context
+            .iter()
+            .map(|m| json!({"role":m.role,"content":m.text}))
+            .collect();
+        let (path, body) = match self.kind {
+            Kind::Strata => (
+                "chat/completions",
+                json!({"model":p.model,"messages":messages,"stream":true,"max_tokens":p.max_output_tokens}),
+            ),
+            Kind::Ollama => (
+                "api/chat",
+                json!({"model":p.model,"messages":messages,"stream":true,"options":{"num_ctx":p.context_tokens,"num_predict":p.max_output_tokens}}),
+            ),
+            Kind::Mock => return Err(ProviderError::InvalidProfile),
+        };
+        let response = checked(
+            self.request(p, reqwest::Method::POST, path)?
+                .json(&body)
+                .send()
+                .await
+                .map_err(network)?,
+        )
+        .await?;
+        let kind = self.kind;
+        Ok(Box::pin(async_stream::try_stream! {
+            let mut chunks=response.bytes_stream();
+            let mut decoder=Decoder::new(kind);
+            while let Some(chunk)=chunks.next().await{
+                let chunk=chunk.map_err(network)?;
+                for event in decoder.push(&chunk)?{
+                    if let Some(text)=event.text{yield text;}
+                    if event.done{return;}
+                }
+            }
+            for event in decoder.finish()?{
+                if let Some(text)=event.text{yield text;}
+                if event.done{return;}
+            }
+            Err(ProviderError::InvalidResponse)?;
+        }))
+    }
+}
+
+struct Event {
+    text: Option<String>,
+    done: bool,
+}
+struct Decoder {
+    kind: Kind,
+    buffer: Vec<u8>,
+    data: Vec<String>,
+}
+impl Decoder {
+    fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            buffer: Vec::new(),
+            data: Vec::new(),
+        }
+    }
+    fn push(&mut self, chunk: &[u8]) -> Result<Vec<Event>, ProviderError> {
+        self.buffer.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        while let Some(n) = self.buffer.iter().position(|b| *b == b'\n') {
+            if n > 262144 {
+                return Err(ProviderError::InvalidResponse);
+            }
+            let line: Vec<_> = self.buffer.drain(..=n).collect();
+            let line = std::str::from_utf8(&line[..n])
+                .map_err(|_| ProviderError::InvalidResponse)?
+                .trim_end_matches('\r');
+            if self.kind == Kind::Strata {
+                if line.is_empty() {
+                    if !self.data.is_empty() {
+                        let raw = std::mem::take(&mut self.data).join("\n");
+                        out.push(decode(self.kind, &raw)?);
+                    }
+                } else if let Some(data) = line.strip_prefix("data:") {
+                    self.data
+                        .push(data.strip_prefix(' ').unwrap_or(data).to_owned());
+                    if self.data.iter().map(String::len).sum::<usize>() > 262144 {
+                        return Err(ProviderError::InvalidResponse);
+                    }
+                }
+            } else if !line.trim().is_empty() {
+                out.push(decode(self.kind, line)?);
+            }
+        }
+        if self.buffer.len() > 262144 {
+            return Err(ProviderError::InvalidResponse);
+        }
+        Ok(out)
+    }
+    fn finish(&mut self) -> Result<Vec<Event>, ProviderError> {
+        self.push(b"\n\n")
+    }
+}
+fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
+    if kind == Kind::Strata && raw == "[DONE]" {
+        return Ok(Event {
+            text: None,
+            done: true,
+        });
+    }
+    let value: Value = serde_json::from_str(raw).map_err(|_| ProviderError::InvalidResponse)?;
+    if let Some(error) = value.get("error") {
+        return Err(provider_error(&error.to_string()));
+    }
+    if kind == Kind::Ollama {
+        let done = value["done"]
+            .as_bool()
+            .ok_or(ProviderError::InvalidResponse)?;
+        let text = value["message"]["content"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        Ok(Event { text, done })
+    } else {
+        let choices = value["choices"]
+            .as_array()
+            .ok_or(ProviderError::InvalidResponse)?;
+        let Some(choice) = choices.first() else {
+            return Ok(Event {
+                text: None,
+                done: false,
+            });
+        };
+        let text = choice["delta"]["content"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let done = choice["finish_reason"].as_str().is_some();
+        Ok(Event { text, done })
+    }
+}
+
+pub struct Providers {
+    mock: MockProvider,
+    strata: HttpProvider,
+    ollama: HttpProvider,
+}
+impl Providers {
+    pub fn new() -> Result<Self, ProviderError> {
+        Ok(Self {
+            mock: MockProvider,
+            strata: HttpProvider::new(Kind::Strata)?,
+            ollama: HttpProvider::new(Kind::Ollama)?,
+        })
+    }
+    pub fn get(&self, kind: Kind) -> &dyn Provider {
+        match kind {
+            Kind::Mock => &self.mock,
+            Kind::Strata => &self.strata,
+            Kind::Ollama => &self.ollama,
+        }
+    }
+    pub async fn info(&self, p: &Profile) -> ModelInfo {
+        let (capabilities, error) = match self.get(p.kind).probe(p).await {
+            Ok(c) => (c, None),
+            Err(e) => {
+                let mut c = Capabilities::unknown(p);
+                c.available = false;
+                (c, Some(e.code().to_owned()))
+            }
+        };
+        ModelInfo {
+            id: p.id.clone(),
+            label: p.label.clone(),
+            model: p.model.clone(),
+            kind: p.kind,
+            capabilities,
+            error,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fragmented_sse_and_ndjson() {
+        let mut s = Decoder::new(Kind::Strata);
+        assert!(
+            s.push(b"data: {\"choices\":[{\"delta\":{\"content\":\"hel")
+                .unwrap()
+                .is_empty()
+        );
+        let events = s
+            .push(b"lo\"},\"finish_reason\":null}]}\r\n\r\ndata: [DONE]\n\n")
+            .unwrap();
+        assert_eq!(events[0].text.as_deref(), Some("hello"));
+        assert!(events[1].done);
+        let mut o = Decoder::new(Kind::Ollama);
+        let events = o
+            .push(b"{\"message\":{\"content\":\"hello\"},\"done\":false}\n{\"done\":true}\n")
+            .unwrap();
+        assert_eq!(events[0].text.as_deref(), Some("hello"));
+        assert!(events[1].done);
+        assert!(matches!(
+            decode(Kind::Ollama, "{\"error\":\"context length exceeded\"}"),
+            Err(ProviderError::ContextLimit)
+        ));
+    }
+    #[test]
+    fn validates_local_profile() {
+        let mut p = Profile::mock();
+        p.kind = Kind::Strata;
+        p.endpoint = "http://127.0.0.1:1234/v1".into();
+        assert!(validate_profiles(&[p.clone()]).is_ok());
+        p.endpoint = "https://example.com/v1".into();
+        assert!(validate_profiles(&[p]).is_err());
+    }
+}
