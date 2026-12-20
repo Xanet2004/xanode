@@ -37,7 +37,7 @@ ADRs propuestas/aceptadas para plan inicial, todas pendientes de prueba donde se
 
 ## Registro de riesgos prioritarios
 
-The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes reuse](research/adr-023-hermes-architecture-proposal.md) and conditionally accepted [ADR-024 — egui desktop](research/adr-024-desktop-strategy-reassessment.md) in F00-08. [ADR-022](research/adr-022-ui-strategy-proposal.md) remains historical and pending supersession upon desktop acceptance; retain Tauri fallback until then.
+The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes reuse](research/adr-023-hermes-architecture-proposal.md) and [ADR-024 — egui desktop](research/adr-024-desktop-strategy-reassessment.md) for v0.0.1 after F00-08 migration and successful release checks. [ADR-022](research/adr-022-ui-strategy-proposal.md) is superseded for the desktop choice. Retain the Tauri fallback while native Linux GUI and full accessibility verification remain outstanding.
 
 | ID | Riesgo | Probabilidad / impacto inicial cualitativo | Mitigación y fase de comprobación |
 |---|---|---|---|

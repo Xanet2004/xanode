@@ -1,18 +1,19 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-19 · Phase v0.0.1 (foundations).
+Last reviewed: 2026-12-20 · Phase v0.0.1 (foundations) released.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
-| Last released version | None |
+| Last released version | [v0.0.1](https://github.com/Xanet2004/xanode/releases/tag/v0.0.1) |
+| Released commit | `628271a3ecdc2e404b97e6656ed38554ff7b3543` (annotated tag) |
 | Last locally implemented ticket | F00-08 — Adopt egui desktop client and finalize architecture |
-| Milestone implementation | F00-01–05 foundation, F00-06/07 research and F00-08 native desktop implemented; owner approved the visual preview and migration |
-| Release gate | Owner approval received; clean hosted Windows/Linux CI remains mandatory. Linux native GUI runtime is unverified and the Tauri fallback remains available |
-| Next step | Verify the corrected release candidate in hosted CI before closing completed issues, tagging and publishing v0.0.1 |
+| Milestone implementation | F00-01–F00-08 completed and [milestone closed](https://github.com/Xanet2004/xanode/milestone/1); owner approved the visual preview and egui migration |
+| Release gate | Passed: [Foundations CI run 2](https://github.com/Xanet2004/xanode/actions/runs/50492663793), local smoke, integrity and secret checks, owner approval. Linux native GUI runtime remains unverified |
+| Next step | Await owner instruction; v0.1.0 has not started |
 | Implementation | Rust Core, loopback health server, egui native desktop, React browser; Tauri desktop fallback retained |
-| Application tests | 28 tests passed on Windows (15 Rust, seven web unit, four preflight, two browser); additional native UI and resource smoke tests |
-| Platforms | Windows native Core, egui, Tauri/WebView2 and Edge verified; Linux/Wayland and Android runtime unverified |
+| Application tests | 28 tests passed per hosted Windows and Linux platform (15 Rust, seven web unit, four preflight, two browser); additional Windows native UI and resource smoke tests |
+| Platforms | Windows native Core, egui, Tauri/WebView2 and Edge verified. Ubuntu 24.04 clean native compilation, tests and Chromium live Core verified; Linux native GUI/Wayland and Android runtime unverified |
 | Models verified by Xanode | None |
 
 ## F00-01 — repository and development environment
@@ -171,7 +172,7 @@ F00-04 is implemented and locally verified. Cross-platform hosted CI remains a m
 
 The local host has no general-purpose WSL Linux distribution available. Its only registered distribution is the stopped Docker Desktop backend, and the engine is unavailable. No Linux distro, container infrastructure or desktop environment was introduced in this milestone. Linux CI is configured for Ubuntu 24.04 with the official Tauri build prerequisites; the browser is the fallback where native desktop support is unavailable.
 
-### v0.0.1 release gate
+### v0.0.1 release gate at F00-05 handoff (historical)
 
 | Roadmap exit criterion | Status |
 |---|---|
@@ -240,21 +241,31 @@ Approximately 69.7% less private memory than the Tauri health client; see [raw r
 
 Dependency review: `cargo metadata --filter-platform x86_64-pc-windows-msvc --locked --offline` resolved 395 package records, including four local unlicensed workspace crates; all 391 registry packages declared license expressions. The graph includes MPL-2.0 packages, a dual Apache-2.0/GPL option, and the bundled egui font obligations (OFL-1.1 and Ubuntu-font-1.0); preserve applicable notices, attribution and MPL source obligations before distributing binaries. Review actual Linux and packaged dependencies before distribution. The project license remains undecided (ADR-021); no third-party source was copied and no binary redistribution is authorized. The locked JavaScript audit reported no known vulnerabilities; a Rust advisory database audit was unavailable. The new native production dependencies are locked and the Markdown/image libraries are development-only.
 
-Builds and dependencies ran outside Synology Drive; disk usage was monitored and only an old project-owned Cargo debug cache was removed to recover space. Production Core/browser contracts remain unchanged. The owner must review screenshots before publication. Linux GUI/Wayland, per-monitor DPI, complete assistive technology and Android remain unverified; Linux hosted compilation and tests are pending, Android and feature-specific accessibility tests retain their planned milestone. ADR-022 is historical and will be superseded after the conditional egui acceptance is satisfied. F00-06, F00-07 and F00-08 remain open until commits are remote and the relevant criteria pass.
+Builds and dependencies ran outside Synology Drive; disk usage was monitored and only an old project-owned Cargo debug cache was removed to recover space. Production Core/browser contracts remain unchanged. The owner subsequently approved the screenshots and migration. Linux GUI/Wayland, per-monitor DPI, complete assistive technology and Android remain unverified. Hosted compilation and tests are verified in the final release record below. Android and feature-specific accessibility tests retain their planned milestone.
 
 ## Release candidate verification
 
 The owner approved F00-08, native egui migration and publication of v0.0.1. The foundation commits were pushed without force-pushing. GitHub [milestone v0.0.1](https://github.com/Xanet2004/xanode/milestone/1) groups F00-01–F00-08. The official exit criteria require clean hosted builds/tests on Windows and Linux, documented local health and native/browser smoke, and no tracked secrets/generated artifacts. The retained Tauri fallback and outstanding Linux GUI/Wayland, accessibility, GPU and Android limitations remain documented.
 
-The [first hosted run](https://github.com/Xanet2004/xanode/actions/runs/50492010753) on `042dbf4` passed repository quality, but both OS debug test suites failed at the keyboard input test because the headless egui context dropped unapplied texture updates. The test now explicitly clears these updates because no renderer is used. Production rendering and health logic are unchanged. Local formatting and the targeted release keyboard test passed on Windows. The corrected candidate must pass both hosted debug test jobs before publication.
+The [first hosted run](https://github.com/Xanet2004/xanode/actions/runs/50492010753) on `042dbf4` passed repository quality, but both OS debug test suites failed at the keyboard input test because the headless egui context dropped unapplied texture updates. The test now explicitly clears these updates because no renderer is used. Production rendering and health logic are unchanged. Local formatting and the targeted release keyboard test passed on Windows.
+
+The corrected commit `628271a3ecdc2e404b97e6656ed38554ff7b3543` passed [Foundations CI run 2](https://github.com/Xanet2004/xanode/actions/runs/50492663793). The workflow and all three required jobs completed with success.
+
+| Hosted job | Verification |
+|---|---|
+| Windows 2025 | Rust format, Clippy, 15 Rust tests, workspace debug build, egui release build, TypeScript, lint, seven web tests, four preflight tests, production web build and two Chromium E2E tests passed |
+| Ubuntu 24.04 | Same checks and test counts passed; the Linux browser exercised the real Core. Desktop GUI execution was not performed |
+| Repository quality | Pinned actionlint and Gitleaks workflow/history/source scans passed |
+
+The release candidate working tree was clean, remote main matched the candidate, Git integrity and tracked-path checks passed, and no existing tag was overwritten. F00-01–F00-08 (issues #1–#8) were individually confirmed closed and milestone v0.0.1 was closed. The annotated tag points to the exact candidate that passed CI and was pushed without force. [Xanode v0.0.1](https://github.com/Xanet2004/xanode/releases/tag/v0.0.1) was published on 2026-12-20 as a source-only release with no installers or uploaded binary assets. All mandatory foundation exit criteria are satisfied. Linux native GUI/Wayland, full accessibility/DPI, GPU/VRAM, Android and actual Hermes execution remain unverified. Tauri stays available as fallback.
 
 ## Decisions and next steps
 
-The approved direction is a modular Rust/Axum Core, native egui desktop, React browser, React/Tauri Android candidate and optional isolated Python/Rust workers, with local SQLite and NAS archive. The initial providers are Strata and Ollama. The Tauri desktop remains a fallback until native acceptance. Hermes execution requires the future ADR-023 isolation and authorization gates. The active phase depends on owner approval and verified Windows/Linux CI before its release gate may be declared complete.
+The approved direction is a modular Rust/Axum Core, native egui desktop, React browser, React/Tauri Android candidate and optional isolated Python/Rust workers, with local SQLite and NAS archive. The initial providers are Strata and Ollama. The Tauri desktop remains a fallback while native Linux GUI acceptance remains outstanding. Hermes execution requires the future ADR-023 isolation and authorization gates.
 
-- The foundation implementation commits remain local. Publish them only with the owner's approval. Use English Conventional Commits for all subsequent revisions.
-- Verify Git author attribution before publishing the local revision. Keep the existing source checkout until an outside-sync checkout is explicitly prepared.
-- When publication is authorized, push the foundation commits, supervise hosted Windows and Linux CI, record the results and close verified GitHub issues with remotely available commits. Create the local `v0.0.1` tag only when the owner authorizes it and mandatory release gates are satisfied. No production workers or inference dependencies have been introduced.
+- The foundation release is complete. Its annotated tag remains fixed at the verified commit; this handoff record follows publication on main. Future pushes and releases require owner approval. Use English Conventional Commits.
+- Keep code, build outputs, models and personal data subject to the existing synchronization and storage rules. No production workers or inference dependencies have been introduced.
+- Await owner instruction before starting v0.1.0.
 
 ## Handoff template
 

@@ -6,6 +6,8 @@ Estado inicial: **ninguna fase implementada**. Las versiones son hitos previstos
 
 ## v0.0.1 · Fundamentos
 
+**Status:** released on 2026-12-20. [Release v0.0.1](https://github.com/Xanet2004/xanode/releases/tag/v0.0.1), [verified CI](https://github.com/Xanet2004/xanode/actions/runs/50492663793) and [closed milestone](https://github.com/Xanet2004/xanode/milestone/1). See [STATUS.md](STATUS.md) for platform limitations. v0.1.0 has not started.
+
 **Resultado:** repositorio reproducible, contratos base y stub que compila, sin inferencia. Depende de nombre, repositorio y autorización del usuario.
 **Requisitos:** NF-01/10/11/12; base F-32.
 
