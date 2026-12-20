@@ -1,19 +1,19 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-20 · Phase v0.2.0 (secure remote connectivity), local verification.
+Last reviewed: 2026-12-20 · Phase v0.2.0 (secure remote connectivity), published.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
-| Last released version | [v0.1.0](https://github.com/Xanet2004/xanode/releases/tag/v0.1.0) |
-| Released commit | `7bfe488e9d45178ea40b81b0af4c71d2a3b775e7` (annotated tag) |
+| Last released version | [v0.2.0](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) |
+| Released commit | `7029b1269de8a67bc49b01cb00a4fb75097ee54f` (annotated tag) |
 | Last locally implemented milestone | F02-01–F02-06 — secure remote connectivity and inference workers |
-| Milestone implementation | v0.2.0 local implementation in `codex/v0.2.0`; [milestone open](https://github.com/Xanet2004/xanode/milestone/3) |
-| Release gate | v0.1.0 Windows/MSVC, Ubuntu and repository-quality CI passed. v0.2.0 hosted CI and publication await owner approval; manual acceptance deferred |
-| Next step | Complete deferred manual acceptance when devices are available; owner approval required to publish v0.2.0 |
+| Milestone implementation | v0.2.0 integrated into main; [milestone closed](https://github.com/Xanet2004/xanode/milestone/3) |
+| Release gate | v0.2.0 Windows/MSVC, Ubuntu and repository-quality CI passed; owner manual acceptance deferred |
+| Next step | Develop v0.3.0 locally under owner authorization; complete deferred physical acceptance when devices are available |
 | Implementation | Rust Core, SQLite private local history, loopback or explicit TLS remote chat, device authentication, worker inference bridge, egui native desktop, React browser; Tauri desktop fallback retained |
 | Application tests | 48 v0.2.0 local automated tests passed (32 Rust, ten web, four preflight, two browser), plus native UI smoke; v0.1.0 published with actual Strata/Ollama inference verification |
-| Platforms | Local Windows GNU and Edge; v0.1.0 hosted Windows/MSVC and Linux checks passed. v0.2.0 hosted CI, Linux native GUI, physical LAN/VPN and Android runtime pending |
+| Platforms | Local Windows GNU and Edge; v0.2.0 hosted Windows/MSVC and Linux checks passed. Linux native GUI, physical LAN/VPN and Android runtime pending |
 | Models verified by Xanode | Existing local Strata and Ollama models, synthetic text turns only |
 
 ## v0.2.0 — secure remote connectivity and workers
@@ -32,6 +32,10 @@ Migration 002 adds device metadata and token hashes while preserving the origina
 Local verification on the existing official Rust Windows GNU toolchain: 32 Rust tests passed (14 Core, five native, 13 server including real TLS and worker subprocess); ten web unit tests, four preflight tests, two Edge/real Core browser tests passed. Rust workspace release build (including Tauri fallback), rustfmt, Clippy with warnings denied, frontend TypeScript/lint/build and pnpm audit passed. Native Windows UI Automation passed labels, themes, resize, refresh, actual mock chat, persistence across restart, automatic offline/reconnect and closing the UI without stopping Core. The Windows startup script parsed and its required scheduled-task cmdlets are available. TLS loopback samples observed 0.40–0.52 ms health RTT and 48–58 ms first mock delta (includes deterministic delay; no physical LAN/VPN inference); final sample 0.48 ms and 55.82 ms. No actual real model worker, Linux/MSVC v0.2.0 hosted CI, Android, physical LAN/VPN, mobile browser or installed service verification is claimed. These are deferred checks, documented in the manual checklist; publication requires separate owner approval.
 
 Dependency review: direct new TLS/hash libraries use permissive licenses (axum-server/tower-http MIT, sha2/native-tls/rcgen MIT or Apache-2.0, subtle BSD-3-Clause, rustls Apache-2.0/ISC/MIT, ring Apache-2.0 and ISC). Existing reqwest/ureq/url/directories retain MIT/Apache-2.0; rcgen is test-only. Cargo lockfile updated. Full Rust advisory database and binary redistribution audits remain pending. Pre-existing Tauri fallback retained for local use. All builds, SQLite fixtures and ephemeral certificates remained outside Synology Drive or in temporary test directories. Gitleaks history and source scans, actionlint, and PowerShell startup script syntax passed.
+
+### Published v0.2.0 release
+
+Main was fast-forwarded to `7029b1269de8a67bc49b01cb00a4fb75097ee54f`. [CI run 50649250516](https://github.com/Xanet2004/xanode/actions/runs/50649250516) completed all required jobs successfully: Windows 2025/MSVC, Ubuntu 24.04 and repository-quality. Git integrity and tracked-path checks passed. Issues #16–#21 and milestone 3 were closed. The annotated tag was verified remotely against the exact CI candidate, and [v0.2.0](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) was published as source only. Previous manual physical LAN/VPN, external-model worker, installed-service, mobile browser and native platform checks remain pending by owner agreement. See the [manual checklist](remote-development.md).
 
 ## v0.1.0 — local chatbot
 
