@@ -15,6 +15,13 @@ pub enum Kind {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Reasoning {
+    Enabled(bool),
+    Level(String),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub id: String,
@@ -31,6 +38,8 @@ pub struct Profile {
     pub worker_id: Option<String>,
     #[serde(default)]
     pub worker_profile: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<Reasoning>,
 }
 
 impl Profile {
@@ -46,6 +55,7 @@ impl Profile {
             api_key_env: None,
             worker_id: None,
             worker_profile: None,
+            reasoning: None,
         }
     }
 
@@ -76,7 +86,7 @@ impl Profile {
 }
 
 pub fn validate_profiles(profiles: &[Profile]) -> Result<(), ProviderError> {
-    if profiles.is_empty() || profiles.len() > 16 {
+    if profiles.is_empty() || profiles.len() > 128 {
         return Err(ProviderError::InvalidProfile);
     }
     let mut ids = HashSet::new();
@@ -99,6 +109,7 @@ pub fn validate_profiles(profiles: &[Profile]) -> Result<(), ProviderError> {
             || p.max_output_tokens + 96 >= p.context_tokens
             || p.model.to_ascii_lowercase().contains(":cloud")
             || p.model.to_ascii_lowercase().ends_with("-cloud")
+            || p.reasoning.as_ref().is_some_and(|r| p.kind!=Kind::Ollama || matches!(r,Reasoning::Level(level) if level.is_empty()||level.len()>32||!level.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')))
             || p.api_key_env.as_ref().is_some_and(|s| {
                 s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             })
@@ -132,9 +143,26 @@ pub enum ProviderError {
     InvalidProfile,
     ContextLimit,
     InvalidResponse,
+    EmptyResponse,
+    OutputLimit,
+    Disconnected,
     Rejected,
 }
 impl ProviderError {
+    pub fn from_code(code: &str) -> Self {
+        match code {
+            "provider_offline" => Self::Offline,
+            "provider_timeout" => Self::Timeout,
+            "model_unavailable" => Self::MissingModel,
+            "invalid_profile" => Self::InvalidProfile,
+            "context_limit" => Self::ContextLimit,
+            "invalid_provider_response" => Self::InvalidResponse,
+            "empty_provider_response" => Self::EmptyResponse,
+            "output_token_limit" => Self::OutputLimit,
+            "provider_disconnected" => Self::Disconnected,
+            _ => Self::Rejected,
+        }
+    }
     pub fn code(self) -> &'static str {
         match self {
             Self::Offline => "provider_offline",
@@ -143,6 +171,9 @@ impl ProviderError {
             Self::InvalidProfile => "invalid_profile",
             Self::ContextLimit => "context_limit",
             Self::InvalidResponse => "invalid_provider_response",
+            Self::EmptyResponse => "empty_provider_response",
+            Self::OutputLimit => "output_token_limit",
+            Self::Disconnected => "provider_disconnected",
             Self::Rejected => "provider_error",
         }
     }
@@ -154,6 +185,11 @@ impl ProviderError {
             Self::InvalidProfile => "The model profile is invalid or missing credentials.",
             Self::ContextLimit => "The model context limit was exceeded.",
             Self::InvalidResponse => "The provider returned an invalid or incomplete response.",
+            Self::EmptyResponse => "The provider completed without visible answer text.",
+            Self::OutputLimit => {
+                "The model reached its output token limit, which includes reasoning tokens. Increase the output limit or adjust reasoning."
+            }
+            Self::Disconnected => "The provider disconnected before completing the response.",
             Self::Rejected => "The provider rejected the request.",
         }
     }
@@ -163,6 +199,13 @@ fn network(e: reqwest::Error) -> ProviderError {
         ProviderError::Timeout
     } else {
         ProviderError::Offline
+    }
+}
+fn stream_network(e: reqwest::Error) -> ProviderError {
+    if e.is_timeout() {
+        ProviderError::Timeout
+    } else {
+        ProviderError::Disconnected
     }
 }
 fn provider_error(text: &str) -> ProviderError {
@@ -186,6 +229,8 @@ pub struct Capabilities {
     pub tools: Option<bool>,
     pub vision: Option<bool>,
     pub reasoning: Option<bool>,
+    #[serde(default)]
+    pub reasoning_options: Vec<Reasoning>,
     pub structured_output: Option<bool>,
     pub context_tokens: usize,
 }
@@ -198,6 +243,7 @@ impl Capabilities {
             tools: None,
             vision: None,
             reasoning: None,
+            reasoning_options: Vec::new(),
             structured_output: None,
             context_tokens: p.context_tokens,
         }
@@ -214,7 +260,12 @@ pub struct ModelInfo {
     pub error: Option<String>,
 }
 
-pub type TextStream = Pin<Box<dyn Stream<Item = Result<String, ProviderError>> + Send>>;
+#[derive(Debug, PartialEq, Eq)]
+pub enum GenerationEvent {
+    Text(String),
+    Reasoning,
+}
+pub type TextStream = Pin<Box<dyn Stream<Item = Result<GenerationEvent, ProviderError>> + Send>>;
 
 #[async_trait]
 pub trait Provider: Send + Sync {
@@ -232,6 +283,7 @@ impl Provider for MockProvider {
             tools: Some(false),
             vision: Some(false),
             reasoning: Some(false),
+            reasoning_options: Vec::new(),
             structured_output: Some(false),
             context_tokens: p.context_tokens,
         })
@@ -240,7 +292,7 @@ impl Provider for MockProvider {
         Ok(Box::pin(async_stream::stream! {
             for chunk in ["This ","is ","a ","deterministic ","local ","mock ","response."]{
                 tokio::time::sleep(Duration::from_millis(40)).await;
-                yield Ok(chunk.to_owned());
+                yield Ok(GenerationEvent::Text(chunk.to_owned()));
             }
         }))
     }
@@ -381,6 +433,20 @@ impl Provider for HttpProvider {
                     caps.vision = Some(has("vision"));
                     caps.reasoning = Some(has("thinking"));
                 }
+                if let Some(values) = info["thinking"]["values"].as_array() {
+                    caps.reasoning_options = values
+                        .iter()
+                        .filter_map(|value| serde_json::from_value(value.clone()).ok())
+                        .collect();
+                    caps.reasoning = Some(
+                        caps.reasoning_options
+                            .iter()
+                            .any(|value| *value != Reasoning::Enabled(false)),
+                    );
+                } else if caps.reasoning == Some(true) {
+                    caps.reasoning_options =
+                        vec![Reasoning::Enabled(false), Reasoning::Enabled(true)];
+                }
                 if let Some(info) = info["model_info"].as_object() {
                     let context = info
                         .iter()
@@ -404,7 +470,7 @@ impl Provider for HttpProvider {
             .iter()
             .map(|m| json!({"role":m.role,"content":m.text}))
             .collect();
-        let (path, body) = match self.kind {
+        let (path, mut body) = match self.kind {
             Kind::Strata => (
                 "chat/completions",
                 json!({"model":p.model,"messages":messages,"stream":true,"max_tokens":p.max_output_tokens}),
@@ -415,6 +481,11 @@ impl Provider for HttpProvider {
             ),
             Kind::Mock => return Err(ProviderError::InvalidProfile),
         };
+        if self.kind == Kind::Ollama
+            && let Some(reasoning) = &p.reasoning
+        {
+            body["think"] = json!(reasoning);
+        }
         let response = checked(
             self.request(p, reqwest::Method::POST, path)?
                 .json(&body)
@@ -428,17 +499,21 @@ impl Provider for HttpProvider {
             let mut chunks=response.bytes_stream();
             let mut decoder=Decoder::new(kind);
             while let Some(chunk)=chunks.next().await{
-                let chunk=chunk.map_err(network)?;
+                let chunk=chunk.map_err(stream_network)?;
                 for event in decoder.push(&chunk)?{
-                    if let Some(text)=event.text{yield text;}
+                    if event.reasoning{yield GenerationEvent::Reasoning;}
+                    if let Some(text)=event.text{yield GenerationEvent::Text(text);}
+                    if event.limited{Err(ProviderError::OutputLimit)?;}
                     if event.done{return;}
                 }
             }
             for event in decoder.finish()?{
-                if let Some(text)=event.text{yield text;}
+                if event.reasoning{yield GenerationEvent::Reasoning;}
+                if let Some(text)=event.text{yield GenerationEvent::Text(text);}
+                if event.limited{Err(ProviderError::OutputLimit)?;}
                 if event.done{return;}
             }
-            Err(ProviderError::InvalidResponse)?;
+            Err(ProviderError::Disconnected)?;
         }))
     }
 }
@@ -446,6 +521,8 @@ impl Provider for HttpProvider {
 struct Event {
     text: Option<String>,
     done: bool,
+    reasoning: bool,
+    limited: bool,
 }
 struct Decoder {
     kind: Kind,
@@ -502,6 +579,8 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
         return Ok(Event {
             text: None,
             done: true,
+            reasoning: false,
+            limited: false,
         });
     }
     let value: Value = serde_json::from_str(raw).map_err(|_| ProviderError::InvalidResponse)?;
@@ -516,7 +595,24 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        Ok(Event { text, done })
+        if !done && !value["message"].is_object() {
+            return Err(ProviderError::InvalidResponse);
+        }
+        if ["content", "thinking"]
+            .iter()
+            .any(|key| !value["message"][key].is_null() && !value["message"][key].is_string())
+        {
+            return Err(ProviderError::InvalidResponse);
+        }
+        let reasoning = value["message"]["thinking"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty());
+        Ok(Event {
+            text,
+            done,
+            reasoning,
+            limited: done && value["done_reason"].as_str() == Some("length"),
+        })
     } else {
         let choices = value["choices"]
             .as_array()
@@ -525,6 +621,8 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             return Ok(Event {
                 text: None,
                 done: false,
+                reasoning: false,
+                limited: false,
             });
         };
         let text = choice["delta"]["content"]
@@ -532,7 +630,15 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         let done = choice["finish_reason"].as_str().is_some();
-        Ok(Event { text, done })
+        let reasoning = choice["delta"]["reasoning_content"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty());
+        Ok(Event {
+            text,
+            done,
+            reasoning,
+            limited: choice["finish_reason"].as_str() == Some("length"),
+        })
     }
 }
 
@@ -555,6 +661,49 @@ impl Providers {
             Kind::Strata => &self.strata,
             Kind::Ollama => &self.ollama,
         }
+    }
+    pub async fn discover(
+        &self,
+        kind: Kind,
+        endpoint: &str,
+    ) -> Result<Vec<Profile>, ProviderError> {
+        let provider = match kind {
+            Kind::Ollama => &self.ollama,
+            Kind::Strata => &self.strata,
+            Kind::Mock => return Err(ProviderError::InvalidProfile),
+        };
+        let template = crate::catalog::discovered_profile(kind, endpoint, "discovery");
+        validate_profiles(std::slice::from_ref(&template))?;
+        let (path, key) = if kind == Kind::Ollama {
+            ("api/tags", "models")
+        } else {
+            ("models", "data")
+        };
+        let data = provider
+            .metadata(provider.request(&template, reqwest::Method::GET, path)?)
+            .await?;
+        let models = data[key].as_array().ok_or(ProviderError::InvalidResponse)?;
+        let mut profiles = Vec::new();
+        for model in models.iter().take(128) {
+            if ["remote_host", "remote_model"]
+                .iter()
+                .any(|key| model[*key].as_str().is_some_and(|s| !s.is_empty()))
+            {
+                continue;
+            }
+            let name = if kind == Kind::Ollama {
+                model["name"].as_str().or_else(|| model["model"].as_str())
+            } else {
+                model["id"].as_str()
+            };
+            if let Some(name) = name {
+                let p = crate::catalog::discovered_profile(kind, endpoint, name);
+                if validate_profiles(std::slice::from_ref(&p)).is_ok() {
+                    profiles.push(p);
+                }
+            }
+        }
+        Ok(profiles)
     }
     pub async fn info(&self, p: &Profile) -> ModelInfo {
         let (capabilities, error) = match self.get(p.kind).probe(p).await {
@@ -601,6 +750,34 @@ mod tests {
         assert!(matches!(
             decode(Kind::Ollama, "{\"error\":\"context length exceeded\"}"),
             Err(ProviderError::ContextLimit)
+        ));
+    }
+    #[test]
+    fn ollama_reasoning_and_terminal_reasons_are_distinct() {
+        let thought = decode(
+            Kind::Ollama,
+            r#"{"message":{"thinking":"private chain","content":""},"done":false}"#,
+        )
+        .unwrap();
+        assert!(thought.reasoning);
+        assert!(thought.text.is_none());
+        assert!(!thought.done);
+        let limit = decode(
+            Kind::Ollama,
+            r#"{"message":{"content":""},"done":true,"done_reason":"length","eval_count":64}"#,
+        )
+        .unwrap();
+        assert!(limit.done && limit.limited);
+        let answer = decode(
+            Kind::Ollama,
+            r#"{"message":{"thinking":"","content":"answer"},"done":true,"done_reason":"stop"}"#,
+        )
+        .unwrap();
+        assert_eq!(answer.text.as_deref(), Some("answer"));
+        assert!(!answer.limited);
+        assert!(matches!(
+            decode(Kind::Ollama, r#"{"message":{"content":7},"done":false}"#),
+            Err(ProviderError::InvalidResponse)
         ));
     }
     #[test]

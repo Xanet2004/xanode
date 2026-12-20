@@ -50,6 +50,12 @@ fn server_path() -> Option<std::path::PathBuf> {
             .join("desktop-server.txt"),
     )
 }
+pub(crate) fn configured_origin() -> String {
+    server_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|value| server_origin(&value).ok())
+        .unwrap_or_else(|| LOCAL.into())
+}
 #[cfg(test)]
 mod connection_tests {
     use super::*;
@@ -95,6 +101,8 @@ struct Message {
     text: String,
     status: String,
     turn_id: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
 }
 #[derive(Clone, Deserialize)]
 struct Model {
@@ -102,10 +110,13 @@ struct Model {
     label: String,
     model: String,
     capabilities: Capabilities,
+    error: Option<String>,
 }
 #[derive(Clone, Deserialize)]
 struct Capabilities {
     available: bool,
+    #[serde(default)]
+    reasoning_options: Vec<Value>,
 }
 #[derive(Deserialize)]
 struct Page {
@@ -119,6 +130,8 @@ struct Turn {
     status: String,
     text: String,
     error: Option<String>,
+    #[serde(default)]
+    phase: String,
 }
 #[derive(Clone, Serialize, PartialEq, Eq)]
 struct Request {
@@ -194,6 +207,30 @@ enum Update {
     Done,
     Error(String),
     Memory(MemoryCatalog),
+    Settings(ProviderSettings, String),
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct DiscoverySettings {
+    enabled: bool,
+    ollama_endpoint: String,
+    strata_endpoint: String,
+}
+#[derive(Clone, Deserialize)]
+struct EditableProfile {
+    id: String,
+    label: String,
+    kind: String,
+    endpoint: String,
+    context_tokens: usize,
+    max_output_tokens: usize,
+    reasoning: Option<Value>,
+    worker: bool,
+}
+#[derive(Deserialize)]
+struct ProviderSettings {
+    discovery: DiscoverySettings,
+    profiles: Vec<EditableProfile>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -244,6 +281,10 @@ pub struct ChatApp {
     sender: mpsc::Sender<Update>,
     receiver: mpsc::Receiver<Update>,
     memory: MemoryPanel,
+    settings_open: bool,
+    settings: Option<ProviderSettings>,
+    settings_profile: String,
+    settings_notice: String,
 }
 
 impl ChatApp {
@@ -282,6 +323,10 @@ impl ChatApp {
         self.delete_pending = false;
         self.error.clear();
         self.memory = MemoryPanel::default();
+        self.settings = None;
+        self.settings_open = false;
+        self.settings_profile.clear();
+        self.settings_notice.clear();
         self.health.set_endpoint(ctx, format!("{origin}/v1/health"));
         if let Some(path) = server_path()
             && let Some(parent) = path.parent()
@@ -326,6 +371,10 @@ impl ChatApp {
             sender,
             receiver,
             memory: MemoryPanel::default(),
+            settings_open: false,
+            settings: None,
+            settings_profile: String::new(),
+            settings_notice: String::new(),
         }
     }
     fn spawn(
@@ -506,6 +555,23 @@ impl ChatApp {
                     self.memory.catalog = Some(catalog);
                     self.busy = false;
                 }
+                Update::Settings(settings, notice) => {
+                    if !settings
+                        .profiles
+                        .iter()
+                        .any(|p| p.id == self.settings_profile)
+                    {
+                        self.settings_profile = settings
+                            .profiles
+                            .first()
+                            .map(|p| p.id.clone())
+                            .unwrap_or_default();
+                    }
+                    self.settings = Some(settings);
+                    self.settings_notice = notice;
+                    self.busy = false;
+                    self.catalog(ctx);
+                }
                 Update::Catalog(conversations, models) => {
                     self.conversations = conversations;
                     self.models = models;
@@ -570,6 +636,7 @@ impl ChatApp {
                             && let Some(delta) = data["text"].as_str()
                         {
                             turn.text.push_str(delta);
+                            turn.phase = "streaming".into();
                         }
                     } else if let Ok(turn) = serde_json::from_value::<Turn>(data) {
                         let terminal = turn.status != "partial";
@@ -739,6 +806,141 @@ impl ChatApp {
             }
         }
     }
+    fn render_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let enabled = self.online && !self.busy;
+        if ui
+            .add_enabled(enabled, egui::Button::new("Load model settings"))
+            .clicked()
+        {
+            self.busy = true;
+            self.spawn(ctx, |client| {
+                Ok(Update::Settings(
+                    client.api("GET", "/settings/providers", None)?,
+                    String::new(),
+                ))
+            });
+        }
+        let Some(settings) = &mut self.settings else {
+            return;
+        };
+        let mut action = None;
+        ui.checkbox(&mut settings.discovery.enabled, "Discover local models");
+        ui.horizontal(|ui| {
+            ui.label("Ollama endpoint");
+            ui.text_edit_singleline(&mut settings.discovery.ollama_endpoint);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Strata endpoint");
+            ui.text_edit_singleline(&mut settings.discovery.strata_endpoint);
+        });
+        if ui
+            .add_enabled(enabled, egui::Button::new("Save and discover"))
+            .clicked()
+        {
+            action = Some(("/settings/discovery".to_owned(), json!(settings.discovery)));
+        }
+        egui::ComboBox::from_id_salt("settings-profile")
+            .selected_text(
+                settings
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == self.settings_profile)
+                    .map(|p| p.label.as_str())
+                    .unwrap_or("Select profile"),
+            )
+            .show_ui(ui, |ui| {
+                for p in &settings.profiles {
+                    ui.selectable_value(&mut self.settings_profile, p.id.clone(), &p.label);
+                }
+            });
+        if let Some(profile) = settings
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == self.settings_profile)
+        {
+            ui.horizontal(|ui| {
+                ui.label("Provider endpoint");
+                ui.add_enabled(
+                    !profile.worker && profile.kind != "mock",
+                    egui::TextEdit::singleline(&mut profile.endpoint),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label("Context tokens");
+                ui.add(egui::DragValue::new(&mut profile.context_tokens).range(512..=262144));
+                ui.label("Output tokens");
+                ui.add(egui::DragValue::new(&mut profile.max_output_tokens).range(1..=16384));
+            });
+            if profile.kind == "ollama" {
+                let options = self
+                    .models
+                    .iter()
+                    .find(|m| m.id == profile.id)
+                    .map(|m| m.capabilities.reasoning_options.clone())
+                    .unwrap_or_default();
+                egui::ComboBox::from_id_salt("reasoning-setting")
+                    .selected_text(
+                        profile
+                            .reasoning
+                            .as_ref()
+                            .map(Value::to_string)
+                            .unwrap_or_else(|| "Model default".into()),
+                    )
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut profile.reasoning, None, "Model default");
+                        for value in options {
+                            ui.selectable_value(
+                                &mut profile.reasoning,
+                                Some(value.clone()),
+                                value.to_string(),
+                            );
+                        }
+                    });
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Save profile"))
+                .clicked()
+            {
+                action = Some((
+                    format!("/settings/profiles/{}", profile.id),
+                    json!({"endpoint":profile.endpoint,"context_tokens":profile.context_tokens,"max_output_tokens":profile.max_output_tokens,"reasoning":profile.reasoning}),
+                ));
+            }
+        }
+        if !self.settings_notice.is_empty() {
+            ui.label(&self.settings_notice);
+        }
+        if let Some((path, data)) = action {
+            self.busy = true;
+            self.spawn(ctx, move |client| {
+                let result: Value = client.api("POST", &path, Some(data))?;
+                let notice = if let Some(reports) = result.as_array() {
+                    reports
+                        .iter()
+                        .map(|r| {
+                            format!(
+                                "{}: {}",
+                                r["provider"].as_str().unwrap_or("Provider"),
+                                if r["available"] == true {
+                                    format!("{} models", r["models"])
+                                } else {
+                                    error_message(r["error"].as_str().unwrap_or("provider_offline"))
+                                        .into()
+                                }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                } else {
+                    "Profile saved.".into()
+                };
+                Ok(Update::Settings(
+                    client.api("GET", "/settings/providers", None)?,
+                    notice,
+                ))
+            });
+        }
+    }
 }
 
 impl eframe::App for ChatApp {
@@ -822,6 +1024,16 @@ impl eframe::App for ChatApp {
             if self.memory.open {
                 self.render_memory(ui, &ctx);
             }
+            if self.client.origin.starts_with("http://127.0.0.1:")
+                || self.client.origin.starts_with("http://localhost:")
+            {
+                if ui.button("Model settings").clicked() {
+                    self.settings_open = !self.settings_open;
+                }
+                if self.settings_open {
+                    self.render_settings(ui, &ctx);
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_id_salt("model-profile")
                     .selected_text(
@@ -842,8 +1054,10 @@ impl eframe::App for ChatApp {
                                     m.model,
                                     if m.capabilities.available {
                                         ""
+                                    } else if m.error.as_deref() == Some("provider_offline") {
+                                        " (provider offline)"
                                     } else {
-                                        " (offline)"
+                                        " (model unavailable)"
                                     }
                                 ),
                             );
@@ -855,7 +1069,9 @@ impl eframe::App for ChatApp {
                 if let Some(model) = self.models.iter().find(|m| m.id == self.profile)
                     && !model.capabilities.available
                 {
-                    ui.label("Model unavailable");
+                    ui.label(error_message(
+                        model.error.as_deref().unwrap_or("model_unavailable"),
+                    ));
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -927,6 +1143,14 @@ impl eframe::App for ChatApp {
                 return;
             }
             let partial = self.partial();
+            if partial.is_some() {
+                ui.label(generation_label(
+                    self.live
+                        .as_ref()
+                        .map(|t| t.phase.as_str())
+                        .unwrap_or("waiting_provider"),
+                ));
+            }
             ui.horizontal(|ui| {
                 if self.before.is_some() && ui.button("Load older").clicked() {
                     self.history(&ctx, self.selected.clone(), self.before);
@@ -976,7 +1200,13 @@ impl eframe::App for ChatApp {
                             );
                             let status = live.map(|t| t.status.as_str()).unwrap_or(&message.status);
                             if status != "committed" {
-                                ui.small(status);
+                                ui.small(if let Some(code) = message.error.as_deref() {
+                                    error_message(code)
+                                } else if let Some(turn) = live {
+                                    generation_label(&turn.phase)
+                                } else {
+                                    status
+                                });
                             }
                         });
                     }
@@ -1031,8 +1261,28 @@ fn error_message(code: &str) -> &'static str {
         "provider_timeout" => "The model provider timed out.",
         "model_unavailable" => "The model is not available locally.",
         "context_limit" => "The model context limit was exceeded.",
+        "output_token_limit" => {
+            "Output token limit reached, including reasoning. Increase the output limit or adjust reasoning."
+        }
+        "empty_provider_response" => "The provider completed without visible answer text.",
+        "invalid_provider_response" => "The provider returned an invalid response.",
+        "provider_disconnected" => "The provider disconnected before completion.",
+        "unsupported_reasoning" => "The model does not support this reasoning setting.",
+        "provider_error" => "The provider rejected the request.",
         "interrupted" => "The Core restarted before completion.",
         "storage_error" => "Local storage could not save the response.",
         _ => "The model turn did not complete.",
+    }
+}
+fn generation_label(phase: &str) -> &'static str {
+    match phase {
+        "waiting_provider" => "Waiting for provider",
+        "processing" => "Processing request",
+        "reasoning" => "Reasoning",
+        "streaming" => "Streaming response",
+        "committed" => "Completed",
+        "cancelled" => "Cancelled",
+        "failed" => "Failed",
+        _ => "Waiting for response",
     }
 }

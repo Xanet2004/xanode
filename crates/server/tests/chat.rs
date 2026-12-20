@@ -176,6 +176,7 @@ async fn real_http_adapters_and_unavailable_provider() {
         .route("/v1/models",get(||async{Json(json!({"data":[{"id":"local","context_length":4096,"supports_streaming":true}]}))}))
         .route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
             assert_eq!(body["model"],"local");assert_eq!(body["stream"],true);assert!(body.get("tools").is_none());
+            assert_eq!(body["messages"][0]["role"],"system");assert!(body["messages"][0]["content"].as_str().unwrap().contains("Xanode"));
             ([("content-type","text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"Strata fixture\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n")
         }))
         .route("/api/tags",get(||async{Json(json!({"models":[{"name":"local"}]}))}))
@@ -184,6 +185,7 @@ async fn real_http_adapters_and_unavailable_provider() {
         }))
         .route("/api/chat",post(|Json(body):Json<Value>|async move{
             assert_eq!(body["options"]["num_ctx"],4096);assert_eq!(body["model"],"local");
+            assert_eq!(body["messages"][0]["role"],"system");assert!(body["messages"][0]["content"].as_str().unwrap().contains("Ollama"));
             ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"Ollama fixture\"},\"done\":false}\n{\"done\":true}\n")
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -218,4 +220,116 @@ async fn real_http_adapters_and_unavailable_provider() {
     let events = stream(&app, &id).await;
     assert!(events.contains("provider_offline"));
     assert!(events.contains("turn.failed"));
+}
+
+#[tokio::test]
+async fn ollama_thinking_limits_empty_response_and_profile_settings() {
+    use xanode_core::{catalog::DiscoverySettings, provider::Reasoning};
+    let fake=Router::new().route("/api/tags",get(||async{Json(json!({"models":[{"name":"reasoner"},{"name":"ignore:cloud"}]}))})).route("/api/show",post(||async{Json(json!({"capabilities":["completion","thinking"],"thinking":{"values":[false,true],"default":true},"model_info":{"fixture.context_length":8192}}))})).route("/api/chat",post(|Json(body):Json<Value>|async move{
+        assert_eq!(body["messages"][0]["role"],"system");
+        let last=body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
+        let data=if last=="empty"{"{\"done\":true,\"done_reason\":\"stop\"}\n"}else if last=="disconnect"{"{\"message\":{\"content\":\"partial\"},\"done\":false}\n"}else if body["think"]==true{"{\"message\":{\"thinking\":\"private reasoning\",\"content\":\"\"},\"done\":false}\n{\"done\":true,\"done_reason\":\"length\"}\n"}else{"{\"message\":{\"content\":\"visible answer\"},\"done\":false}\n{\"done\":true,\"done_reason\":\"stop\"}\n"};
+        let body=if body["think"]==true&&last=="synthetic"{let (first,rest)=data.split_once('\n').unwrap();let first=format!("{first}\n");let rest=rest.to_owned();Body::from_stream(async_stream::stream!{yield Ok::<_,std::convert::Infallible>(first);tokio::time::sleep(std::time::Duration::from_millis(100)).await;yield Ok(rest);})}else{Body::from(data)};
+        ([ ("content-type","application/x-ndjson")],body)
+    })).route("/v1/models",get(||async{Json(json!({"data":[{"id":"strata-fixture"}]}))}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(listener, fake).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profiles.sqlite");
+    let store = Store::open(&path).unwrap();
+    let settings = DiscoverySettings {
+        enabled: true,
+        ollama_endpoint: endpoint.clone(),
+        strata_endpoint: format!("{endpoint}/v1"),
+    };
+    let chat = Chat::configured(
+        store.clone(),
+        vec![Profile::mock()],
+        Default::default(),
+        Some(settings),
+        true,
+        String::new(),
+    )
+    .unwrap();
+    let app = router_with_chat(chat);
+    let models = json_request(&app, "GET", "/v1/models", Value::Null).await;
+    let id = models
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["model"] == "reasoner")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        models
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["model"] != "ignore:cloud")
+    );
+    let update = |reasoning: bool| json!({"endpoint":endpoint,"context_tokens":8192,"max_output_tokens":64,"reasoning":reasoning});
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            &format!("/v1/settings/profiles/{id}"),
+            update(true)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let conversation = create(&app, &id).await;
+    let turn_id = start_turn(&app, &conversation, &id, "synthetic", None).await;
+    let events = stream(&app, &turn_id).await;
+    assert!(events.contains("output_token_limit"));
+    assert!(events.contains("\"phase\":\"reasoning\""));
+    assert!(!events.contains("private reasoning"));
+    let history = json_request(
+        &app,
+        "GET",
+        &format!("/v1/conversations/{conversation}/messages"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(history["messages"][1]["error"], "output_token_limit");
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            &format!("/v1/settings/profiles/{id}"),
+            update(false)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    for (prompt, expected) in [
+        ("answer", "turn.completed"),
+        ("empty", "empty_provider_response"),
+        ("disconnect", "provider_disconnected"),
+    ] {
+        let conversation = create(&app, &id).await;
+        let turn_id = start_turn(&app, &conversation, &id, prompt, None).await;
+        let events = stream(&app, &turn_id).await;
+        assert!(events.contains(expected), "{events}");
+    }
+    drop(app);
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let profile = store
+        .profiles()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == id)
+        .unwrap();
+    assert_eq!(profile.reasoning, Some(Reasoning::Enabled(false)));
+    assert_eq!(profile.max_output_tokens, 64);
+    assert!(store.discovery_settings().unwrap().enabled);
+    task.abort();
 }

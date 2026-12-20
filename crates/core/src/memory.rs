@@ -457,6 +457,7 @@ pub fn context_message(text: String) -> Message {
         status: "committed".into(),
         turn_id: None,
         created_at: 0,
+        error: None,
     }
 }
 fn candidate_text(text: &str) -> Option<&str> {

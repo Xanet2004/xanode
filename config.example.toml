@@ -1,6 +1,13 @@
 # Foundation configuration; copy to the OS-local Xanode config directory or
 # select an explicit file with XANODE_CONFIG. Only loopback addresses are valid.
 bind = "127.0.0.1:3210"
+system_context = true
+# assistant_role = "A concise assistant role chosen by the owner."
+
+[discovery]
+enabled = true
+ollama_endpoint = "http://127.0.0.1:11434"
+strata_endpoint = "http://127.0.0.1:8080/v1"
 
 [[profiles]]
 id = "mock"
@@ -30,3 +37,4 @@ max_output_tokens = 256
 # model = "installed-model-name"
 # context_tokens = 4096
 # max_output_tokens = 512
+# reasoning = false  # Ollama only; omit to use the model default, or select a supported value.

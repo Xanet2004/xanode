@@ -33,6 +33,9 @@ pub struct Config {
     pub profiles: Vec<crate::provider::Profile>,
     pub remote: Option<RemoteConfig>,
     pub memory: crate::embedding::MemoryConfig,
+    pub discovery: Option<crate::catalog::DiscoverySettings>,
+    pub system_context: bool,
+    pub assistant_role: String,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -83,6 +86,9 @@ impl Default for Config {
             profiles: vec![crate::provider::Profile::mock()],
             remote: None,
             memory: Default::default(),
+            discovery: None,
+            system_context: true,
+            assistant_role: String::new(),
         }
     }
 }
@@ -107,6 +113,14 @@ impl Config {
         crate::provider::validate_profiles(&config.profiles)
             .map_err(|_| ConfigError::InvalidFormat)?;
         if !config.memory.validate() {
+            return Err(ConfigError::InvalidFormat);
+        }
+        if config
+            .discovery
+            .as_ref()
+            .is_some_and(|settings| !settings.validate())
+            || config.assistant_role.len() > 300
+        {
             return Err(ConfigError::InvalidFormat);
         }
         if config

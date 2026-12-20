@@ -15,7 +15,10 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 use xanode_core::{
     devices::Device,
-    provider::{Capabilities, Kind, ModelInfo, Profile, ProviderError, TextStream},
+    provider::{
+        Capabilities, GenerationEvent, Kind, ModelInfo, Profile, ProviderError, Reasoning,
+        TextStream,
+    },
     store::{Message, Store},
 };
 
@@ -43,20 +46,37 @@ pub struct Job {
     pub kind: Kind,
     pub max_output_tokens: usize,
     pub messages: Vec<Message>,
+    #[serde(default)]
+    pub reasoning: Option<Reasoning>,
+    #[serde(default)]
+    pub progress: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Update {
-    Delta { sequence: u64, text: String },
-    Complete { sequence: u64 },
-    Failed { sequence: u64 },
+    Delta {
+        sequence: u64,
+        text: String,
+    },
+    Reasoning {
+        sequence: u64,
+    },
+    Complete {
+        sequence: u64,
+    },
+    Failed {
+        sequence: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+    },
 }
 impl Update {
     fn sequence(&self) -> u64 {
         match self {
             Self::Delta { sequence, .. }
+            | Self::Reasoning { sequence }
             | Self::Complete { sequence }
-            | Self::Failed { sequence } => *sequence,
+            | Self::Failed { sequence, .. } => *sequence,
         }
     }
 }
@@ -120,6 +140,8 @@ impl Workers {
             kind: profile.kind,
             max_output_tokens: profile.max_output_tokens,
             messages: context,
+            reasoning: profile.reasoning.clone(),
+            progress: true,
         };
         node.job = Some(Active {
             job,
@@ -143,9 +165,10 @@ impl Workers {
                         if !online || !store.device_active(&node_id).unwrap_or(false){yield Err(ProviderError::Offline);return;}
                     }
                     received=receiver.recv()=>match received{
-                        Some(Update::Delta{text,..})=>yield Ok(text),
+                        Some(Update::Delta{text,..})=>yield Ok(GenerationEvent::Text(text)),
+                        Some(Update::Reasoning{..})=>yield Ok(GenerationEvent::Reasoning),
                         Some(Update::Complete{..})=>return,
-                        Some(Update::Failed{..})=>{yield Err(ProviderError::Rejected);return;}
+                        Some(Update::Failed{code,..})=>{yield Err(ProviderError::from_code(code.as_deref().unwrap_or("provider_error")));return;}
                         None=>{yield Err(ProviderError::Offline);return;}
                     }
                 }

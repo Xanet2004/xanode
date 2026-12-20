@@ -53,7 +53,17 @@ async fn main() -> ExitCode {
     let chat = match xanode_core::store::Store::open(&data_dir.join("xanode.sqlite"))
         .ok()
         .and_then(|store| {
-            xanode_server::chat::Chat::with_memory(store, config.profiles, config.memory).ok()
+            xanode_server::chat::Chat::configured(
+                store,
+                config.profiles,
+                config.memory,
+                config
+                    .discovery
+                    .or_else(|| override_path.is_none().then(Default::default)),
+                config.system_context,
+                config.assistant_role,
+            )
+            .ok()
         }) {
         Some(chat) => chat,
         None => {

@@ -193,6 +193,12 @@ async fn pairing_requires_admin_approval_and_revocation_survives() {
         StatusCode::OK
     );
     assert_eq!(
+        request(&app, "GET", "/v1/settings/providers", key, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
         request(&app, "POST", "/v1/worker/heartbeat", key, json!([]))
             .await
             .0,

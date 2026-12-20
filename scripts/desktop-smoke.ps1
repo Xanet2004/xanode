@@ -114,6 +114,10 @@ try {
     Invoke-Button 'Save memory'
     $null = Wait-Element 'Synthetic native memory'
     Invoke-Button 'Memories'
+    Invoke-Button 'Model settings'
+    Invoke-Button 'Load model settings'
+    $null = Wait-Element 'Save profile'
+    Invoke-Button 'Model settings'
     $server.Kill()
     $server.WaitForExit()
     $null = Wait-Element 'Offline'

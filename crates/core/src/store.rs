@@ -42,6 +42,8 @@ pub struct Message {
     pub status: String,
     pub turn_id: Option<String>,
     pub created_at: i64,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,6 +56,8 @@ pub struct Turn {
     pub status: String,
     pub text: String,
     pub error: Option<String>,
+    #[serde(default)]
+    pub phase: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -101,7 +105,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=3).contains(&version) {
+        } else if !(0..=4).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -114,6 +118,12 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/003_memory.sql"))?;
             tx.pragma_update(None, "user_version", 3)?;
+            tx.commit()?;
+        }
+        if version < 4 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/004_profiles.sql"))?;
+            tx.pragma_update(None, "user_version", 4)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -178,7 +188,7 @@ impl Store {
         if !visible(&db, id)? {
             return Err(StoreError::NotFound);
         }
-        let mut stmt = db.prepare("SELECT m.id,m.sequence,m.role,m.text,m.status,t.id,m.created_at FROM messages m LEFT JOIN turns t ON t.assistant_message_id=m.id WHERE m.conversation_id=?1 AND m.sequence<?2 ORDER BY m.sequence DESC LIMIT ?3")?;
+        let mut stmt = db.prepare("SELECT m.id,m.sequence,m.role,m.text,m.status,t.id,m.created_at,t.error FROM messages m LEFT JOIN turns t ON t.assistant_message_id=m.id WHERE m.conversation_id=?1 AND m.sequence<?2 ORDER BY m.sequence DESC LIMIT ?3")?;
         let mut rows: Vec<_> = stmt
             .query_map(params![id, before, limit], message)?
             .collect::<rusqlite::Result<_>>()?;
@@ -276,7 +286,7 @@ impl Store {
         if !visible(&db, conversation)? {
             return Err(StoreError::NotFound);
         }
-        let mut stmt=db.prepare("SELECT id,sequence,role,text,status,NULL,created_at FROM messages WHERE conversation_id=?1 AND status='committed' ORDER BY sequence DESC")?;
+        let mut stmt=db.prepare("SELECT id,sequence,role,text,status,NULL,created_at,NULL FROM messages WHERE conversation_id=?1 AND status='committed' ORDER BY sequence DESC")?;
         let mut rows = stmt.query([conversation])?;
         let mut selected = Vec::new();
         let mut remain = budget;
@@ -317,6 +327,7 @@ fn message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         status: r.get(4)?,
         turn_id: r.get(5)?,
         created_at: r.get(6)?,
+        error: r.get(7)?,
     })
 }
 
@@ -333,7 +344,9 @@ fn insert_message(
 }
 
 fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
-    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL",params![id,PERSONAL],|r|Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status:r.get(5)?,text:r.get(6)?,error:r.get(7)?})).optional()?)
+    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL",params![id,PERSONAL],|r|{
+        let status:String=r.get(5)?;let text:String=r.get(6)?;let phase=if status=="partial"{if text.is_empty(){"waiting_provider"}else{"streaming"}}else{status.as_str()}.to_owned();
+        Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase})}).optional()?)
 }
 
 #[cfg(test)]
@@ -433,7 +446,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            3
+            4
         );
         assert!(Store::open(&path).is_err());
         drop(store);
@@ -441,5 +454,32 @@ mod tests {
             Store::open(&path).unwrap().conversations().unwrap()[0].id,
             id
         );
+    }
+    #[test]
+    fn migrates_v2_device_and_history_without_replacing_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v2.sqlite");
+        let connection = Connection::open(&path).unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        connection
+            .execute_batch(include_str!("../migrations/002_devices.sql"))
+            .unwrap();
+        connection.pragma_update(None, "user_version", 2).unwrap();
+        let token = crate::devices::random_token();
+        let hash = crate::devices::digest(&token);
+        let id = Uuid::new_v4().to_string();
+        let timestamp = now();
+        connection.execute("INSERT INTO devices(id,label,scope,token_hash,created_at,expires_at) VALUES(?1,'Fixture','client',?2,?3,?4)",params![id,hash.as_slice(),timestamp,timestamp+3600]).unwrap();
+        connection.execute("INSERT INTO conversations(id,workspace_id,title,profile_id,created_at) VALUES ('fixture','personal','Existing','custom',?1)",[timestamp]).unwrap();
+        connection.execute("INSERT INTO messages(id,conversation_id,role,text,status,created_at) VALUES ('message','fixture','user','Original text','committed',?1)",[timestamp]).unwrap();
+        drop(connection);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.authenticate_device(&token).unwrap().unwrap().id, id);
+        assert_eq!(
+            store.messages("fixture", i64::MAX, 10).unwrap()[0].text,
+            "Original text"
+        );
+        assert_eq!(store.conversations().unwrap()[0].profile_id, "custom");
+        assert!(store.personal_memory().list().unwrap().is_empty());
     }
 }

@@ -7,6 +7,7 @@ pub mod auth;
 pub mod chat;
 mod memory_api;
 pub mod remote;
+mod settings_api;
 pub mod worker;
 use chat::Chat;
 

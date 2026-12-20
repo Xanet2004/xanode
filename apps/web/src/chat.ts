@@ -11,9 +11,9 @@ export interface ServerConnection { origin: string; token: string }
 const local = { origin: localServer, token: '' };
 
 export interface Conversation { id: string; title: string; profile_id: string; created_at: number }
-export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null }
-export interface Model { id: string; label: string; model: string; kind: string; capabilities: { available: boolean; context_tokens: number; streaming: boolean | null; tools: boolean | null; vision: boolean | null }; error: string | null }
-export interface Turn { id: string; conversation_id: string; user_message_id: string; assistant_message_id: string; profile_id: string; status: string; text: string; error: string | null }
+export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null; error?: string | null }
+export interface Model { id: string; label: string; model: string; kind: string; capabilities: { available: boolean; context_tokens: number; streaming: boolean | null; tools: boolean | null; vision: boolean | null; reasoning_options?: (boolean|string)[] }; error: string | null }
+export interface Turn { id: string; conversation_id: string; user_message_id: string; assistant_message_id: string; profile_id: string; status: string; text: string; error: string | null; phase?: string }
 export interface Page { messages: Message[]; next_before: number | null }
 export interface NewTurn { client_message_id: string; profile_id: string; text: string; retry_of?: string }
 
@@ -83,9 +83,15 @@ const errors: Record<string, string> = {
   context_limit: 'The context limit was exceeded. Select a larger context or shorten the message.',
   invalid_profile: 'The model profile is invalid or missing credentials.',
   invalid_provider_response: 'The model provider returned an invalid response.',
+  empty_provider_response: 'The provider completed without visible answer text.',
+  output_token_limit: 'The model reached its output token limit, including reasoning. Increase the output limit or adjust reasoning.',
+  provider_disconnected: 'The provider disconnected before completing the response.',
+  unsupported_reasoning: 'The selected model does not support this reasoning setting.',
   provider_error: 'The model provider rejected the request.',
   interrupted: 'The Core restarted before the response completed.',
   response_limit: 'The response exceeded the configured safety limit.',
   storage_error: 'Local storage could not save the response.',
 };
 export const errorText = (code: string | null) => errors[code ?? ''] ?? 'The turn did not complete.';
+const generationLabels:Record<string,string> = {waiting_provider:'Waiting for provider',processing:'Processing request',reasoning:'Reasoning',streaming:'Streaming response',committed:'Completed',cancelled:'Cancelled',failed:'Failed'};
+export const generationLabel = (phase?: string) => generationLabels[phase ?? ''] ?? 'Waiting for response';

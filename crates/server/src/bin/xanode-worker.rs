@@ -58,24 +58,41 @@ impl Core {
             let mut profile = profiles
                 .iter()
                 .find(|p| p.id == job.profile_id && p.kind == job.kind && p.model == job.model)
-                .ok_or(())?
+                .ok_or(xanode_core::provider::ProviderError::InvalidProfile)?
                 .clone();
             profile.max_output_tokens = profile.max_output_tokens.min(job.max_output_tokens);
+            if job.reasoning.is_some() {
+                profile.reasoning = job.reasoning.clone();
+            }
             if profile.max_output_tokens == 0 {
-                return Err(());
+                return Err(xanode_core::provider::ProviderError::InvalidProfile);
             }
             let provider = providers.get(profile.kind);
-            let mut stream = provider
-                .stream(&profile, &job.messages)
-                .await
-                .map_err(|_| ())?;
+            let mut stream = provider.stream(&profile, &job.messages).await?;
+            let mut reasoning = false;
             while let Some(chunk) = stream.next().await {
-                let text = chunk.map_err(|_| ())?;
+                let text = match chunk? {
+                    xanode_core::provider::GenerationEvent::Text(text) => {
+                        reasoning = false;
+                        text
+                    }
+                    xanode_core::provider::GenerationEvent::Reasoning => {
+                        if job.progress && !reasoning {
+                            self.update(&job.id, &Update::Reasoning { sequence })
+                                .await
+                                .map_err(|_| xanode_core::provider::ProviderError::Disconnected)?;
+                            sequence += 1;
+                            reasoning = true;
+                        }
+                        continue;
+                    }
+                };
                 if text.is_empty() {
                     continue;
                 }
                 self.update(&job.id, &Update::Delta { sequence, text })
-                    .await?;
+                    .await
+                    .map_err(|_| xanode_core::provider::ProviderError::Disconnected)?;
                 sequence += 1;
             }
             Ok(())
@@ -93,7 +110,7 @@ impl Core {
                 }
             }
         };
-        tokio::select! {result=result=>{let event=if result.is_ok(){Update::Complete{sequence}}else{Update::Failed{sequence}};let _=self.update(&job.id,&event).await;},_=monitor=>{}}
+        tokio::select! {result=result=>{let event=match result{Ok(())=>Update::Complete{sequence},Err(error)=>Update::Failed{sequence,code:job.progress.then(||error.code().to_owned())}};let _=self.update(&job.id,&event).await;},_=monitor=>{}}
     }
 }
 

@@ -1,7 +1,9 @@
 mod chat;
 mod health;
 pub use chat::ChatApp;
+mod launcher;
 pub mod theme;
+pub use launcher::start_local_core;
 
 use eframe::egui::{self, RichText};
 pub use health::{Connection, ENDPOINT};

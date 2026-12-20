@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api as requestApi, errorText, turnStream, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
+import { api as requestApi, errorText, generationLabel, turnStream, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
+import ModelSettings from './ModelSettings';
 
 export default function ChatPanel({ online, connection }: { online: boolean; connection: ServerConnection }) {
   const api = useCallback(<T,>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) => requestApi<T>(path, method, body, signal, connection), [connection]);
@@ -52,7 +53,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
     stream.addEventListener('turn.delta', (event: MessageEvent<string>) => {
       if (current.current !== conversation) return;
       const delta = JSON.parse(event.data) as { id: string; text: string };
-      setLive(previous => previous?.id === delta.id ? { ...previous, text: previous.text + delta.text } : previous);
+      setLive(previous => previous?.id === delta.id ? { ...previous, phase:'streaming', text: previous.text + delta.text } : previous);
     });
     const terminal = (event: MessageEvent<string>) => {
       stream.close();
@@ -176,11 +177,12 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
         <div className="chat-toolbar">
           <label>Model profile <select aria-label="Model profile" value={profile} disabled={busy || !!partial} onChange={e => setProfile(e.target.value)}>
             {!models.length && <option value="">No profiles</option>}
-            {models.map(m => <option key={m.id} value={m.id}>{m.label} · {m.model}{m.capabilities.available ? '' : ' (offline)'}</option>)}
+            {models.map(m => <option key={m.id} value={m.id}>{m.label} · {m.model}{m.capabilities.available ? '' : ` (${m.error === 'provider_offline' ? 'provider offline' : 'model unavailable'})`}</option>)}
           </select></label>
           <button disabled={!online || busy} onClick={() => void catalog().catch(report)}>Refresh models</button>
           <button disabled={!online || !selected || busy || !!partial} onClick={() => void remove()}>Remove</button>
         </div>
+        {/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(connection.origin) && <ModelSettings connection={connection} models={models} online={online} refresh={catalog} />}
         {error && <p className="chat-error" role="alert">{error}</p>}
         {!selected && <p>Select or create a conversation.</p>}
         {selected && <>
@@ -188,7 +190,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
               <p>{live?.assistant_message_id === m.id ? live.text : m.text}</p>
-              {m.status !== 'committed' && <small>{live?.assistant_message_id === m.id ? live.status : m.status}</small>}
+              {m.status !== 'committed' && <small>{live?.assistant_message_id === m.id ? generationLabel(live.phase ?? live.status) : m.status === 'partial' ? generationLabel() : m.error ? errorText(m.error) : m.status}</small>}
             </article>)}
           </div>
           {last?.turn_id && (last.status === 'failed' || last.status === 'cancelled') && !partial && <button disabled={!online || busy} onClick={() => void send(last.turn_id ?? undefined)}>Retry last turn</button>}

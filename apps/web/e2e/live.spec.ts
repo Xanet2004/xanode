@@ -56,6 +56,11 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await page.getByRole('textbox', { name: 'New memory' }).fill('Synthetic memory: bicycle is green');
     await page.getByRole('button', { name: 'Save memory' }).click();
     await expect(page.getByText('Synthetic memory: bicycle is green', { exact: true })).toBeVisible();
+    await page.getByText('Model settings', { exact: true }).click();
+    await page.getByRole('button', { name: 'Load model settings' }).click();
+    await page.getByRole('spinbutton', { name: 'Output tokens' }).fill('128');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByText('Profile saved.')).toBeVisible();
     await page.getByRole('button', { name: 'Pin', exact: true }).click();
     await expect(page.getByText('active · revision 2 · pinned')).toBeVisible();
     await page.getByRole('textbox', { name: 'Conversation title' }).fill('Second synthetic conversation');

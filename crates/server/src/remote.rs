@@ -93,8 +93,24 @@ pub async fn serve(
         ));
     }
     let admin_shutdown = auth.shutdown_signal();
-    let local_router =
+    let mut local_router =
         crate::router_with_chat(chat.clone()).merge(crate::auth::admin_routes(auth.clone()));
+    if local.local_addr()?.port() == 3210
+        && let Some(web) = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(|directory| directory.join("web")))
+        && web.join("index.html").is_file()
+    {
+        local_router = local_router
+            .route_service(
+                "/",
+                tower_http::services::ServeFile::new(web.join("index.html")),
+            )
+            .nest_service(
+                "/assets",
+                tower_http::services::ServeDir::new(web.join("assets")),
+            );
+    }
     let remote_server = if let Some(config) = remote {
         let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(
             &config.cert_file,

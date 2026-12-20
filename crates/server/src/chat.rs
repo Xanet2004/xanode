@@ -9,7 +9,7 @@ use axum::{
     },
     routing::{get, post},
 };
-use futures_util::{StreamExt, future::join_all};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -21,9 +21,10 @@ use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use xanode_core::{
+    catalog::DiscoverySettings,
     embedding::{Embedder, MemoryConfig},
     memory::{Diagnostic, Item, Memory, context_message, should_retrieve},
-    provider::{Profile, ProviderError, Providers},
+    provider::{GenerationEvent, Profile, ProviderError, Providers},
     store::{Begin, NewTurn, Store, StoreError, Turn},
 };
 
@@ -31,13 +32,15 @@ use xanode_core::{
 pub struct Chat(Arc<Inner>);
 struct Inner {
     store: Store,
-    profiles: Vec<Profile>,
     providers: Providers,
     active: Mutex<HashMap<String, Active>>,
     shutdown: CancellationToken,
     workers: crate::worker::Workers,
     memory_config: MemoryConfig,
     embedder: Embedder,
+    system_context: bool,
+    assistant_role: String,
+    discovery_lock: Mutex<()>,
 }
 struct Active {
     updates: watch::Receiver<Turn>,
@@ -59,16 +62,81 @@ impl Chat {
         profiles: Vec<Profile>,
         memory_config: MemoryConfig,
     ) -> Result<Self, ProviderError> {
+        Self::configured(store, profiles, memory_config, None, true, String::new())
+    }
+    pub fn configured(
+        store: Store,
+        profiles: Vec<Profile>,
+        memory_config: MemoryConfig,
+        discovery: Option<DiscoverySettings>,
+        system_context: bool,
+        assistant_role: String,
+    ) -> Result<Self, ProviderError> {
+        store
+            .seed_profiles(&profiles)
+            .map_err(|_| ProviderError::InvalidProfile)?;
+        if let Some(settings) = discovery {
+            store
+                .save_discovery(&settings, false)
+                .map_err(|_| ProviderError::InvalidProfile)?;
+        }
         Ok(Self(Arc::new(Inner {
             store,
-            profiles,
             providers: Providers::new()?,
             active: Mutex::new(HashMap::new()),
             shutdown: CancellationToken::new(),
             workers: crate::worker::Workers::default(),
             memory_config,
             embedder: Embedder::new(),
+            system_context,
+            assistant_role,
+            discovery_lock: Mutex::new(()),
         })))
+    }
+    pub(crate) fn profiles(&self) -> Result<Vec<Profile>, ApiError> {
+        Ok(self.0.store.profiles()?)
+    }
+    pub(crate) async fn refresh_discovery(&self) -> Result<Value, ApiError> {
+        let _guard = self.0.discovery_lock.lock().await;
+        let settings = self.0.store.discovery_settings()?;
+        if !settings.enabled {
+            return Ok(json!([]));
+        }
+        let (ollama, strata) = tokio::join!(
+            self.0.providers.discover(
+                xanode_core::provider::Kind::Ollama,
+                &settings.ollama_endpoint
+            ),
+            self.0.providers.discover(
+                xanode_core::provider::Kind::Strata,
+                &settings.strata_endpoint
+            )
+        );
+        let mut report = Vec::new();
+        let existing = self.profiles()?;
+        for (kind, result) in [("ollama", ollama), ("strata", strata)] {
+            match result {
+                Ok(mut found) => {
+                    let count = found.len();
+                    found.retain(|p| {
+                        !existing.iter().any(|e| {
+                            e.kind == p.kind
+                                && e.model == p.model
+                                && e.endpoint.trim_end_matches('/')
+                                    == p.endpoint.trim_end_matches('/')
+                        })
+                    });
+                    if !found.is_empty() {
+                        self.0.store.seed_profiles(&found)?;
+                    }
+                    report.push(json!({"provider":kind,"available":true,"models":count}));
+                }
+                Err(error) => {
+                    report.push(json!({"provider":kind,"available":false,"error":error.code()}))
+                }
+            }
+        }
+        Ok(json!(report))
     }
     pub(crate) fn memory(&self) -> Memory {
         self.0.store.personal_memory()
@@ -216,15 +284,18 @@ impl Chat {
             tracing::warn!("Timed out waiting for cancelled turns to finish");
         }
     }
-    fn profile(&self, id: &str) -> Result<&Profile, ApiError> {
-        self.0.profiles.iter().find(|p| p.id == id).ok_or(ApiError(
-            StatusCode::BAD_REQUEST,
-            "invalid_profile",
-            "Unknown model profile.",
-        ))
+    pub(crate) fn profile(&self, id: &str) -> Result<Profile, ApiError> {
+        self.profiles()?
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or(ApiError(
+                StatusCode::BAD_REQUEST,
+                "invalid_profile",
+                "Unknown model profile.",
+            ))
     }
     async fn start(&self, id: &str, input: NewTurn) -> Result<Turn, ApiError> {
-        let profile = self.profile(&input.profile_id)?.clone();
+        let profile = self.profile(&input.profile_id)?;
         let mut active = self.0.active.lock().await;
         if self.0.shutdown.is_cancelled() {
             return Err(ApiError(
@@ -265,15 +336,21 @@ impl Chat {
         let result=async {
             let caps=if profile.worker_id.is_some(){let info=self.0.workers.info(&self.0.store,&profile);if !info.capabilities.available{return Err("worker_unavailable");}info.capabilities}else{tokio::select!{biased; _=cancel.cancelled()=>return Err("cancelled"), result=provider.probe(&profile)=>result.map_err(|e|e.code())?}};
             if caps.streaming==Some(false){return Err("model_unavailable");}
+            if let Some(reasoning)=&profile.reasoning && !caps.reasoning_options.is_empty()&&!caps.reasoning_options.contains(reasoning){return Err("unsupported_reasoning");}
+            if caps.reasoning==Some(false){if profile.reasoning.as_ref().is_some_and(|r|*r!=xanode_core::provider::Reasoning::Enabled(false)){return Err("unsupported_reasoning");}profile.reasoning=None;}
             profile.context_tokens=profile.context_tokens.min(caps.context_tokens);
             let budget=profile.context_tokens.checked_sub(profile.max_output_tokens+64).filter(|n|*n>0).ok_or("context_limit")?;
-            let context=self.context(&turn,budget,&cancel).await?;
+            let system=self.system_message(&profile);let reserved=system.as_ref().map_or(0,|m|m.text.len()+16);
+            let mut context=self.context(&turn,budget.checked_sub(reserved).ok_or("context_limit")?,&cancel).await?;
+            if let Some(system)=system{context.insert(0,system);}
+            turn.phase="processing".into();sender.send_replace(turn.clone());
             let mut stream=if profile.worker_id.is_some(){self.0.workers.stream(self.0.store.clone(),&profile,context).map_err(|e|e.code())?}else{tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),result=provider.stream(&profile,&context)=>result.map_err(|e|e.code())?}};
             let mut checkpoint=Instant::now();
             loop {
                 let result=tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),item=stream.next()=>item};
                 let Some(chunk)=result else{break;};
-                let chunk=chunk.map_err(|e|e.code())?;
+                let chunk=match chunk.map_err(|e|e.code())?{GenerationEvent::Reasoning=>{if turn.phase!="reasoning"{turn.phase="reasoning".into();sender.send_replace(turn.clone());}continue;},GenerationEvent::Text(text)=>text};
+                turn.phase="streaming".into();
                 if turn.text.len()+chunk.len()>profile.max_output_tokens.saturating_mul(32){return Err("response_limit");}
                 turn.text.push_str(&chunk);
                 if checkpoint.elapsed()>=Duration::from_millis(250){
@@ -283,7 +360,7 @@ impl Chat {
                 sender.send_replace(turn.clone());
             }
             if cancel.is_cancelled(){return Err("cancelled");}
-            if turn.text.trim().is_empty(){return Err("invalid_provider_response");}
+            if turn.text.trim().is_empty(){return Err("empty_provider_response");}
             Ok(())
         }.await;
         let (status, error) = match result {
@@ -291,12 +368,16 @@ impl Chat {
             Err("cancelled") => ("cancelled", None),
             Err(code) => ("failed", Some(code)),
         };
+        if let Some(code) = error {
+            tracing::warn!(error_code=code,provider=?profile.kind,"Generation failed");
+        }
         match self.0.store.finish(&turn.id, status, &turn.text, error) {
             Ok(saved) => {
                 sender.send_replace(saved);
             }
             Err(_) => {
                 turn.status = "failed".into();
+                turn.phase = "failed".into();
                 turn.error = Some("storage_error".into());
                 if let Ok(saved) =
                     self.0
@@ -312,6 +393,42 @@ impl Chat {
         if status == "committed" {
             let _ = self.memory().drain_candidates();
         }
+    }
+    fn system_message(&self, profile: &Profile) -> Option<xanode_core::store::Message> {
+        if !self.0.system_context {
+            return None;
+        }
+        let provider = match profile.kind {
+            xanode_core::provider::Kind::Ollama => "Ollama",
+            xanode_core::provider::Kind::Strata => "Strata",
+            xanode_core::provider::Kind::Mock => "mock",
+        };
+        let memory = if self.memory().enabled().unwrap_or(false) {
+            "enabled; approved personal assistant scope"
+        } else {
+            "disabled"
+        };
+        let location = if profile.worker_id.is_some() {
+            "paired inference worker"
+        } else {
+            "local provider"
+        };
+        let model: String = profile
+            .model
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(100)
+            .collect();
+        let mut text = format!(
+            "You are Xanode's chat assistant. Model metadata: {model:?} via {provider} ({location}). Core preserves conversation history in local SQLite. Memory recall: {memory}. Tools: none. Do not claim access to unavailable services."
+        );
+        if !self.0.assistant_role.trim().is_empty() {
+            text.push_str(" Assistant role: ");
+            text.push_str(&self.0.assistant_role);
+        }
+        let mut message = context_message(text);
+        message.role = "system".into();
+        Some(message)
     }
 }
 
@@ -370,20 +487,27 @@ async fn capabilities() -> Json<Value> {
         json!({"api_version":1,"chat":true,"memory":true,"tools":false,"voice":false,"vision":false}),
     )
 }
-async fn providers(State(chat): State<Chat>) -> Json<Value> {
-    Json(json!(chat.0.profiles.iter().map(|p|json!({"id":p.id,"label":p.label,"kind":p.kind,"model":p.model,"context_tokens":p.context_tokens,"max_output_tokens":p.max_output_tokens})).collect::<Vec<_>>()))
+async fn providers(State(chat): State<Chat>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!(chat.profiles()?.iter().map(|p|json!({"id":p.id,"label":p.label,"kind":p.kind,"model":p.model,"context_tokens":p.context_tokens,"max_output_tokens":p.max_output_tokens})).collect::<Vec<_>>())))
 }
-async fn models(State(chat): State<Chat>) -> Json<Value> {
-    Json(json!(
-        join_all(chat.0.profiles.iter().map(|p| async {
-            if p.worker_id.is_some() {
-                chat.0.workers.info(&chat.0.store, p)
-            } else {
-                chat.0.providers.info(p).await
+async fn models(State(chat): State<Chat>) -> Result<Json<Value>, ApiError> {
+    let _ = chat.refresh_discovery().await?;
+    let profiles = chat.profiles()?;
+    Ok(Json(json!(
+        futures_util::stream::iter(profiles.into_iter().map(|p| {
+            let chat = chat.clone();
+            async move {
+                if p.worker_id.is_some() {
+                    chat.0.workers.info(&chat.0.store, &p)
+                } else {
+                    chat.0.providers.info(&p).await
+                }
             }
         }))
+        .buffered(4)
+        .collect::<Vec<_>>()
         .await
-    ))
+    )))
 }
 async fn conversations(State(chat): State<Chat>) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!(chat.0.store.conversations()?)))
@@ -447,6 +571,9 @@ async fn start(
     ))
 }
 async fn turn(State(chat): State<Chat>, Path(id): Path<String>) -> Result<Json<Turn>, ApiError> {
+    if let Some(active) = chat.0.active.lock().await.get(&id) {
+        return Ok(Json(active.updates.borrow().clone()));
+    }
     Ok(Json(chat.0.store.turn(&id)?))
 }
 async fn cancel(State(chat): State<Chat>, Path(id): Path<String>) -> Result<Json<Turn>, ApiError> {
@@ -495,8 +622,9 @@ async fn stream(
                     yield Ok(sse_event(event_name(&current.status),json!(current)));
                     return;
                 }
-                if let Some(delta)=current.text.strip_prefix(&previous.text){
-                    if !delta.is_empty(){yield Ok(sse_event("turn.delta",json!({"id":current.id,"text":delta,"status":"partial"})));}
+                if current.phase!=previous.phase{yield Ok(sse_event("turn.snapshot",json!(current)));}
+                else if let Some(delta)=current.text.strip_prefix(&previous.text){
+                    if !delta.is_empty(){yield Ok(sse_event("turn.delta",json!({"id":current.id,"text":delta,"status":"partial","phase":current.phase})));}
                 }else{yield Ok(sse_event("turn.snapshot",json!(current)));}
                 previous=current;
             }
@@ -505,7 +633,9 @@ async fn stream(
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(10))))
 }
 
-pub const ORIGINS: [&str; 6] = [
+pub const ORIGINS: [&str; 8] = [
+    "http://127.0.0.1:3210",
+    "http://localhost:3210",
     "http://127.0.0.1:5173",
     "http://localhost:5173",
     "http://127.0.0.1:4173",
@@ -550,7 +680,9 @@ pub(crate) async fn local_only(request: Request<axum::body::Body>, next: Next) -
 }
 
 pub fn routes(chat: Chat) -> Router {
-    common_routes(chat).layer(middleware::from_fn(local_only))
+    common_routes(chat.clone())
+        .merge(crate::settings_api::routes(chat))
+        .layer(middleware::from_fn(local_only))
 }
 
 pub fn remote_routes(chat: Chat, auth: crate::auth::Auth) -> Router {
