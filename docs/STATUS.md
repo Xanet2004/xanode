@@ -1,20 +1,37 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-20 · Phase v0.2.0 (secure remote connectivity), published.
+Last reviewed: 2026-12-20 · Phase v0.3.0 (selective memory), local verification.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.2.0](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) |
 | Released commit | `7029b1269de8a67bc49b01cb00a4fb75097ee54f` (annotated tag) |
-| Last locally implemented milestone | F02-01–F02-06 — secure remote connectivity and inference workers |
-| Milestone implementation | v0.2.0 integrated into main; [milestone closed](https://github.com/Xanet2004/xanode/milestone/3) |
-| Release gate | v0.2.0 Windows/MSVC, Ubuntu and repository-quality CI passed; owner manual acceptance deferred |
-| Next step | Develop v0.3.0 locally under owner authorization; complete deferred physical acceptance when devices are available |
-| Implementation | Rust Core, SQLite private local history, loopback or explicit TLS remote chat, device authentication, worker inference bridge, egui native desktop, React browser; Tauri desktop fallback retained |
-| Application tests | 48 v0.2.0 local automated tests passed (32 Rust, ten web, four preflight, two browser), plus native UI smoke; v0.1.0 published with actual Strata/Ollama inference verification |
+| Last locally implemented milestone | F03-01–F03-06 — selective memory and context |
+| Milestone implementation | v0.3.0 local in `codex/v0.3.0`; [milestone open](https://github.com/Xanet2004/xanode/milestone/4) |
+| Release gate | v0.2.0 Windows/MSVC, Ubuntu and repository-quality CI passed. v0.3.0 hosted CI/publication await owner approval; manual acceptance deferred |
+| Next step | Complete deferred physical acceptance when devices are available; owner approval required to publish v0.3.0 |
+| Implementation | Rust Core, SQLite original history and scoped memory, FTS5 and optional local E5 exact vector retrieval, loopback or explicit TLS remote chat, worker inference bridge, egui and React clients; Tauri fallback retained |
+| Application tests | 53 v0.3.0 local automated tests passed (37 Rust, ten web, four preflight, two browser), plus native UI smoke and real E5 Core smoke |
 | Platforms | Local Windows GNU and Edge; v0.2.0 hosted Windows/MSVC and Linux checks passed. Linux native GUI, physical LAN/VPN and Android runtime pending |
-| Models verified by Xanode | Existing local Strata and Ollama models, synthetic text turns only |
+| Models verified by Xanode | Existing local Strata and Ollama text models (v0.1.0); pinned multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
+
+## v0.3.0 — selective memory and history
+
+| Ticket | Issue | Implementation and evidence |
+|---|---|---|
+| F03-01 | [#22](https://github.com/Xanet2004/xanode/issues/22) | Non-destructive SQLite migration 003: separate scope identity, memory item/source/revision/chunk/embedding/job and summary/diagnostic records; configurable context budgets and bounded extractive excerpts. Original v0.1/v0.2 history and device data preserved |
+| F03-02 | [#23](https://github.com/Xanet2004/xanode/issues/23) | SQLite FTS5, scope-bound exact cosine adapter and optional pinned CPU E5 ONNX worker; validated batch embeddings and reindex. sqlite-vec 0.1.6 partition KNN prototype verified on Windows; portable production fallback decision in ADR-026 |
+| F03-03 | [#26](https://github.com/Xanet2004/xanode/issues/26) | Conditional bilingual recall heuristic, scope-only FTS plus semantic ranking, normalized similarity threshold, bounded top-k and context bytes, explicit search; one recall per turn; no always-running classifier |
+| F03-04 | [#24](https://github.com/Xanet2004/xanode/issues/24) | Durable explicit candidate queue after committed user text, pending approval, normalized duplicate prevention, optimistic revisions, enable/disable/pin/delete and source metadata in React and egui |
+| F03-05 | [#25](https://github.com/Xanet2004/xanode/issues/25) | Synthetic English/Spanish evaluation and negative cross-scope FTS/vector tests, unknown query, correction, persistent source and revision deletion checks |
+| F03-06 | [#27](https://github.com/Xanet2004/xanode/issues/27) | Scope-bound content-free recall diagnostics, current-user-message preservation, exact context budget and long transcript regression; original history retained |
+
+Hermes pinned v1.0.7 commit `364f6582025d4c9c85690e1030924699f175b02d` memory provider, manager, context compressor and context modules reviewed. Reused the scoped-provider, deferred write/recall, failure isolation and bounded compression principles; independent Rust SQLite authority and isolated one-shot Python ONNX adapter. No Hermes runtime or unauthorized tools, future workspace grants, NAS or private story features added. See [memory development](memory-development.md), [ADR-026](09-decisiones-riesgos.md) and [API contract](06-contratos-api.md).
+
+Synthetic evaluation on Windows GNU: lexical baseline recall@5 20/20 labeled requests; actual E5 hybrid recall@5 20/20 and cross-language 4/4 additional questions; 12/12 direct prompts skipped recall (100% in fixture); scoped lexical/vector negative tests passed. E5 normalized 384-dimensional batches (ten passages and 24 queries) completed in 3.09–3.65 s including process startup and model loading; 20 scoped hybrid searches over precomputed query vectors took 3.27–3.68 ms total. These are small synthetic fixtures, not a general model-quality or performance guarantee. E5 revision `614241f622f53c4eeff9890bdc4f31cfecc418b3` and local ONNX Runtime 1.23.2, tokenizers 0.22.1, NumPy 2.3.5 were verified outside Synology Drive; model and runtime artifacts are not tracked. The final process test also passed with Core credentials removed from the child environment. sqlite-vec 0.1.6 test-only probe passed; Linux/other CPU semantic runtime remains pending. Model is MIT; runtime libraries use permissive licenses. No Rust runtime crate was added beyond existing dependencies/features.
+
+Local Rust workspace formatting, strict Clippy, release build including the Tauri fallback and 37 tests passed (17 Core, five native, 15 server). Ten web tests, four preflight tests, two Edge/live Core E2E tests (memory creation, pinning, search and restart persistence), TypeScript, lint, production build and pnpm audit passed. A separate live Core with the real E5 worker retrieved a synthetic English memory from a Spanish query. Windows native UI Automation passed chat, memory creation and restart persistence, labels, themes, resize, refresh, automatic offline/reconnect and Core independence after correcting the memory panel's accessible opening control. Pinned actionlint and Gitleaks source/history scans passed. The owner has authorized local development only; hosted Windows/MSVC and Linux CI for v0.3.0, native remote/mobile, physical LAN/VPN, external inference worker and manual memory behavior remain pending. The [manual checklist](memory-development.md#deferred-manual-acceptance) preserves earlier outstanding tests. No production database was migrated for tests.
 
 ## v0.2.0 — secure remote connectivity and workers
 
@@ -35,7 +52,7 @@ Dependency review: direct new TLS/hash libraries use permissive licenses (axum-s
 
 ### Published v0.2.0 release
 
-Main was fast-forwarded to `7029b1269de8a67bc49b01cb00a4fb75097ee54f`. [CI run 50649250516](https://github.com/Xanet2004/xanode/actions/runs/50649250516) completed all required jobs successfully: Windows 2025/MSVC, Ubuntu 24.04 and repository-quality. Git integrity and tracked-path checks passed. Issues #16–#21 and milestone 3 were closed. The annotated tag was verified remotely against the exact CI candidate, and [v0.2.0](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) was published as source only. Previous manual physical LAN/VPN, external-model worker, installed-service, mobile browser and native platform checks remain pending by owner agreement. See the [manual checklist](remote-development.md).
+Main was fast-forwarded to `7029b1269de8a67bc49b01cb00a4fb75097ee54f`. [CI run 50649250516](https://github.com/Xanet2004/xanode/actions/runs/50649250516) completed all required jobs successfully: Windows 2025/MSVC, Ubuntu 24.04 and repository-quality. The tag-triggered run `50650484105` also passed. Git integrity and tracked-path checks passed. Issues #16–#21 and milestone 3 were closed. The annotated tag was verified remotely against the exact CI candidate, and [v0.2.0](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) was published as source only. Previous manual physical LAN/VPN, external-model worker, installed-service, mobile browser and native platform checks remain pending by owner agreement. See the [manual checklist](remote-development.md).
 
 ## v0.1.0 — local chatbot
 
@@ -329,8 +346,8 @@ The release candidate working tree was clean, remote main matched the candidate,
 The approved direction is a modular Rust/Axum Core, native egui desktop, React browser, React/Tauri Android candidate and optional isolated Python/Rust workers, with local SQLite and NAS archive. The initial providers are Strata and Ollama. The Tauri desktop remains a fallback while native Linux GUI acceptance remains outstanding. Hermes execution requires the future ADR-023 isolation and authorization gates.
 
 - The foundation release is complete. Its annotated tag remains fixed at the verified commit; this handoff record follows publication on main. Future pushes and releases require owner approval. Use English Conventional Commits.
-- Keep code, build outputs, models and personal data subject to the existing synchronization and storage rules. No production workers or inference dependencies have been introduced.
-- v0.1.0 is published as recorded above. The owner authorized local v0.2.0 development, with manual acceptance pending.
+- Keep code, build outputs, models and personal data subject to the existing synchronization and storage rules. Inference and optional embeddings run locally under the approved boundaries.
+- v0.2.0 is published as recorded above. The owner authorized local v0.3.0 development; hosted CI and publication require subsequent approval. Physical-device acceptance remains pending.
 
 ## Handoff template
 

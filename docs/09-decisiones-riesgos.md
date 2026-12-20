@@ -46,6 +46,13 @@ ADRs propuestas/aceptadas para plan inicial, todas pendientes de prueba donde se
 
 The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes reuse](research/adr-023-hermes-architecture-proposal.md) and [ADR-024 — egui desktop](research/adr-024-desktop-strategy-reassessment.md) for v0.0.1 after F00-08 migration and successful release checks. [ADR-022](research/adr-022-ui-strategy-proposal.md) is superseded for the desktop choice. Retain the Tauri fallback while native Linux GUI and full accessibility verification remain outstanding.
 
+### ADR-026 — Portable initial vector retrieval
+
+- Status: implemented for v0.3.0. The roadmap explicitly permits exact similarity if the sqlite-vec prototype cannot establish portable production use.
+- Evidence: the optional sqlite-vec 0.1.6 Windows Python probe passed scoped partition KNN using a synthetic in-memory database. Linux and the statically linked Core extension have not been verified. A dynamic extension in the production process would add a native binary and extension-loading boundary before portability is established.
+- Decision: keep FTS5 and reconstructible normalized 384-dimensional vectors in Core-owned SQLite. Use an exact cosine adapter with scope-bound SQL before similarity, an initial per-scope item ceiling and bounded outputs. Use the optional pinned E5 CPU ONNX worker on demand. No model or Python dependency is mandatory for normal chat.
+- Consequences: predictable portable behavior and explicit reindexing at the initial scale. Reassess sqlite-vec using the same scope tests when measured scale requires it. The [prototype](../scripts/memory-vector-probe.py) is isolated from production. See [memory development](memory-development.md).
+
 | ID | Riesgo | Probabilidad / impacto inicial cualitativo | Mitigación y fase de comprobación |
 |---|---|---|---|
 | R-01 | LLM cuantizado repite/olvida y tool JSON no fiable | alta / alta | eval 0.1, 0.3, 0.6; capacidades y perfiles, fallback heurístico/manual |

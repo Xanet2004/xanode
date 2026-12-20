@@ -71,6 +71,8 @@ ADR-025 (owner-approved scope evolution): v0.1.0 persists original history and s
 
 **Salida:** memoria persiste, muestra procedencia, recuerda hecho etiquetado y su corrección; suite sin fugas/saludos innecesarios, fixture de contexto no desborda; publicar resultados respecto a objetivos de doc 03. No archivar a NAS aún salvo backup manual seguro.
 
+Implementation decision ADR-026: the optional pinned sqlite-vec partition probe is kept outside production; use bounded exact similarity over scope-bound, rebuildable SQLite vectors and FTS5 with the local CPU E5 worker until production extension portability is verified. Broader workspace access, grants and NAS storage remain in their corresponding phases.
+
 ## v0.4.0 · Workspaces, NAS y recuperación
 
 **Resultado:** ámbitos independientes, archivo de blobs y copias seguras al DS925+, cache/local-first, restauración.

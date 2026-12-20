@@ -8,6 +8,8 @@ Future access across scopes requires explicit, configurable, revocable grants en
 
 v0.1.0 implements only workspace-owned conversations, ordered messages and turn attempts, with stable IDs and versioned SQLite migrations. No memory retrieval, vector indexes, roleplay, sharing, branching or NAS infrastructure are introduced.
 
+v0.3.0 implements workspace-owned memory scope identities, source and revision records, consent-gated candidates, reconstructible FTS5 and E5 vector indexes, selective recall, extractive history summaries and content-free diagnostics. The public scope remains the personal assistant; future grants, project/story UI, encryption and NAS archival remain deferred. See [ADR-026](09-decisiones-riesgos.md) and [memory setup](memory-development.md). Memory deletion removes live records and derived indexed content. Original transcripts remain intact, and prior database pages, WAL and separately managed backups may retain historical bytes until their normal reclamation/retention processes; no forensic erasure guarantee is made.
+
 ## Decisiones iniciales
 
 SQLite (relacional + FTS5) en SSD del Core, con extensión sqlite-vec detrás de un trait sustituible. SQLite-vec es pre-1.0: fijar versión, testear filtrado y portabilidad, y mantener vectores reconstruibles. Si falla el prototipo, usar búsqueda por texto + similitud exacta local en un worker o adaptador alternativo. PostgreSQL+pgvector es una sola base de datos con extensión y se evalúa si carga, concurrencia o escala lo justifican; no instalarlo de entrada. NAS solo almacenamiento masivo/backup, sin modelos.

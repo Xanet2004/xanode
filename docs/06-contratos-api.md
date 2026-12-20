@@ -47,6 +47,24 @@ The v0.1.0 local chat routes and SSE events remain compatible. The optional HTTP
 
 Unapproved, expired or revoked tokens return 401; incorrect role returns 403. The worker bridge is text-only and grants neither access to conversation routes nor authority to invoke tools. Core selects configured worker/profile mappings and holds conversation, context and finalization authority. See [remote setup and manual acceptance](remote-development.md).
 
+### v0.3.0 scoped memory contract
+
+Memory routes use the existing authenticated client boundary (local loopback or paired HTTPS client). The Core binds the current personal assistant scope; inputs cannot override its identity. Worker tokens have no access. Explicit management remains available when automatic recall is disabled.
+
+| Route | Request / response |
+|---|---|
+| GET /v1/memory | Enabled state, semantic configuration flag, scoped items with current revision and sources; drains pending explicit candidates |
+| POST /v1/memory | `{text}` creates a manually approved memory or returns a normalized duplicate |
+| POST /v1/memory/{id} | `{text,state,pinned,version}` edits or approves; stale version or duplicate revision conflicts |
+| GET /v1/memory/{id}/versions | Scoped historical revisions |
+| DELETE /v1/memory/{id} | Remove the memory, versions and derived indexes; original conversation retained |
+| POST /v1/memory/settings | `{enabled}` toggles automatic recall and candidate generation |
+| POST /v1/memory/search | `{query}` explicit FTS/hybrid search with bounded scoped results |
+| POST /v1/memory/reindex | `{reset?: boolean}` optional derived-index reset and bounded next batch, returns pending state |
+| GET /v1/turns/{id}/memory | Scoped, content-free `decision`, `hits`, `context_bytes` diagnostic |
+
+The v0.1.0 and v0.2.0 conversation and event contracts remain unchanged. Memory and earlier-history excerpts are ephemeral additions to provider context. No new tool-call authority, model-managed memory or cross-scope grants are introduced. See [memory development](memory-development.md).
+
 | Método/ruta | Alcance | Fase |
 |---|---|---|
 | GET /v1/health | estado mínimo sin secretos; detalles admin | 0.0 |

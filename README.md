@@ -4,7 +4,7 @@
 
 **Xanode** (Xa + node) is a modular, local-first personal AI platform. A self-hosted server governs memory, permissions, tools and automation. Clients connect from Windows, Linux, Android or the web, and models run on available compute nodes. The design allows users to change models, computers or operating systems while preserving their data.
 
-**Status:** [v0.2.0 secure remote connectivity](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) is published with opt-in TLS, paired devices, server selection and inference workers. Mandatory Windows/MSVC and Linux CI passed. See [project status](docs/STATUS.md) for verified functionality and [remote setup](docs/remote-development.md) for configuration. Physical LAN/VPN, Linux native GUI/Wayland, comprehensive accessibility/DPI, GPU and Android runtime verification remain pending.
+**Status:** [v0.2.0 secure remote connectivity](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) is published. Local v0.3.0 adds selective scoped memory, context budgets and optional local E5 embeddings. See [project status](docs/STATUS.md), [memory setup](docs/memory-development.md) and [remote setup](docs/remote-development.md). Physical LAN/VPN, Linux native GUI/Wayland, comprehensive accessibility/DPI, GPU and Android runtime verification remain pending.
 
 The approved architecture uses Rust/Axum for the sovereign Core, egui for desktop with the Tauri fallback, React/TypeScript for browser, and React/Tauri 2 for Android subject to future testing. v0.1.0 uses local SQLite and replaceable local inference providers. Hermes Agent is a primary technical reuse reference and an optional isolated Python worker candidate; all authorization and data ownership remain in Core. See [ADR-023](docs/research/adr-023-hermes-architecture-proposal.md), [ADR-024](docs/research/adr-024-desktop-strategy-reassessment.md) and [ADR-025](docs/09-decisiones-riesgos.md).
 
@@ -31,6 +31,7 @@ The approved architecture uses Rust/Axum for the sovereign Core, egui for deskto
 | [Development and quality](docs/08-desarrollo-calidad.md) | Stack, structure, Git, CI, tests, metrics and development workflow |
 | [Development guide](docs/development.md) | Prerequisites, exact build and run commands, and quality checks |
 | [Remote development](docs/remote-development.md) | Opt-in TLS, device pairing, user service and inference worker setup |
+| [Memory development](docs/memory-development.md) | Scoped memory, consent, optional CPU embeddings, evaluation and reindexing |
 | [Decisions and risks](docs/09-decisiones-riesgos.md) | Initial ADRs, assumptions, alternatives and open questions |
 | [Official references](docs/10-referencias.md) | Primary sources and aspects requiring verification |
 | [Project status](docs/STATUS.md) | Concise status and session handoff |
