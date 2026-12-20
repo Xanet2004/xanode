@@ -2,6 +2,8 @@
 
 ## Principios
 
+ADR-025 establishes future independent logical memory scopes for global user, assistant, project and story/universe data. A scope can own multiple conversations; sharing across scopes requires explicit Core authorization. Private roleplay, character knowledge, world state and event history default to isolation. Keep original history separate from derived context, prefer a single logical database with enforced scope keys and use physical separation only when justified. v0.1.0 creates one personal workspace and retains stable conversation/message identities for this evolution.
+
 Approved direction (F00-08): Rust/Axum Core, native Rust/egui desktop for Windows and Linux subject to desktop acceptance, React/TypeScript browser, React/Tauri 2 Android subject to real-device acceptance, SQLite, interchangeable Strata/Ollama-compatible providers, and specialized Rust/Python workers on demand. The retained Tauri desktop is the fallback until egui acceptance. All clients use the same Core API and have independent lifecycles.
 
 Hermes Agent is a primary reuse reference and optional isolated Python worker. Core owns security, credentials, memory, workspace isolation, persistent writes and jobs. Evaluate direct reuse, bounded adapters, selective MIT source reuse, necessary behavior reimplementation or independent components in each applicable ticket. No unrestricted execution before ADR-023 isolation and policy verification.

@@ -1,5 +1,13 @@
 # 03 · Datos, memoria selectiva y almacenamiento NAS
 
+## Approved scope evolution (ADR-025)
+
+Use one Core-owned local SQLite database with logically partitioned memory scopes by default. A scope is an opaque identity, potentially representing global user memory, personal assistant memory, an individual development project, or an individual story/universe. Multiple conversations may belong to one scope; conversation IDs are never memory scope IDs. The initial personal workspace is the only accessible scope in v0.1.0.
+
+Future access across scopes requires explicit, configurable, revocable grants enforced by Core. Private roleplay is excluded by default from global, assistant and project searches, notifications and logs. Character knowledge and relationships are scoped to a story and character, and structured world state and chronological events have provenance and revision history. Preserve original conversations independently of summaries or retrieval; future branching, duplication, export and archival preserve lineage. NAS stores verified archival objects and coherent snapshots with local cache; never place an active database on NAS. Physical isolation remains an option when a subsequent threat model or encryption requirement justifies it.
+
+v0.1.0 implements only workspace-owned conversations, ordered messages and turn attempts, with stable IDs and versioned SQLite migrations. No memory retrieval, vector indexes, roleplay, sharing, branching or NAS infrastructure are introduced.
+
 ## Decisiones iniciales
 
 SQLite (relacional + FTS5) en SSD del Core, con extensión sqlite-vec detrás de un trait sustituible. SQLite-vec es pre-1.0: fijar versión, testear filtrado y portabilidad, y mantener vectores reconstruibles. Si falla el prototipo, usar búsqueda por texto + similitud exacta local en un worker o adaptador alternativo. PostgreSQL+pgvector es una sola base de datos con extensión y se evalúa si carga, concurrencia o escala lo justifican; no instalarlo de entrada. NAS solo almacenamiento masivo/backup, sin modelos.
@@ -63,7 +71,7 @@ Crear corpus sintético de 30–50 preguntas con respuestas/ámbitos esperados: 
 
 Base ordinaria: scopes obligatorios en cada servicio y tabla; verificar con tests SQL/índices. Los proyectos tienen sus propias raíces, memoria e índice por repositorio/workspace. El asistente puede compartir datos seleccionados por grant (ej. disponibilidad horaria al módulo de código), no acceso global. Grants con fuente/destino, tipo, finalidad, expiración y auditoría; revocar bloquea accesos futuros, explicar que no elimina automáticamente copias previas autorizadas.
 
-Modo Simulation/privado: base física e índice separados, cifrado en reposo verificable, desbloqueo/PIN con límite de intentos y llave custodiada por almacén del SO; cerrar/auto-bloquear, sin actividad ni notifs visibles en lista normal. No compartir texto ni embeddings, thumbnails, logs, backup desprotegido o caché de dispositivo. El cifrado debe abarcar DB, vectores, adjuntos, temporales y backups, no solo el campo de texto. Evaluar SQLCipher/almacenamiento cifrado o equivalente (ADR y prueba de recuperación); no inventar criptografía. El PIN no sustituye una clave fuerte. Un administrador del SO o software malicioso con acceso a una sesión desbloqueada puede superar este aislamiento: declarar el límite. La contraseña/clave de recuperación nunca está en Git.
+Private simulation: logically isolated data and retrieval/index partitions by default, with physical separation if the security or encryption requirements justify it under ADR-025. Verify encryption at rest, rate-limited PIN/unlock and an OS-protected key; lock automatically and exclude private activity or notifications from normal views. Never share private text, embeddings, thumbnails, logs, unprotected backups or device cache by default. Encryption covers the database, indexes, attachments, temporary data and backups. Evaluate established encrypted storage such as SQLCipher with a recovery test before release. A PIN is insufficient as a strong encryption key. An OS administrator or malware in an unlocked session can exceed the boundary; document that limitation. Never commit a recovery key.
 
 ## HOT / WARM / COLD
 

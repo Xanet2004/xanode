@@ -21,6 +21,7 @@ These instructions govern development work. Keep them separate from product func
 - Hermes is optional and on demand. Do not execute unrestricted agents, tools, plugins, filesystem or network access before the OS isolation and fail-closed authorization gates approved in ADR-023 pass. Core exclusively owns policy, credentials, memory and workspace boundaries.
 
 ## Ticket delivery
+- Prioritize functional, lightweight interfaces and existing libraries. Keep progress reports concise; avoid repeated architecture studies, benchmarks, screenshots and polish unless needed to verify a changed acceptance criterion. Run mandatory quality, security and integrity checks.
 - Add tests appropriate to the change, run relevant formatting, lint and test commands, and verify the actual experience when a UI is involved.
 - Maintain lockfiles, versioned migrations and API compatibility. Destructive migrations require backup and authorization.
 - Record commands, results, limitations and next steps in `docs/STATUS.md`. Report only tests actually performed.

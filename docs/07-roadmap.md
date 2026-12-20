@@ -26,8 +26,12 @@ Approved reuse sequence (ADR-023): review Hermes source before each relevant tic
 
 ## v0.1.0 · Chatbot local
 
+**Status:** local implementation and verification; [milestone v0.1.0](https://github.com/Xanet2004/xanode/milestone/2) remains open pending owner approval to publish and hosted checks. See [STATUS.md](STATUS.md). No v0.2.0 work started.
+
 **Resultado:** chat real con historial y streaming en el portátil; puede usar modelo Strata existente o Ollama sin código específico del UI.
 **Depende:** 0.0.1. F-01/02/32, NF-03/06/07/11.
+
+ADR-025 (owner-approved scope evolution): v0.1.0 persists original history and stable conversation/workspace identifiers in a single local SQLite database. In v0.3–0.4 introduce explicit global-user, assistant, project and story scope ownership, configurable cross-scope grants, and NAS archive/cache; project and story-specific features remain in their corresponding milestones. In v0.11 add private roleplay isolation, character-specific knowledge/relationships, world state, chronological events, and story branching/duplication/export/archival. Preserve original history and default-deny all cross-scope access. Physical separation is justified only by later security or storage requirements.
 
 - [F01-01] SQLite local + migración inicial (conversation/message, workspace personal interno, settings), servicio de repositorio, IDs, estados partial/committed/cancelled. Test persistencia/restart en temp dir.
 - [F01-02] Provider trait, Mock streaming, health/capabilities/timeout/cancel; config endpoint, model id y contexto, sin credenciales hardcoded. Tests contract de chunks, fallo y cancel.
@@ -175,6 +179,8 @@ Approved reuse sequence (ADR-023): review Hermes source before each relevant tic
 - [F11-04] Voz por personaje/perfil, adjuntar imagen, render escena opcional (programación y presupuesto), archivo privado y prioridad de llamada.
 - [F11-05] UI acceso discreto/PIN, no modo en historial general, desactivar voz/ambient/iniciativa/media, salida rápida a pantalla normal sin prometer ocultación perfecta.
 - [F11-06] Test historia continúa tras restart y retcon, personaje B desconoce secreto A, ningún índice/push/búsqueda fuera filtra actividad, prohibición conectores externos por default.
+
+ADR-025 acceptance for F11-02/03/06 additionally covers multiple conversations per story/universe, character-specific knowledge and relationships, branching/duplication with immutable original history, chronological events, neutral export and verified archive/caching through the existing storage module. No cross-scope roleplay access is enabled by default.
 
 **Salida:** historia persistente coherente, prueba aislamiento/lock/backup, toggles, voz y media según workers. Si vault no supera seguridad, la fase no se publica.
 

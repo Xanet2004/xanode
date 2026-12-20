@@ -4,6 +4,8 @@
 
 Use the pinned Hermes source audit in [F00-07](research/hermes-agent-evaluation.md) and the [requirement coverage](research/hermes-requirements-coverage.md) before implementing corresponding provider, agent, context/retrieval/memory, skill, tool/MCP/delegation, coding, scheduling, Google, computer control, ComfyUI, voice and plugin features. Document the selected reuse approach and rationale with licensing, upstream provenance, compatibility tests and update/rollback strategy. Prefer Agent Skills standard compatibility and use Python when it materially simplifies reuse. The worker remains optional, isolated and prohibited from operational execution until Core's broker and OS boundary pass acceptance.
 
+Future project and story modules own independent memory scopes and multiple conversations. Character-specific relationships and knowledge, chronological world events and original transcripts remain scoped and attributable. Story branching, duplication, export and NAS archival belong to the story/storage milestones; no private data is visible to other scopes without an explicit Core grant.
+
 Los componentes externos son candidatos, no instalaciones ni garantías. Verificar licencias de código/pesos/voz, modelos compatibles, versiones y hardware en su fase. Preferir API local y adapters pequeños; el producto mantiene su propio sistema de memoria/permisos. Cada módulo puede activarse, desactivarse, configurar modelos y límites por workspace. No acceder a cuentas reales durante pruebas.
 
 ## Chat general y visión (0.1–0.5)

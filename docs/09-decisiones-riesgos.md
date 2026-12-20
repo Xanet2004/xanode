@@ -12,7 +12,7 @@ ADRs propuestas/aceptadas para plan inicial, todas pendientes de prueba donde se
 | 006 | SQLite+FTS5+sqlite-vec local | una autoridad, fácil offline, índice pequeño | sqlite-vec pre-v1; fijar versión y fallback; Postgres+pgvector si métricas justifican |
 | 007 | NAS cold objects/snapshots, nunca DB activa | baja latencia, seguridad de datos, no depender VPN | checksum/backup/restauración y caché; no compute en NAS |
 | 008 | RAG selectivo, scopes y presupuesto | no buscar en vano, contexto acotado | modelo puede no recordar: búsqueda explícita y eval; no router adicional por turno |
-| 009 | Vault físico e índices separados | privacidad de ficción + evitar contaminación | cifrado complejo, recuperación clave, no publicar hasta probar |
+| 009 | Historical private vault and separate indexes; updated by ADR-025 | Private fiction and retrieval isolation | Prefer logical isolation; physical segregation when justified. Encryption, recovery and negative tests remain mandatory |
 | 010 | Tool policy fuera del modelo | seguridad de archivos/servicios/hosts | UX confirmaciones; grants temporales, diff, fail closed |
 | 011 | Pipeline voz cascada local | controlar CPU/GPU, interrupciones y voces | latencia/expresividad inferiores a audio end-to-end posibles; medir y sustituir |
 | 012 | Ambient eventos discretos no raw | coste, privacidad, iniciativa controlada | clasificaciones imperfectas, opt-in y confianza |
@@ -37,6 +37,13 @@ ADRs propuestas/aceptadas para plan inicial, todas pendientes de prueba donde se
 
 ## Registro de riesgos prioritarios
 
+### ADR-025 — Logical memory scopes and stable conversation ownership
+
+- Status: accepted by the owner for the scope evolution before v0.1.0.
+- Context: users may have independent assistant knowledge, development projects and private stories with multiple conversations. Original transcript lineage and future structured facts must survive context budgeting and archival.
+- Decision: keep a Core-owned SQLite database with mandatory logical scope identifiers and default-deny cross-scope access. v0.1.0 has only one accessible personal workspace. Future partitions, grants, character and world state, events, branching and NAS archival belong to their original milestones. ADR-009's privacy guarantees remain mandatory; physical separation is selected only when the future threat model, encryption or storage needs justify it.
+- Consequences: avoid per-project database instances and schema duplication. Scope filters, migration round-trips, cross-scope denial and reindexing must be verified before exposing future retrieval. Never delete original history through context truncation.
+
 The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes reuse](research/adr-023-hermes-architecture-proposal.md) and [ADR-024 — egui desktop](research/adr-024-desktop-strategy-reassessment.md) for v0.0.1 after F00-08 migration and successful release checks. [ADR-022](research/adr-022-ui-strategy-proposal.md) is superseded for the desktop choice. Retain the Tauri fallback while native Linux GUI and full accessibility verification remain outstanding.
 
 | ID | Riesgo | Probabilidad / impacto inicial cualitativo | Mitigación y fase de comprobación |
@@ -46,7 +53,7 @@ The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes 
 | R-03 | VRAM/RAM insuficiente para coexistencia | alta / alta | single-heavy, medir, liberar/reload, 0.5/0.8/0.10 |
 | R-04 | GTX 1660/Strata no compatible | posible / media | verificar engine actual; Ollama/llama.cpp/worker alterno; portátil local no depende |
 | R-05 | VPN/WOL y NAS inaccesibles | alta / media | local DB, caché y retry, no perder turno, 0.2/0.4 |
-| R-06 | Fallos de cifrado o fuga de memoria privada | posible / crítica | separación física + tests deny, 0.4/0.11 bloqueante |
+| R-06 | Encryption failure or private memory leakage | Possible / critical | Enforced scope boundaries, physical separation when justified and deny tests; blocking for v0.4/v0.11 |
 | R-07 | Prompt injection o tool destructiva | alta / crítica | policy/diff/confirmación/sandbox, 0.6 |
 | R-08 | Corrupción por sincronizar DB viva | posible / crítica | snapshots consistentes y sin SMB DB directa, pruebas restore 0.4 |
 | R-09 | Tauri Android/audio WebView/Wayland no compatible | posible / alta | PoCs 0.0/0.8/0.13, cliente web/Kotlin separado si necesario |

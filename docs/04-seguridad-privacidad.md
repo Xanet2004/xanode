@@ -17,7 +17,7 @@ El modelo es un componente no confiable para decisiones de autoridad. El Core y,
 | Ejecución arbitraria o escalada | argv tipado (no shell concatenado), entorno mínimo, sandbox/cwd limitado, límites tiempo/salida/red, sin admin/root por defecto |
 | Borrados accidentales | diff/preview, backup/Git, confirmación vinculada al hash/versión, papelera cuando sea viable, no repetir automáticamente |
 | Fuentes/archivos tóxicos | validar tipo real/tamaño, límites decompression, no instalar nodos ni abrir ejecutables desde outputs |
-| Fuga entre modos | namespace/ACL antes de buscar, base e índice privado separados, tests negativos y logs sin contenido |
+| Cross-scope leakage | Core-enforced namespace/ACL before retrieval, logical isolation by default (ADR-025), physical separation when required by the threat model, negative tests and content-free logs |
 | Secretos expuestos | keyring del SO (Windows Credential Manager/Secret Service o almacén seguro comprobado; Android Keystore), OAuth scopes limitados; .gitignore + escaneo de secretos |
 | API/worker comprometido | tokens con scope por rol/trabajo, TLS, cuotas, límites, outputs no confiables, revocación |
 | Falsa afirmación de acción | estado/resultados verificados por backend; UI distingue propuesta, aprobada, ejecutada, fallida, desconocida |
