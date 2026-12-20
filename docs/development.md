@@ -40,9 +40,25 @@ git clone --no-hardlinks . "$HOME/.local/src/xanode-dev"
 cd "$HOME/.local/src/xanode-dev"
 ```
 
-Avoid concurrent sync and Git operations on one working tree. Keep active databases, cache, logs, models and personal data outside synchronized roots. No real data is created by the foundation server.
+Avoid concurrent sync and Git operations on one working tree. Keep active databases, cache, logs, models and personal data outside synchronized roots. Use a separate temporary data directory for tests.
 
 ## Build and run
+
+### Local chat (v0.1.0)
+
+Run the Core and desktop/browser independently as described below. The default configuration contains a deterministic mock for exercising history, recovery and streaming without a model. To use a real local model, copy `config.example.toml` to the OS-local Xanode configuration directory (or choose it with `XANODE_CONFIG`) and uncomment a profile. Set the actual installed model ID and loopback endpoint. Strata uses its OpenAI-compatible base URL (typically `http://127.0.0.1:8080/v1` for the installed CLI); Ollama uses the server root `http://127.0.0.1:11434`. Start the existing provider separately. Xanode never downloads or starts models. If an endpoint requires authentication, configure an environment variable name in `api_key_env` and set its value privately in the Core process environment.
+
+Core stores `xanode.sqlite` and SQLite journal files in its OS-local application data directory. Use `XANODE_DATA_DIR` only for an explicitly local, absolute test directory outside synchronized/network storage. Do not copy a running database. A single Core owns writes. The conversation manager preserves original text when budgeting context and prevents cross-conversation retrieval. Removing a conversation hides it; coordinated physical purging is later work.
+
+The health endpoint now reports version 0.1.0. Run the independent deterministic smoke and latency sample:
+
+```text
+python scripts/chat-smoke.py --server /absolute/path/to/xanode-server
+```
+
+For a real installed model, add `--provider ollama --endpoint http://127.0.0.1:11434 --model MODEL_ID` or `--provider strata --endpoint http://127.0.0.1:8080/v1 --model MODEL_ID`. The script starts its own Core with a private temporary data directory, verifies two conversations, streaming, cancellation and restart, and reports anonymized timings. The mock's first artificial chunk delay is 40 ms; report actual inference separately.
+
+MSVC is the standard Windows CI toolchain. If unavailable, the Windows GNU Rust 1.100.1 host toolchain with an existing compatible MinGW-w64 compiler can build the local Core, native desktop and Tauri fallback; this alternative was verified in v0.1.0. Keep its build target outside synchronized storage. No change to the standard CI targets is required.
 
 From the local development checkout, install the locked dependencies and build the web production assets. Build the Rust workspace afterward because the Tauri executable embeds the web assets.
 
@@ -58,7 +74,7 @@ Start the Core in one terminal.
 cargo run -p xanode-server --locked
 ```
 
-The default endpoint is `http://127.0.0.1:3210/v1/health`. Opening `/health` is also supported. Both return `{"status":"ok","version":"0.0.1"}`. Stop the Core with Ctrl+C.
+The default endpoint is `http://127.0.0.1:3210/v1/health`. Opening `/health` is also supported. Both return `{"status":"ok","version":"0.1.0"}`. Stop the Core with Ctrl+C.
 
 To provide an alternate configuration, copy `config.example.toml` to the OS-local Xanode configuration directory (`config.toml`), or set `XANODE_CONFIG` to the absolute path of a configuration file outside the synchronized checkout. The default configuration directory is derived from the OS application directories. The foundation permits loopback bindings only. The client uses the fixed default port for this milestone.
 

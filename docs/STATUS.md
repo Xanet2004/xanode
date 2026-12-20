@@ -1,20 +1,58 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-20 · Phase v0.0.1 (foundations) released.
+Last reviewed: 2026-12-20 · Phase v0.1.0 (local chatbot), local verification.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.0.1](https://github.com/Xanet2004/xanode/releases/tag/v0.0.1) |
 | Released commit | `628271a3ecdc2e404b97e6656ed38554ff7b3543` (annotated tag) |
-| Last locally implemented ticket | F00-08 — Adopt egui desktop client and finalize architecture |
-| Milestone implementation | F00-01–F00-08 completed and [milestone closed](https://github.com/Xanet2004/xanode/milestone/1); owner approved the visual preview and egui migration |
-| Release gate | Passed: [Foundations CI run 2](https://github.com/Xanet2004/xanode/actions/runs/50492663793), local smoke, integrity and secret checks, owner approval. Linux native GUI runtime remains unverified |
-| Next step | Await owner instruction; v0.1.0 has not started |
-| Implementation | Rust Core, loopback health server, egui native desktop, React browser; Tauri desktop fallback retained |
-| Application tests | 28 tests passed per hosted Windows and Linux platform (15 Rust, seven web unit, four preflight, two browser); additional Windows native UI and resource smoke tests |
-| Platforms | Windows native Core, egui, Tauri/WebView2 and Edge verified. Ubuntu 24.04 clean native compilation, tests and Chromium live Core verified; Linux native GUI/Wayland and Android runtime unverified |
-| Models verified by Xanode | None |
+| Last locally implemented milestone | F01-01–F01-07 — local chatbot |
+| Milestone implementation | v0.1.0 local conversation persistence, providers, turns, context and clients implemented; [milestone opened](https://github.com/Xanet2004/xanode/milestone/2) |
+| Release gate | Local verification; remote CI and publication are pending owner authorization. No code has been pushed |
+| Next step | Review v0.1.0 local implementation and remaining platform checks; do not start v0.2.0 |
+| Implementation | Rust Core, SQLite private local history, loopback chat API, configured Mock/Strata/Ollama, egui native desktop, React browser; Tauri desktop fallback retained |
+| Application tests | 35 local automated tests passed (22 Rust, seven web, four preflight, two browser), plus native UI smoke and actual Strata/Ollama inference |
+| Platforms | Local Windows GNU Core/egui and Edge; v0.1.0 Linux, MSVC and Android runtime not verified |
+| Models verified by Xanode | Existing local Strata and Ollama models, synthetic text turns only |
+
+## v0.1.0 — local chatbot
+
+The approved architecture remains sovereign Rust Core, native egui, React browser and retained Tauri fallback. The owner requested future independently isolated global, assistant, project and story/universe memory scopes. [ADR-025](09-decisiones-riesgos.md) and data, security, module and roadmap documentation define logical isolation by default, explicit grants, original history retention, character/world/event lineage and future NAS archive/caching. Only an internal personal workspace and ordinary text conversation data are implemented now.
+
+| Ticket | Issue | Implementation |
+|---|---|---|
+| F01-01 | [#10](https://github.com/Xanet2004/xanode/issues/10) | Versioned local SQLite, workspace ownership, stable IDs, durable messages/turn attempts, restart recovery and list removal without physical history deletion |
+| F01-02 | [#9](https://github.com/Xanet2004/xanode/issues/9) | Profile configuration, replaceable provider trait, deterministic streaming mock, bounded context/output and offline/timeout/error states |
+| F01-03 | [#12](https://github.com/Xanet2004/xanode/issues/12) | Direct OpenAI-compatible Strata HTTP and SSE adapter, real installed model smoke |
+| F01-04 | [#11](https://github.com/Xanet2004/xanode/issues/11) | Native Ollama tags/show/chat APIs and NDJSON streaming, profile context and reported capabilities, real installed model smoke |
+| F01-05 | [#13](https://github.com/Xanet2004/xanode/issues/13) | Versioned loopback API, client UUID idempotency, scoped history, reconnectable SSE snapshot/deltas, cancellation and retry preserving original user message |
+| F01-06 | [#14](https://github.com/Xanet2004/xanode/issues/14) | Working browser/egui chat views, conversation creation/selection/removal, profile selector, paginated history, stop/retry and error state; health retained |
+| F01-07 | [#15](https://github.com/Xanet2004/xanode/issues/15) | Bounded recent context without deleting original history, restart, synthetic smoke and measured provider behavior |
+
+Hermes reuse: inspected the pinned v1.0.7 commit `364f6582025d4c9c85690e1030924699f175b02d`, `providers/base.py` (profile metadata), `agent/agent_init_ollama.py` (explicit context cap), `agent/context_compressor.py`, and `persistence/conversation/{sessions,messages}.py` (repository boundaries). Reused the audited interface and capability/context principles through small independent Rust adapters and Core-owned SQLite. Direct Python runtime reuse would add coupling and a second process without solving this text-only protocol task. No upstream source copied, agent loop executed, or new Hermes dependency introduced. Keep ADR-023 isolation and licensing gates for future agent execution.
+
+### Real local provider verification
+
+Used existing local models only, with synthetic greetings, isolated Core databases, loopback and no downloads or personal access. Provider processes started for this test were stopped afterward. The direct HTTP adapters also passed mocked provider contract tests.
+
+| Workload | Result |
+|---|---|
+| Deterministic mock (five runs, Core restart and cancellation) | First text p50 60.15 ms, p95 74.10 ms; nominal mock delay 40 ms; median total 351.11 ms. Includes loopback/API and fixture delay, excludes real inference and UI paint |
+| Existing Ollama model (2.33 GiB installed) | Core stream committed, first text 36.09 s, total 36.30 s, 34 visible characters. Separate direct synthetic request: 78.85 provider tokens/s from Ollama eval counters; advertised streaming, tool and reasoning support, no vision, structured JSON unknown |
+| Existing Strata quantized 35B profile | Core stream committed, first text 9.56 s, total 12.15 s, 27 visible characters. Strata engine log samples 2.6–4.0 tok/s (not an aggregate output rate); listing did not advertise tool, vision, reasoning or structured JSON flags, so they remain unknown |
+
+The provider times include initialization and model work and are not comparable as a benchmark of engines or models. Only text behavior was exercised; no tool/vision capability was activated. The script [chat-smoke.py](../scripts/chat-smoke.py) reproduces the synthetic requests, restart, cancellation and latency sampling. All real-provider logs, credentials and model files remain outside Git. No GPU/VRAM claim.
+
+Windows MSVC linker was unavailable; the official Build Tools 2022 installer exited with code 1602. The existing MinGW compiler and the official Rust 1.100.1 Windows GNU host toolchain were used for local verification. The default pinned MSVC/Linux CI workflow remains unchanged and cannot be run remotely until the owner authorizes a push. Linux and Android runtime remain unverified.
+
+Local checks: release builds for Core/server, egui and Tauri fallback passed; Rust formatting and strict Clippy for all four crates passed after correcting warnings. All 22 Rust tests passed (ten Core, eight server, four native; Tauri has no unit tests). pnpm typecheck, lint, production build, seven web unit tests and four preflight tests passed; both Edge Playwright tests passed, including actual Core chat persistence across restart. Windows UI Automation of the native executable passed labels, themes, resize, refresh, actual mock chat input and response, restart persistence, recovery and independent Core shutdown. All tests used temporary or in-memory databases. Tauri build verified, graphical runtime not re-exercised.
+
+Preflight, actionlint, Gitleaks history and working-file scans, frozen JavaScript install, pnpm audit and Git integrity checks passed. New Rust dependencies were reviewed through their installed manifests: rusqlite and bundled libsqlite3-sys, async-stream and tokio-util declare MIT; reqwest, async-trait and futures-util declare MIT/Apache-2.0 alternatives. No full Rust advisory database audit was run; license obligations for distributed binaries remain a packaging gate. WSL lists only Docker Desktop; no general-purpose Linux test environment was available. No generated dependency, build, model, database or benchmark log is tracked.
+
+Local implementation commits: `50cf383` (`docs(architecture): define future scoped memory ownership`) and `a705cad` (`feat(chat): implement persistent local chatbot and provider adapters`). The smoke script was subsequently verified again with one deterministic run after tightening pagination and failure exit handling. Keep all v0.1.0 issues and the milestone open until the corresponding commits are published and required hosted checks pass. No release tag or v0.2.0 work.
+
+The following sections retain the historical v0.0.1 release evidence.
 
 ## F00-01 — repository and development environment
 
@@ -265,7 +303,7 @@ The approved direction is a modular Rust/Axum Core, native egui desktop, React b
 
 - The foundation release is complete. Its annotated tag remains fixed at the verified commit; this handoff record follows publication on main. Future pushes and releases require owner approval. Use English Conventional Commits.
 - Keep code, build outputs, models and personal data subject to the existing synchronization and storage rules. No production workers or inference dependencies have been introduced.
-- Await owner instruction before starting v0.1.0.
+- v0.1.0 has since been implemented locally as recorded above. Await owner instruction before publication or any v0.2.0 work.
 
 ## Handoff template
 

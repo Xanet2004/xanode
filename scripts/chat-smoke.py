@@ -113,7 +113,12 @@ def main():
             stop(proc)
             proc = start(args.server.resolve(), root, config, base)
             assert len(request(base, "/conversations")) == 2
-            assert len(request(base, f"/conversations/{first}/messages")["messages"]) == 2 * args.repetitions
+            page = request(base, f"/conversations/{first}/messages?limit=200")
+            count = len(page["messages"])
+            while page["next_before"] is not None:
+                page = request(base, f"/conversations/{first}/messages?limit=200&before={page['next_before']}")
+                count += len(page["messages"])
+            assert count == 2 * args.repetitions
             first_times = sorted(i["first_ms"] for i in timings)
             result = {"mock_runs": args.repetitions, "restart_and_cancel": "passed",
                       "first_token_p50_ms": round(statistics.median(first_times), 2),
@@ -127,6 +132,8 @@ def main():
                     actual = conversation(base, "actual", "Local provider smoke")
                     result["actual"]["turn"] = turn(base, actual, "actual", "Reply with a short friendly greeting.")
             print(json.dumps(result, indent=2))
+            if args.provider and result["actual"].get("turn", {}).get("status") != "committed":
+                raise SystemExit(2)
         finally:
             stop(proc)
 
