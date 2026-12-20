@@ -1,0 +1,16 @@
+[Unit]
+Description=Xanode Core
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/xanode-server
+EnvironmentFile=-%h/.config/xanode/core.env
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
