@@ -101,8 +101,14 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if version != 1 {
+        } else if !(0..=2).contains(&version) {
             return Err(StoreError::Database);
+        }
+        if version < 2 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/002_devices.sql"))?;
+            tx.pragma_update(None, "user_version", 2)?;
+            tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
         let tx = db.transaction()?;
@@ -115,7 +121,7 @@ impl Store {
         Ok(Self(Arc::new(Mutex::new(db))))
     }
 
-    fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    pub(crate) fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.0.lock().map_err(|_| StoreError::Database)
     }
 
@@ -398,5 +404,33 @@ mod tests {
         assert!(recent.iter().map(|m| m.text.len() + 16).sum::<usize>() <= 400);
         assert_eq!(store.messages(&c.id, i64::MAX, 1000).unwrap().len(), 202);
         store.finish(&turn, "cancelled", "", None).unwrap();
+    }
+
+    #[test]
+    fn migrates_existing_v1_database_and_excludes_second_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        let id = Uuid::new_v4().to_string();
+        conn.execute("INSERT INTO conversations (id,workspace_id,title,profile_id,created_at) VALUES (?1,?2,'Legacy','mock',0)",params![id,PERSONAL]).unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.conversations().unwrap()[0].id, id);
+        assert_eq!(
+            store
+                .db()
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert!(Store::open(&path).is_err());
+        drop(store);
+        assert_eq!(
+            Store::open(&path).unwrap().conversations().unwrap()[0].id,
+            id
+        );
     }
 }

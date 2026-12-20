@@ -3,6 +3,13 @@ use std::time::Duration;
 
 pub const ENDPOINT: &str = "http://127.0.0.1:3210/v1/health";
 
+pub(crate) fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Connection {
     Checking,
@@ -28,6 +35,7 @@ fn parse_health(body: &str) -> Connection {
 
 pub fn fetch_health(endpoint: &str) -> Connection {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls_config())
         .timeout_global(Some(Duration::from_secs(3)))
         .max_redirects(0)
         .proxy(None)
@@ -81,7 +89,7 @@ mod tests {
     fn accepts_the_core_contract() {
         assert_eq!(
             parse_health(include_str!("../../../../tests/fixtures/health.json")),
-            Connection::Online("0.1.0".into())
+            Connection::Online(env!("CARGO_PKG_VERSION").into())
         );
         assert_eq!(
             response("200 OK", r#"{"status":"ok","version":"0.0.1"}"#),

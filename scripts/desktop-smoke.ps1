@@ -21,8 +21,10 @@ $config = Join-Path $scratch 'core.toml'
 Set-Content -LiteralPath $config -Value 'bind = "127.0.0.1:3210"'
 $previousConfig = $env:XANODE_CONFIG
 $previousData = $env:XANODE_DATA_DIR
+$previousDesktopServer = $env:XANODE_DESKTOP_SERVER_FILE
 $env:XANODE_CONFIG = $config
 $env:XANODE_DATA_DIR = $scratch
+$env:XANODE_DESKTOP_SERVER_FILE = Join-Path $scratch 'desktop-server.txt'
 $desktop = $null
 $server = $null
 
@@ -95,7 +97,7 @@ try {
     if (-not $ready) { throw 'Core did not start.' }
     Invoke-Button 'Refresh status'
     $null = Wait-Element 'Online'
-    $null = Wait-Element '0.1.0'
+    $null = Wait-Element '0.2.0'
     Invoke-Button 'New conversation'
     Set-Message 'Synthetic native chat message'
     Invoke-Button 'Send'
@@ -118,4 +120,5 @@ try {
     }
     $env:XANODE_CONFIG = $previousConfig
     $env:XANODE_DATA_DIR = $previousData
+    $env:XANODE_DESKTOP_SERVER_FILE = $previousDesktopServer
 }

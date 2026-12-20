@@ -27,6 +27,10 @@ pub struct Profile {
     pub max_output_tokens: usize,
     #[serde(default)]
     pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub worker_id: Option<String>,
+    #[serde(default)]
+    pub worker_profile: Option<String>,
 }
 
 impl Profile {
@@ -40,6 +44,8 @@ impl Profile {
             context_tokens: 4096,
             max_output_tokens: 256,
             api_key_env: None,
+            worker_id: None,
+            worker_profile: None,
         }
     }
 
@@ -99,7 +105,19 @@ pub fn validate_profiles(profiles: &[Profile]) -> Result<(), ProviderError> {
         {
             return Err(ProviderError::InvalidProfile);
         }
-        if p.kind != Kind::Mock {
+        if let Some(worker) = &p.worker_id {
+            if uuid::Uuid::parse_str(worker).is_err()
+                || p.worker_profile
+                    .as_ref()
+                    .is_none_or(|id| id.is_empty() || id.len() > 80)
+                || !p.endpoint.is_empty()
+                || p.api_key_env.is_some()
+            {
+                return Err(ProviderError::InvalidProfile);
+            }
+        } else if p.worker_profile.is_some() {
+            return Err(ProviderError::InvalidProfile);
+        } else if p.kind != Kind::Mock {
             p.url("")?;
         }
     }
@@ -173,7 +191,7 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    fn unknown(p: &Profile) -> Self {
+    pub fn unknown(p: &Profile) -> Self {
         Self {
             available: true,
             streaming: None,

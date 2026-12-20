@@ -12,6 +12,9 @@ body { margin: 0; min-width: 280px; min-height: 100vh; }
 .brand { display: flex; align-items: center; gap: 12px; font-size: 21px; font-weight: 650; margin-bottom: 48px; }
 .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; color: #10232b; background: #8edbcf; font-weight: 750; }
 .connection { padding: clamp(20px, 5vw, 36px); border: 1px solid #304255; background: #172534; border-radius: 16px; }
+.connection form { display: grid; gap: 10px; margin-bottom: 24px; }
+.connection form label { display: grid; gap: 4px; }
+.connection form button { justify-self: start; }
 h1 { margin: 0 0 30px; font-size: clamp(27px, 5vw, 38px); letter-spacing: -0.035em; font-weight: 650; }
 .status { display: flex; gap: 15px; align-items: flex-start; }
 .indicator { width: 14px; height: 14px; flex: 0 0 14px; margin-top: 9px; border-radius: 50%; background: #a7b5c5; }

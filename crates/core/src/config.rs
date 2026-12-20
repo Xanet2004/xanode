@@ -31,6 +31,48 @@ impl AppPaths {
 pub struct Config {
     pub bind: SocketAddr,
     pub profiles: Vec<crate::provider::Profile>,
+    pub remote: Option<RemoteConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteConfig {
+    pub bind: SocketAddr,
+    pub origin: String,
+    pub cert_file: PathBuf,
+    pub key_file: PathBuf,
+    pub web_root: Option<PathBuf>,
+}
+
+impl RemoteConfig {
+    pub fn validate(&self) -> bool {
+        let ip = self.bind.ip();
+        let private = match ip {
+            std::net::IpAddr::V4(v) => {
+                v.is_loopback()
+                    || v.is_private()
+                    || v.octets()[0] == 100 && (64..=127).contains(&v.octets()[1])
+            }
+            std::net::IpAddr::V6(v) => v.is_loopback() || v.is_unique_local(),
+        };
+        let Ok(url) = reqwest::Url::parse(&self.origin) else {
+            return false;
+        };
+        private
+            && self.bind.port() != 0
+            && url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.port_or_known_default() == Some(self.bind.port())
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.origin().ascii_serialization() == self.origin
+            && self.cert_file.is_absolute()
+            && self.key_file.is_absolute()
+            && self.web_root.as_ref().is_none_or(|p| p.is_absolute())
+    }
 }
 
 impl Default for Config {
@@ -38,6 +80,7 @@ impl Default for Config {
         Self {
             bind: SocketAddr::from((Ipv4Addr::LOCALHOST, 3210)),
             profiles: vec![crate::provider::Profile::mock()],
+            remote: None,
         }
     }
 }
@@ -61,6 +104,13 @@ impl Config {
         }
         crate::provider::validate_profiles(&config.profiles)
             .map_err(|_| ConfigError::InvalidFormat)?;
+        if config
+            .remote
+            .as_ref()
+            .is_some_and(|r| !r.validate() || r.bind == config.bind)
+        {
+            return Err(ConfigError::InvalidBindAddress);
+        }
         Ok(config)
     }
 }
@@ -81,7 +131,7 @@ impl fmt::Display for ConfigError {
             }
             Self::ReadFailed => "Configuration could not be read",
             Self::InvalidFormat => "Configuration format is invalid",
-            Self::InvalidBindAddress => "The bind address must use loopback and a nonzero port",
+            Self::InvalidBindAddress => "Invalid local or explicit private TLS bind address",
         })
     }
 }
@@ -114,6 +164,28 @@ mod tests {
                 Err(ConfigError::InvalidBindAddress)
             );
         }
+    }
+
+    #[test]
+    fn remote_listener_is_explicit_private_and_https_only() {
+        let current = std::env::current_dir().unwrap();
+        let mut remote = RemoteConfig {
+            bind: "192.168.10.2:3443".parse().unwrap(),
+            origin: "https://core.example:3443".into(),
+            cert_file: current.join("cert.pem"),
+            key_file: current.join("key.pem"),
+            web_root: None,
+        };
+        assert!(remote.validate());
+        remote.bind = "0.0.0.0:3443".parse().unwrap();
+        assert!(!remote.validate());
+        remote.bind = "8.8.8.8:3443".parse().unwrap();
+        assert!(!remote.validate());
+        remote.bind = "192.168.10.2:3443".parse().unwrap();
+        remote.origin = "http://core.example:3443".into();
+        assert!(!remote.validate());
+        remote.origin = "https://core.example:443".into();
+        assert!(!remote.validate());
     }
 
     #[test]

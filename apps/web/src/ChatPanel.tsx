@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { api, errorText, turnStream, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api as requestApi, errorText, turnStream, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
 
-export default function ChatPanel({ online }: { online: boolean }) {
+export default function ChatPanel({ online, connection }: { online: boolean; connection: ServerConnection }) {
+  const api = useCallback(<T,>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) => requestApi<T>(path, method, body, signal, connection), [connection]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [models, setModels] = useState<Model[]>([]);
   const [selected, setSelected] = useState('');
@@ -43,7 +44,7 @@ export default function ChatPanel({ online }: { online: boolean }) {
   useEffect(() => {
     if (!online || !streamId || !selected) return;
     const conversation = selected;
-    const stream = turnStream(streamId);
+    const stream = turnStream(streamId, connection);
     const snapshot = (event: MessageEvent<string>) => {
       if (current.current === conversation) setLive(JSON.parse(event.data) as Turn);
     };
@@ -75,7 +76,7 @@ export default function ChatPanel({ online }: { online: boolean }) {
       }
     };
     return () => stream.close();
-  }, [streamId, selected, online]);
+  }, [streamId, selected, online, connection, api]);
 
   useEffect(() => {
     if (!online) return;
@@ -89,7 +90,7 @@ export default function ChatPanel({ online }: { online: boolean }) {
       setProfile(value => value || profiles.find(p => p.capabilities.available)?.id || profiles[0]?.id || '');
     }).catch(e => { if (!controller.signal.aborted) report(e); });
     return () => controller.abort();
-  }, [online]);
+  }, [online, api]);
 
   useEffect(() => {
     current.current = selected;
@@ -103,7 +104,7 @@ export default function ChatPanel({ online }: { online: boolean }) {
       if (!partial) setLive(null);
     }).catch(e => { if (!controller.signal.aborted) report(e); });
     return () => controller.abort();
-  }, [selected, online]);
+  }, [selected, online, api]);
 
   useEffect(() => { if (live) scroll.current?.scrollTo({ top: scroll.current.scrollHeight }); }, [live]);
 

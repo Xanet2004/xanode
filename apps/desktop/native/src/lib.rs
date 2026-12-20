@@ -29,6 +29,7 @@ pub struct HealthApp {
     connection: Connection,
     pending: Option<mpsc::Receiver<Connection>>,
     next_poll: Instant,
+    endpoint: String,
 }
 
 impl HealthApp {
@@ -40,11 +41,18 @@ impl HealthApp {
             connection: Connection::Checking,
             pending: None,
             next_poll: Instant::now(),
+            endpoint: ENDPOINT.into(),
         }
     }
 
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+    fn set_endpoint(&mut self, ctx: &egui::Context, endpoint: String) {
+        self.endpoint = endpoint;
+        self.pending = None;
+        self.next_poll = Instant::now();
+        self.refresh(ctx);
     }
 
     pub fn set_theme(&mut self, ctx: &egui::Context, theme: Theme) {
@@ -60,8 +68,9 @@ impl HealthApp {
         let (sender, receiver) = mpsc::channel();
         self.pending = Some(receiver);
         let ctx = ctx.clone();
+        let endpoint = self.endpoint.clone();
         thread::spawn(move || {
-            let _ = sender.send(health::fetch_health(ENDPOINT));
+            let _ = sender.send(health::fetch_health(&endpoint));
             ctx.request_repaint();
         });
     }

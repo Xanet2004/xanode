@@ -1,4 +1,14 @@
-const base = 'http://127.0.0.1:3210/v1';
+export const localServer = 'http://127.0.0.1:3210';
+export function serverOrigin(value: string): string {
+  const url = new URL(value.trim());
+  if (url.username || url.password || url.search || url.hash || url.pathname !== '/' ||
+      (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
+    throw new Error('Use an HTTPS server origin or local loopback HTTP.');
+  }
+  return url.origin;
+}
+export interface ServerConnection { origin: string; token: string }
+const local = { origin: localServer, token: '' };
 
 export interface Conversation { id: string; title: string; profile_id: string; created_at: number }
 export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null }
@@ -7,10 +17,13 @@ export interface Turn { id: string; conversation_id: string; user_message_id: st
 export interface Page { messages: Message[]; next_before: number | null }
 export interface NewTurn { client_message_id: string; profile_id: string; text: string; retry_of?: string }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(base + path, {
+export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, connection = local): Promise<T> {
+  const headers = new Headers();
+  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  if (connection.token) headers.set('Authorization', `Bearer ${connection.token}`);
+  const response = await fetch(connection.origin + '/v1' + path, {
     method, signal: signal ?? AbortSignal.timeout(12000), credentials: 'omit', redirect: 'error', cache: 'no-store',
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null) as { message?: unknown } | null;
@@ -20,11 +33,50 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
   return response.json() as Promise<T>;
 }
 
-export function turnStream(id: string): EventSource {
-  return new EventSource(base + '/turns/' + encodeURIComponent(id) + '/stream');
+export function turnStream(id: string, connection = local) {
+  const controller = new AbortController();
+  const listeners = new Map<string, (event: MessageEvent<string>) => void>();
+  const stream = {
+    addEventListener(name: string, listener: (event: MessageEvent<string>) => void) { listeners.set(name, listener); },
+    onerror: () => {},
+    close() { controller.abort(); },
+  };
+  async function connect() {
+    for (let attempt = 0; !controller.signal.aborted; attempt++) {
+      try {
+        const headers = new Headers({ Accept: 'text/event-stream' });
+        if (connection.token) headers.set('Authorization', `Bearer ${connection.token}`);
+        const response = await fetch(`${connection.origin}/v1/turns/${encodeURIComponent(id)}/stream`, { headers, signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' });
+        if (response.status === 401 || response.status === 403 || response.status === 404) { stream.onerror(); return; }
+        if (!response.ok || !response.body) throw new Error('Stream unavailable');
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        try {
+          while (!controller.signal.aborted) {
+            const result = await reader.read();
+            if (result.done) break;
+            buffer += result.value;
+            let end: number;
+            while ((end = buffer.indexOf('\n\n')) >= 0) {
+              const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+              const name = frame.split('\n').find(line => line.startsWith('event:'))?.slice(6).trim();
+              const data = frame.split('\n').find(line => line.startsWith('data:'))?.slice(5).trimStart();
+              if (name && data !== undefined) listeners.get(name)?.(new MessageEvent(name, { data }));
+            }
+            if (buffer.length > 2_000_000) throw new Error('Invalid stream');
+          }
+        } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+      } catch { if (controller.signal.aborted) return; }
+      if (attempt >= 5) { stream.onerror(); return; }
+      await new Promise(resolve => setTimeout(resolve, Math.min(5000, 500 * 2 ** attempt)));
+    }
+  }
+  queueMicrotask(() => void connect());
+  return stream;
 }
 
 const errors: Record<string, string> = {
+  worker_unavailable: 'The configured inference worker is unavailable.',
   provider_offline: 'The local model provider is offline.',
   provider_timeout: 'The local provider timed out.',
   model_unavailable: 'The configured model is not available locally.',

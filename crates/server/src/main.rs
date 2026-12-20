@@ -60,8 +60,20 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let admin_token = env::var("XANODE_ADMIN_TOKEN").ok();
+    if config.remote.is_some() && admin_token.is_none() {
+        tracing::error!("Remote access requires an admin token");
+        return ExitCode::FAILURE;
+    }
+    let auth = match xanode_server::auth::Auth::new(chat.store().clone(), admin_token.as_deref()) {
+        Ok(auth) => auth,
+        Err(error) => {
+            tracing::error!(message = error);
+            return ExitCode::FAILURE;
+        }
+    };
     tracing::info!("Core started");
-    if xanode_server::serve_with_chat(listener, chat, shutdown_signal())
+    if xanode_server::remote::serve(listener, chat, auth, config.remote, shutdown_signal())
         .await
         .is_err()
     {

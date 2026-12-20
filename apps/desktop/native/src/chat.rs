@@ -13,7 +13,75 @@ use std::{
     time::Duration,
 };
 
-const BASE: &str = "http://127.0.0.1:3210/v1";
+const LOCAL: &str = "http://127.0.0.1:3210";
+#[derive(Clone)]
+struct Client {
+    origin: String,
+    token: String,
+}
+fn server_origin(input: &str) -> Result<String> {
+    let url = url::Url::parse(input.trim()).map_err(|_| "Invalid server origin.")?;
+    let loopback = url.host_str().is_some_and(|h| {
+        h == "localhost"
+            || h.trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
+        || url.host_str().is_none()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Use an HTTPS origin or local loopback HTTP.".into());
+    }
+    Ok(url.origin().ascii_serialization())
+}
+fn server_path() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("XANODE_DESKTOP_SERVER_FILE").map(std::path::PathBuf::from)
+    {
+        return path.is_absolute().then_some(path);
+    }
+    Some(
+        directories::ProjectDirs::from("", "", "Xanode")?
+            .config_local_dir()
+            .join("desktop-server.txt"),
+    )
+}
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    #[test]
+    fn remote_server_requires_https_and_an_origin() {
+        assert_eq!(
+            server_origin("https://core.example:3443/").unwrap(),
+            "https://core.example:3443"
+        );
+        assert_eq!(server_origin(LOCAL).unwrap(), LOCAL);
+        for invalid in [
+            "http://192.168.1.10:3210",
+            "https://user:pass@example.com",
+            "https://example.com/v1",
+            "https://example.com/?token=x",
+        ] {
+            assert!(server_origin(invalid).is_err());
+        }
+    }
+}
+impl Client {
+    fn authorization(&self) -> String {
+        if self.token.is_empty() {
+            String::new()
+        } else {
+            format!("Bearer {}", self.token)
+        }
+    }
+    fn api<T: DeserializeOwned>(&self, method: &str, path: &str, body: Option<Value>) -> Result<T> {
+        api(self, method, path, body)
+    }
+}
 #[derive(Clone, Deserialize)]
 struct Conversation {
     id: String,
@@ -63,6 +131,7 @@ struct Request {
 type Result<T> = std::result::Result<T, String>;
 fn agent(stream: bool) -> ureq::Agent {
     ureq::Agent::config_builder()
+        .tls_config(crate::health::tls_config())
         .timeout_global(Some(Duration::from_secs(if stream { 620 } else { 12 })))
         .timeout_recv_body(Some(Duration::from_secs(if stream { 620 } else { 12 })))
         .max_redirects(0)
@@ -71,15 +140,22 @@ fn agent(stream: bool) -> ureq::Agent {
         .build()
         .into()
 }
-fn api<T: DeserializeOwned>(method: &str, path: &str, body: Option<Value>) -> Result<T> {
+fn api<T: DeserializeOwned>(
+    client: &Client,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<T> {
     let agent = agent(false);
-    let url = format!("{BASE}{path}");
+    let url = format!("{}/v1{path}", client.origin);
+    let auth = client.authorization();
     let response = match method {
         "POST" => agent
             .post(&url)
+            .header("Authorization", &auth)
             .send_json(body.unwrap_or_else(|| json!({}))),
-        "DELETE" => agent.delete(&url).call(),
-        _ => agent.get(&url).call(),
+        "DELETE" => agent.delete(&url).header("Authorization", &auth).call(),
+        _ => agent.get(&url).header("Authorization", &auth).call(),
     }
     .map_err(|_| "The Core is unavailable.".to_owned())?;
     let mut response = response;
@@ -121,6 +197,9 @@ enum Update {
 
 pub struct ChatApp {
     health: HealthApp,
+    client: Client,
+    address: String,
+    token: String,
     online: bool,
     conversations: Vec<Conversation>,
     models: Vec<Model>,
@@ -141,10 +220,66 @@ pub struct ChatApp {
 }
 
 impl ChatApp {
+    fn change_server(&mut self, ctx: &egui::Context) {
+        let origin = match server_origin(&self.address) {
+            Ok(value) => value,
+            Err(error) => {
+                self.error = error;
+                return;
+            }
+        };
+        if !self.token.trim().is_empty() && !origin.starts_with("https://") {
+            self.error = "Device tokens require HTTPS.".into();
+            return;
+        }
+        self.stop_stream();
+        let (sender, receiver) = mpsc::channel();
+        self.sender = sender;
+        self.receiver = receiver;
+        self.client = Client {
+            origin: origin.clone(),
+            token: self.token.trim().into(),
+        };
+        self.online = false;
+        self.conversations.clear();
+        self.models.clear();
+        self.selected.clear();
+        self.profile.clear();
+        self.messages.clear();
+        self.live = None;
+        self.before = None;
+        self.pending_request = None;
+        self.draft.clear();
+        self.title.clear();
+        self.busy = false;
+        self.delete_pending = false;
+        self.error.clear();
+        self.health.set_endpoint(ctx, format!("{origin}/v1/health"));
+        if let Some(path) = server_path()
+            && let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent)
+                .and_then(|_| std::fs::write(path, origin))
+                .is_err()
+        {
+            self.error = "Unable to save server origin.".into();
+        }
+    }
     pub fn new(ctx: &egui::Context) -> Self {
         let (sender, receiver) = mpsc::channel();
+        let origin = server_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| server_origin(&s).ok())
+            .unwrap_or_else(|| LOCAL.into());
+        let mut health = HealthApp::new(ctx);
+        health.set_endpoint(ctx, format!("{origin}/v1/health"));
         Self {
-            health: HealthApp::new(ctx),
+            health,
+            client: Client {
+                origin: origin.clone(),
+                token: String::new(),
+            },
+            address: origin,
+            token: String::new(),
             online: false,
             conversations: Vec::new(),
             models: Vec::new(),
@@ -164,20 +299,25 @@ impl ChatApp {
             receiver,
         }
     }
-    fn spawn(&self, ctx: &egui::Context, job: impl FnOnce() -> Result<Update> + Send + 'static) {
+    fn spawn(
+        &self,
+        ctx: &egui::Context,
+        job: impl FnOnce(Client) -> Result<Update> + Send + 'static,
+    ) {
         let tx = self.sender.clone();
         let ctx = ctx.clone();
+        let client = self.client.clone();
         thread::spawn(move || {
-            let update = job().unwrap_or_else(Update::Error);
+            let update = job(client).unwrap_or_else(Update::Error);
             let _ = tx.send(update);
             ctx.request_repaint();
         });
     }
     fn catalog(&self, ctx: &egui::Context) {
-        self.spawn(ctx, || {
+        self.spawn(ctx, |client| {
             Ok(Update::Catalog(
-                api("GET", "/conversations", None)?,
-                api("GET", "/models", None)?,
+                client.api("GET", "/conversations", None)?,
+                client.api("GET", "/models", None)?,
             ))
         });
     }
@@ -185,11 +325,11 @@ impl ChatApp {
         if id.is_empty() {
             return;
         }
-        self.spawn(ctx, move || {
+        self.spawn(ctx, move |client| {
             let query = older.map(|n| format!("?before={n}")).unwrap_or_default();
             Ok(Update::History(
                 id.clone(),
-                api("GET", &format!("/conversations/{id}/messages{query}"), None)?,
+                client.api("GET", &format!("/conversations/{id}/messages{query}"), None)?,
                 older.is_some(),
             ))
         });
@@ -225,10 +365,12 @@ impl ChatApp {
         self.stream = Some((id.clone(), flag.clone()));
         let tx = self.sender.clone();
         let ctx = ctx.clone();
+        let client = self.client.clone();
         thread::spawn(move || {
             let result = (|| -> Result<()> {
                 let mut response = agent(true)
-                    .get(format!("{BASE}/turns/{id}/stream"))
+                    .get(format!("{}/v1/turns/{id}/stream", client.origin))
+                    .header("Authorization", client.authorization())
                     .call()
                     .map_err(|_| "Stream connection lost.".to_owned())?;
                 if !response.status().is_success() {
@@ -279,8 +421,8 @@ impl ChatApp {
         let profile = self.profile.clone();
         self.busy = true;
         self.error.clear();
-        self.spawn(ctx, move || {
-            Ok(Update::Created(api(
+        self.spawn(ctx, move |client| {
+            Ok(Update::Created(client.api(
                 "POST",
                 "/conversations",
                 Some(json!({"title":title,"profile_id":profile})),
@@ -317,10 +459,10 @@ impl ChatApp {
         self.pending_request = Some((id.clone(), input.clone()));
         self.busy = true;
         self.error.clear();
-        self.spawn(ctx, move || {
+        self.spawn(ctx, move |client| {
             Ok(Update::Started(
                 id.clone(),
-                api(
+                client.api(
                     "POST",
                     &format!("/conversations/{id}/turns"),
                     Some(json!(input)),
@@ -411,7 +553,10 @@ impl ChatApp {
                 Update::StreamError(id) if self.stream.as_ref().is_some_and(|(s, _)| s == &id) => {
                     self.stop_stream();
                     self.error =
-                        "Streaming connection lost. Refresh the conversation to reconnect.".into();
+                        "Streaming connection lost. Reconnecting when the Core is reachable."
+                            .into();
+                    self.online = false;
+                    self.health.refresh(ctx);
                 }
                 Update::Done => {
                     self.busy = false;
@@ -503,6 +648,17 @@ impl eframe::App for ChatApp {
                 }
             });
             ui.separator();
+            ui.collapsing("Server connection", |ui| {
+                ui.label("Server origin");
+                if ui.text_edit_singleline(&mut self.address).changed() {
+                    self.token.clear();
+                }
+                ui.label("Device token");
+                ui.add(egui::TextEdit::singleline(&mut self.token).password(true));
+                if ui.button("Connect").clicked() {
+                    self.change_server(&ctx);
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_id_salt("model-profile")
                     .selected_text(
@@ -590,8 +746,8 @@ impl eframe::App for ChatApp {
                         let id = self.selected.clone();
                         self.busy = true;
                         self.delete_pending = false;
-                        self.spawn(&ctx, move || {
-                            api::<()>("DELETE", &format!("/conversations/{id}"), None)?;
+                        self.spawn(&ctx, move |client| {
+                            client.api::<()>("DELETE", &format!("/conversations/{id}"), None)?;
                             Ok(Update::Removed(id))
                         });
                     }
@@ -618,8 +774,12 @@ impl eframe::App for ChatApp {
                 if let Some(id) = partial.clone()
                     && ui.button("Stop").clicked()
                 {
-                    self.spawn(&ctx, move || {
-                        api::<Turn>("POST", &format!("/turns/{id}/cancel"), Some(json!({})))?;
+                    self.spawn(&ctx, move |client| {
+                        client.api::<Turn>(
+                            "POST",
+                            &format!("/turns/{id}/cancel"),
+                            Some(json!({})),
+                        )?;
                         Ok(Update::Done)
                     });
                 }
@@ -704,6 +864,7 @@ impl Drop for ChatApp {
 fn error_message(code: &str) -> &'static str {
     match code {
         "provider_offline" => "The local provider is offline.",
+        "worker_unavailable" => "The configured inference worker is unavailable.",
         "provider_timeout" => "The model provider timed out.",
         "model_unavailable" => "The model is not available locally.",
         "context_limit" => "The model context limit was exceeded.",

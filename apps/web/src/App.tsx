@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { fetchHealth, healthEndpoint, type Health } from './health';
+import { fetchHealth, type Health } from './health';
+import { localServer, serverOrigin, type ServerConnection } from './chat';
 import { copy } from './messages';
 import ChatPanel from './ChatPanel';
 
@@ -8,6 +9,15 @@ type Connection = { state: 'checking' | 'offline' } | { state: 'online'; health:
 export default function App() {
   const [connection, setConnection] = useState<Connection>({ state: 'checking' });
   const [refresh, setRefresh] = useState(0);
+  const [server, setServer] = useState<ServerConnection>(() => {
+    try { return { origin: serverOrigin(localStorage.getItem('xanode.server') || (location.protocol === 'https:' ? location.origin : localServer)), token: '' }; }
+    catch { return { origin: localServer, token: '' }; }
+  });
+  const [address, setAddress] = useState(server.origin);
+  const [token, setToken] = useState('');
+  const [serverError, setServerError] = useState('');
+  const [serverRevision, setServerRevision] = useState(0);
+  const healthEndpoint = server.origin + '/v1/health';
 
   useEffect(() => {
     let active = true;
@@ -19,7 +29,7 @@ export default function App() {
       const requestController = controller;
       const timeout = setTimeout(() => requestController.abort(), 3000);
       try {
-        const health = await fetchHealth(requestController.signal);
+        const health = await fetchHealth(requestController.signal, fetch, healthEndpoint);
         if (active) setConnection({ state: 'online', health });
       } catch {
         if (active) setConnection({ state: 'offline' });
@@ -35,13 +45,24 @@ export default function App() {
       clearTimeout(nextPoll);
       controller?.abort();
     };
-  }, [refresh]);
+  }, [refresh, healthEndpoint]);
 
   return (
     <main className="shell">
       <header className="brand"><span className="brand-mark" aria-hidden="true">X</span><span>Xanode</span></header>
       <section className="connection" aria-labelledby="connection-title">
         <h1 id="connection-title">{copy.title}</h1>
+        <form onSubmit={event => { event.preventDefault(); try {
+          const origin = serverOrigin(address);
+          if (token && !origin.startsWith('https://')) throw new Error('Device tokens require HTTPS.');
+          localStorage.setItem('xanode.server', origin); setConnection({ state: 'checking' });
+          setServer({ origin, token: token.trim() }); setServerRevision(value => value + 1); setRefresh(value => value + 1); setServerError('');
+        } catch (error) { setServerError(error instanceof Error ? error.message : 'Invalid server.'); } }}>
+          <label>Server origin <input value={address} onChange={event => { setAddress(event.target.value); setToken(''); }} /></label>
+          <label>Device token <input type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} /></label>
+          <button type="submit">Connect</button>
+        </form>
+        {serverError && <p role="alert">{serverError}</p>}
         <div className="status" role="status" aria-live="polite">
           <span className={`indicator ${connection.state}`} aria-hidden="true" />
           <div>
@@ -55,7 +76,7 @@ export default function App() {
         </dl>
         <button type="button" onClick={() => setRefresh((value) => value + 1)}>{copy.refresh}</button>
       </section>
-      <ChatPanel online={connection.state === 'online'} />
+      <ChatPanel key={serverRevision} online={connection.state === 'online'} connection={server} />
     </main>
   );
 }

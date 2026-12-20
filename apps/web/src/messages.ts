@@ -2,17 +2,17 @@ const messages = {
   en: {
     title: 'Core connection',
     checking: 'Checking', online: 'Online', offline: 'Offline',
-    checkingDescription: 'Checking the local health endpoint.',
-    onlineDescription: 'The local Xanode Core is responding.',
-    offlineDescription: 'Start the local Core and retry the connection.',
+    checkingDescription: 'Checking the selected Core health endpoint.',
+    onlineDescription: 'The Xanode Core is responding.',
+    offlineDescription: 'Check the Core address and retry the connection.',
     endpoint: 'Endpoint', version: 'Core version', refresh: 'Refresh status',
   },
   es: {
     title: 'Conexión al Core',
     checking: 'Comprobando', online: 'Conectado', offline: 'Desconectado',
-    checkingDescription: 'Comprobando el endpoint de salud local.',
-    onlineDescription: 'El Core local de Xanode responde.',
-    offlineDescription: 'Inicia el Core local y vuelve a comprobar la conexión.',
+    checkingDescription: 'Comprobando el estado del Core seleccionado.',
+    onlineDescription: 'El Core de Xanode responde.',
+    offlineDescription: 'Comprueba la dirección del Core y vuelve a conectar.',
     endpoint: 'Endpoint', version: 'Versión del Core', refresh: 'Actualizar estado',
   },
 } as const;

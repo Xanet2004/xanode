@@ -5,8 +5,8 @@ export interface Health {
   version: string;
 }
 
-export async function fetchHealth(signal: AbortSignal, request: typeof fetch = fetch): Promise<Health> {
-  const response = await request(healthEndpoint, {
+export async function fetchHealth(signal: AbortSignal, request: typeof fetch = fetch, endpoint = healthEndpoint): Promise<Health> {
+  const response = await request(endpoint, {
     signal,
     cache: 'no-store',
     credentials: 'omit',

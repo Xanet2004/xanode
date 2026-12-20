@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State, rejection::JsonRejection},
     http::{HeaderValue, Request, StatusCode, header},
     middleware::{self, Next},
@@ -33,6 +33,7 @@ struct Inner {
     providers: Providers,
     active: Mutex<HashMap<String, Active>>,
     shutdown: CancellationToken,
+    workers: crate::worker::Workers,
 }
 struct Active {
     updates: watch::Receiver<Turn>,
@@ -40,6 +41,12 @@ struct Active {
 }
 
 impl Chat {
+    pub fn store(&self) -> &Store {
+        &self.0.store
+    }
+    pub fn workers(&self) -> crate::worker::Workers {
+        self.0.workers.clone()
+    }
     pub fn new(store: Store, profiles: Vec<Profile>) -> Result<Self, ProviderError> {
         Ok(Self(Arc::new(Inner {
             store,
@@ -47,6 +54,7 @@ impl Chat {
             providers: Providers::new()?,
             active: Mutex::new(HashMap::new()),
             shutdown: CancellationToken::new(),
+            workers: crate::worker::Workers::default(),
         })))
     }
     pub async fn shutdown(&self) {
@@ -109,12 +117,12 @@ impl Chat {
     ) {
         let provider = self.0.providers.get(profile.kind);
         let result=async {
-            let caps=tokio::select!{biased; _=cancel.cancelled()=>return Err("cancelled"), result=provider.probe(&profile)=>result.map_err(|e|e.code())?};
+            let caps=if profile.worker_id.is_some(){let info=self.0.workers.info(&self.0.store,&profile);if !info.capabilities.available{return Err("worker_unavailable");}info.capabilities}else{tokio::select!{biased; _=cancel.cancelled()=>return Err("cancelled"), result=provider.probe(&profile)=>result.map_err(|e|e.code())?}};
             if caps.streaming==Some(false){return Err("model_unavailable");}
             profile.context_tokens=profile.context_tokens.min(caps.context_tokens);
             let budget=profile.context_tokens.checked_sub(profile.max_output_tokens+64).filter(|n|*n>0).ok_or("context_limit")?;
             let context=self.0.store.context(&turn.conversation_id,budget).map_err(|e|if e==StoreError::Invalid{"context_limit"}else{"storage_error"})?;
-            let mut stream=tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),result=provider.stream(&profile,&context)=>result.map_err(|e|e.code())?};
+            let mut stream=if profile.worker_id.is_some(){self.0.workers.stream(self.0.store.clone(),&profile,context).map_err(|e|e.code())?}else{tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),result=provider.stream(&profile,&context)=>result.map_err(|e|e.code())?}};
             let mut checkpoint=Instant::now();
             loop {
                 let result=tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),item=stream.next()=>item};
@@ -214,7 +222,14 @@ async fn providers(State(chat): State<Chat>) -> Json<Value> {
 }
 async fn models(State(chat): State<Chat>) -> Json<Value> {
     Json(json!(
-        join_all(chat.0.profiles.iter().map(|p| chat.0.providers.info(p))).await
+        join_all(chat.0.profiles.iter().map(|p| async {
+            if p.worker_id.is_some() {
+                chat.0.workers.info(&chat.0.store, p)
+            } else {
+                chat.0.providers.info(p).await
+            }
+        }))
+        .await
     ))
 }
 async fn conversations(State(chat): State<Chat>) -> Result<Json<Value>, ApiError> {
@@ -303,18 +318,25 @@ fn sse_event(name: &str, value: Value) -> Event {
 async fn stream(
     State(chat): State<Chat>,
     Path(id): Path<String>,
+    device: Option<Extension<xanode_core::devices::Device>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let active = chat.0.active.lock().await;
     let initial = chat.0.store.turn(&id)?;
     let mut receiver = active.get(&id).map(|a| a.updates.clone());
     drop(active);
     let events = async_stream::stream! {
+        if let Some(Extension(device))=&device && !chat.store().device_active(&device.id).unwrap_or(false) { return; }
         let mut previous=initial;
         if let Some(rx)=&mut receiver{previous=rx.borrow_and_update().clone();}
         yield Ok::<_,std::convert::Infallible>(sse_event(event_name(&previous.status),json!(previous)));
         if previous.status!="partial"{return;}
         if let Some(mut rx)=receiver{
-            while rx.changed().await.is_ok(){
+            loop {
+                if let Some(Extension(device))=&device && !chat.store().device_active(&device.id).unwrap_or(false) { return; }
+                tokio::select! {
+                    result=rx.changed()=>if result.is_err(){return;},
+                    _=tokio::time::sleep(Duration::from_secs(1))=>continue,
+                }
                 let current=rx.borrow_and_update().clone();
                 if current.status!="partial"{
                     yield Ok(sse_event(event_name(&current.status),json!(current)));
@@ -339,7 +361,7 @@ pub const ORIGINS: [&str; 6] = [
     "tauri://localhost",
 ];
 
-async fn local_only(request: Request<axum::body::Body>, next: Next) -> Response {
+pub(crate) async fn local_only(request: Request<axum::body::Body>, next: Next) -> Response {
     if let Some(origin) = request.headers().get(header::ORIGIN)
         && !ORIGINS.iter().any(|allowed| origin == *allowed)
     {
@@ -375,6 +397,14 @@ async fn local_only(request: Request<axum::body::Body>, next: Next) -> Response 
 }
 
 pub fn routes(chat: Chat) -> Router {
+    common_routes(chat).layer(middleware::from_fn(local_only))
+}
+
+pub fn remote_routes(chat: Chat, auth: crate::auth::Auth) -> Router {
+    common_routes(chat).route_layer(middleware::from_fn_with_state(auth, crate::auth::client))
+}
+
+fn common_routes(chat: Chat) -> Router {
     Router::new()
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/providers", get(providers))
@@ -387,7 +417,6 @@ pub fn routes(chat: Chat) -> Router {
         .route("/v1/turns/{id}/stream", get(stream))
         .route("/v1/turns/{id}/cancel", post(cancel))
         .layer(DefaultBodyLimit::max(512 * 1024))
-        .layer(middleware::from_fn(local_only))
         .with_state(chat)
 }
 
@@ -399,5 +428,5 @@ pub fn cors() -> tower_http::cors::CorsLayer {
             axum::http::Method::POST,
             axum::http::Method::DELETE,
         ])
-        .allow_headers([header::CONTENT_TYPE])
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
 }
