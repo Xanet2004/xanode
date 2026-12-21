@@ -18,6 +18,8 @@ The launcher invokes the adjacent native binary with `--start-core`. Existing li
 
 The archive contains the native desktop, Core, inference worker and compiled browser assets. With the default local Core listener and packaged `web` directory, open `http://127.0.0.1:3210/`. For remote access, configure the existing private TLS listener and device pairing. The package does not include model weights, Python or an inference engine. Optional E5 embeddings require separate local configuration. See the repository's [memory setup](memory-development.md) and [remote setup](remote-development.md).
 
+For v0.4.0, stop any older Core and create a verified SQLite snapshot before starting the new Core against an existing installation. The existing OS-local data directory remains in use, and migrations are applied on startup. The optional network archive is disabled until configured. The bundled `config.example.toml`, `synology` deployment directory and [network archive guide](synology-storage.md) explain how to enable it and recover data.
+
 ## Packaging workflow
 
 The repository CI builds optimized native Core, worker and desktop executables on Windows/MSVC and Linux x86_64. A manual workflow dispatch additionally generates platform archives and SHA-256 files through `scripts/package-release.ps1` and uploads them as workflow artifacts after the mandatory checks. Download those artifacts for acceptance before attaching the verified archive and checksum to an approved GitHub release. Public binary redistribution remains subject to project licensing and third-party notice review (ADR-021). The GNU platform option is for local packaging tests only. No release is published automatically.

@@ -7,8 +7,8 @@ export function serverOrigin(value: string): string {
   }
   return url.origin;
 }
-export interface ServerConnection { origin: string; token: string }
-const local = { origin: localServer, token: '' };
+export interface ServerConnection { origin: string; token: string; workspace?: string }
+const local: ServerConnection = { origin: localServer, token: '' };
 
 export interface Conversation { id: string; title: string; profile_id: string; created_at: number }
 export interface TokenUsage { prompt_tokens?: number | null; output_tokens?: number | null; reasoning_tokens?: number | null; response_tokens?: number | null }
@@ -25,6 +25,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
   const headers = new Headers();
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   if (connection.token) headers.set('Authorization', `Bearer ${connection.token}`);
+  if (connection.workspace) headers.set('X-Xanode-Workspace', connection.workspace);
   const response = await fetch(connection.origin + '/v1' + path, {
     method, signal: signal ?? AbortSignal.timeout(12000), credentials: 'omit', redirect: 'error', cache: 'no-store',
     headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -50,6 +51,7 @@ export function turnStream(id: string, connection = local) {
       try {
         const headers = new Headers({ Accept: 'text/event-stream' });
         if (connection.token) headers.set('Authorization', `Bearer ${connection.token}`);
+        if (connection.workspace) headers.set('X-Xanode-Workspace', connection.workspace);
         const response = await fetch(`${connection.origin}/v1/turns/${encodeURIComponent(id)}/stream`, { headers, signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' });
         if (response.status === 401 || response.status === 403 || response.status === 404) { stream.onerror(); return; }
         if (!response.ok || !response.body) throw new Error('Stream unavailable');

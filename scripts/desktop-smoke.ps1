@@ -110,7 +110,7 @@ try {
     if (-not $ready) { throw 'Core did not start.' }
     Invoke-Button 'Refresh status'
     $null = Wait-Element 'Online'
-    $null = Wait-Element '0.3.0'
+    $null = Wait-Element ((Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package.json') -Raw | ConvertFrom-Json).version)
     Invoke-Button 'New conversation'
     Set-Message 'Synthetic native chat message'
     Invoke-Button 'Send'
@@ -120,6 +120,18 @@ try {
     Invoke-Button 'Hide conversations'
     $null = Wait-Element 'Message'
     Invoke-Button 'Show conversations'
+    Invoke-Button 'Workspaces'
+    $null = Wait-Element 'Load workspaces'
+    Set-Message 'Synthetic native project' 'Workspace title'
+    Invoke-Button 'Create workspace'
+    $workspaceCreated=$false
+    for ($i=0; $i -lt 30; $i++) {
+        $workspaces=Invoke-RestMethod "$origin/v1/workspaces"
+        if ($workspaces.title -contains 'Synthetic native project') { $workspaceCreated=$true; break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (!$workspaceCreated) { throw 'Native workspace creation failed.' }
+    Invoke-Button 'Workspaces'
     Invoke-Button 'Memories'
     Set-Message 'Synthetic native memory' 'New memory'
     Invoke-Button 'Save memory'

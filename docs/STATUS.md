@@ -1,24 +1,39 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-20 · Phase v0.3.0 (selective memory), local verification.
+Last reviewed: 2026-12-21 · Phase v0.4.0 (workspaces and network archive), local verification.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.3.0](https://github.com/Xanet2004/xanode/releases/tag/v0.3.0) |
 | Released commit | `851123ea8376c49337afce280a1aa220adc932da` (annotated tag) |
-| Last locally implemented milestone | F03-01–F03-12 — memory, inference reliability, model discovery, portable startup and model-specific budgets |
-| Milestone implementation | v0.3.0 published; [milestone closed](https://github.com/Xanet2004/xanode/milestone/4) |
-| Release gate | v0.3.0 Windows/MSVC, Ubuntu and repository-quality CI passed; manual and Strata acceptance deferred |
-| Next step | Implement v0.4.0 with the approved network PostgreSQL/pgvector architecture; physical NAS deployment remains pending |
-| Implementation | Rust Core, SQLite original history, scoped memory and persistent model profiles, FTS5 and optional E5 retrieval, generation diagnostics, remote TLS/worker bridge, egui and React clients, portable startup; Tauri fallback retained |
-| Application tests | Latest targeted checks: 42 Rust, ten web and four preflight tests passed; the previous two browser and E5 checks remain recorded below. Real Ollama age-recall tests passed on both installed profiles, and a 4B budget/usage smoke passed |
-| Platforms | Local Windows GNU and Edge; v0.2.0 hosted Windows/MSVC and Linux checks passed. Linux native GUI, physical LAN/VPN and Android runtime pending |
+| Last locally implemented milestone | F04-01–F04-06 — workspaces, durable network archive, deployment and recovery |
+| Milestone implementation | v0.4.0 implemented locally; GitHub issues and milestone remain open pending publication approval |
+| Release gate | v0.3.0 Windows/MSVC, Ubuntu and repository-quality CI passed. Hosted v0.4.0 CI and physical acceptance remain pending |
+| Next step | Owner approval for v0.4.0 publication; deploy and validate the NAS only when accessible |
+| Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, revision outbox, generation diagnostics, remote worker bridge, egui and React clients; Tauri fallback retained |
+| Application tests | 46 Rust release tests including PostgreSQL, ten web unit tests, four preflight tests, two Edge browser tests and native UI smoke passed; live archive outage/restart/reconnect and recovery passed |
+| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.4.0 Windows/MSVC and Linux, Linux native GUI, physical LAN/VPN and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), affected Qwen3.5 9B Ollama model (v0.3.0 corrected smoke), multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
 
 ## v0.4.0 — workspaces and network archive (local development)
 
-Milestone [v0.4.0](https://github.com/Xanet2004/xanode/milestone/5) is open. F04-01 ([#34](https://github.com/Xanet2004/xanode/issues/34)): migration 007 adds global memory and read-only workspace grants while preserving the original personal scope. Project/story creation, rename/archive, scoped conversations, memory and diagnostics are exposed to the trusted local owner; paired remote clients remain restricted to personal unless a later explicit device policy is established. The new Windows GNU optimized integration test `workspace_access_and_revocable_grants` passed, including denial before grant, scoped conversation access, read-only sharing and revocation. Full suite and native/web controls are pending subsequent tickets. ADR-027 records the approved network storage decision. Local Docker confirmed PostgreSQL 16.16 and pgvector 1.0.0 on linux/amd64; no physical NAS connection was attempted.
+Milestone [v0.4.0](https://github.com/Xanet2004/xanode/milestone/5) is open. ADR-027 records the owner-approved network storage decision. The local candidate covers all six tickets:
+
+| Ticket | Issue | Implementation and local evidence |
+|---|---|---|
+| F04-01 | [#34](https://github.com/Xanet2004/xanode/issues/34) | Migration 007, isolated global/personal/project/story workspaces, scoped ownership, read-only grants and revocation; server negative fixtures and browser scope switching passed |
+| F04-02 | [#35](https://github.com/Xanet2004/xanode/issues/35) | Migration 008, durable outbox, stable archive owner/key, revisions, digest verification, original-history retention and optional verified-cache eviction; restart and lost-acknowledgement fixtures passed |
+| F04-03 | [#36](https://github.com/Xanet2004/xanode/issues/36) | TLS PostgreSQL/pgvector, least-privilege scoped records, bounded synchronization and retry, verified remote vector search, conflicts and tombstones; live database integration passed |
+| F04-04 | [#37](https://github.com/Xanet2004/xanode/issues/37) | Pinned Container Manager Compose project, TLS/SCRAM, schema, restricted application role, health check, backup/restore and Windows/Arch validation scripts; local container and restored database verified |
+| F04-05 | [#38](https://github.com/Xanet2004/xanode/issues/38) | Live isolated Core, PostgreSQL outage, offline write and chat, Core restart, reconnection, verified updated payload, deletion, clean SQLite snapshot recovery and PostgreSQL backup restoration passed |
+| F04-06 | [#39](https://github.com/Xanet2004/xanode/issues/39) | egui and React workspace selection, management, grant controls and archive status; Windows native UI and Edge smoke passed; portable Windows GNU package with deployment files and checksum verified |
+
+The Core is authoritative for local writes and grants. PostgreSQL replicates the current scoped revision and memory provenance, using conditional writes and verified readback to acknowledge transfers. Each Core archive identity has a single writer; conflicting remote state remains flagged for explicit recovery. Remote history lookup validates the current local revision and digest. Automatic eviction can remove verified remote-derived cache entries only and defaults to disabled; original local conversation and memory records are retained. The encrypted private vault and separate device-specific workspace access remain unavailable. Local retrieval and offline chat remain functional. No models or inference run on the NAS. See [the deployment and manual acceptance guide](synology-storage.md) and [API contract](06-contratos-api.md).
+
+Local verification: 46 release Rust tests passed (23 Core, five native, 18 server) under Windows GNU with `XANODE_TEST_ARCHIVE_CONFIG` pointing to an isolated loopback TLS PostgreSQL 16.16/pgvector 1.0.0 container on linux/amd64. The actual database test included lost acknowledgements, normalized synthetic vectors, RLS scope denial, conflicting revisions and tombstones. An additional live scenario stopped the database during Core operation, edited a memory and chatted offline, restarted Core, then restored PostgreSQL and verified queued updates and deletion. The SQLite snapshot CLI produced and verified an independent snapshot; PostgreSQL dump checksum and restoration into a new database passed. Strict Rust Clippy, release native/Core/worker builds, web typecheck, lint, ten unit and four preflight tests, production build, two Edge/real Core smoke tests, native UI automation including workspace creation, actionlint, Gitleaks source and history scans and `git diff --check` passed. No existing user database was accessed or migrated for validation. The Windows GNU portable package was extracted and its SHA-256 verified.
+
+New direct archive dependencies are `tokio-postgres` 0.7.19 and `postgres-native-tls` 0.5.3 (MIT/Apache-2.0); the existing `native-tls` stack is used. `pnpm audit --audit-level high` reported no known vulnerabilities. Physical DS925+ deployment, DSM firewall and TLS, real LAN/OpenVPN access, production-data migration, Arch validation script execution, Linux GUI, Android, actual Strata 35B and prior manual acceptance remain pending. The v0.4.0 hosted Windows/MSVC and Linux CI gates remain pending publication approval; the unchanged Tauri fallback version was updated but its v0.4.0 native build is not included in the targeted local release checks. No v0.4.0 push or release is authorized.
 
 ## v0.3.0 — selective memory and history
 

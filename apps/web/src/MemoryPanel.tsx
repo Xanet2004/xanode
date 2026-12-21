@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, type ServerConnection } from './chat';
 
 interface Source { kind: string; conversation_id: string | null; message_id: string | null }
-interface Memory { id: string; text: string; state: 'candidate' | 'active' | 'disabled'; pinned: boolean; version: number; sources: Source[] }
+interface Memory { id: string; text: string; state: 'candidate' | 'active' | 'disabled'; pinned: boolean; version: number; sources: Source[]; scope_id?: string }
 interface Catalog { enabled: boolean; semantic_configured: boolean; items: Memory[] }
 
 export default function MemoryPanel({ online, connection }: { online: boolean; connection: ServerConnection }) {
@@ -13,6 +13,7 @@ export default function MemoryPanel({ online, connection }: { online: boolean; c
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const request = <T,>(path: string, method = 'GET', body?: unknown) => api<T>(path, method, body, undefined, connection);
+  const scope=connection.workspace==='global'?'global-user':!connection.workspace||connection.workspace==='personal'?'personal-assistant':connection.workspace;
   async function load() { setCatalog(await request<Catalog>('/memory')); }
   async function action(job: () => Promise<void>) {
     setBusy(true); setMessage('');
@@ -45,12 +46,12 @@ export default function MemoryPanel({ online, connection }: { online: boolean; c
       <small>{item.state} · revision {item.version}{item.pinned ? ' · pinned' : ''}</small>
       <small>{item.id}</small>
       {item.sources.map((source, index) => <small key={index} className="memory-source">{source.kind === 'manual' ? 'Manually entered' : `Conversation ${source.conversation_id}, message ${source.message_id}`}</small>)}
-      <div className="chat-toolbar">
+      {item.scope_id && item.scope_id!==scope ? <small>Shared memory · read-only</small> : <div className="chat-toolbar">
         <button disabled={!online || busy} onClick={() => setEditing(item)}>Edit</button>
         <button disabled={!online || busy} onClick={() => void action(() => update(item, { state: item.state === 'active' ? 'disabled' : 'active' }))}>{item.state === 'candidate' ? 'Approve' : item.state === 'active' ? 'Disable' : 'Enable'}</button>
         <button disabled={!online || busy} onClick={() => void action(() => update(item, { pinned: !item.pinned }))}>{item.pinned ? 'Unpin' : 'Pin'}</button>
         <button disabled={!online || busy} onClick={() => { if (window.confirm('Delete this memory and its revisions? Original conversation history is retained.')) void action(async () => { await request(`/memory/${item.id}`, 'DELETE'); await load(); }); }}>Delete memory</button>
-      </div>
+      </div>}
     </article>)}
   </details>;
 }

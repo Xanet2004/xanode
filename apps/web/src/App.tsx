@@ -4,6 +4,7 @@ import { localServer, serverOrigin, type ServerConnection } from './chat';
 import { copy } from './messages';
 import ChatPanel from './ChatPanel';
 import MemoryPanel from './MemoryPanel';
+import WorkspacePanel from './WorkspacePanel';
 
 type Connection = { state: 'checking' | 'offline' } | { state: 'online'; health: Health };
 
@@ -77,6 +78,7 @@ export default function App() {
         </dl>
         <button type="button" onClick={() => setRefresh((value) => value + 1)}>{copy.refresh}</button>
       </section>
+      {server.origin.startsWith('http://127.0.0.1:') || server.origin.startsWith('http://localhost:') ? <WorkspacePanel key={`workspace-${server.origin}`} online={connection.state === 'online'} connection={server} select={id => { setServer(previous => ({...previous, workspace:id})); setServerRevision(value => value + 1); }} /> : null}
       <ChatPanel key={`chat-${serverRevision}`} online={connection.state === 'online'} connection={server} />
       <MemoryPanel key={`memory-${serverRevision}`} online={connection.state === 'online'} connection={server} />
     </main>

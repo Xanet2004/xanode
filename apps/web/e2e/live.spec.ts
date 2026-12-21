@@ -1,15 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { healthEndpoint } from '../src/health';
 import fixture from '../../../tests/fixtures/health.json' with { type: 'json' };
 
 const binary = process.env.XANODE_SERVER_BIN;
-const config = fileURLToPath(new URL('../../../tests/fixtures/health-server.toml', import.meta.url));
+const port = Number(process.env.XANODE_E2E_CORE_PORT || 3210);
+const origin = `http://127.0.0.1:${port}`;
+const healthEndpoint = origin + '/v1/health';
 
 async function stopServer(server: ChildProcess) {
   if (!server.pid || server.exitCode !== null || server.signalCode !== null) return;
@@ -22,9 +22,12 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
   test.setTimeout(60_000);
   test.skip(!binary, 'Set XANODE_SERVER_BIN to the built server executable for the live smoke test.');
   if (!binary) return;
+  const data = await mkdtemp(join(tmpdir(), 'xanode-e2e-'));
+  const config = join(data, 'core.toml');
+  await writeFile(config, `bind = "127.0.0.1:${port}"\n`);
+  await page.addInitScript(value => localStorage.setItem('xanode.server', value), origin);
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Offline', { timeout: 8000 });
-  const data = await mkdtemp(join(tmpdir(), 'xanode-e2e-'));
   const start = () => spawn(binary, [], {
     env: { ...process.env, XANODE_CONFIG: config, XANODE_DATA_DIR: data },
     stdio: 'ignore',
@@ -85,6 +88,32 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await page.getByRole('textbox', { name: 'Search memories' }).fill('bicycle');
     await page.getByRole('button', { name: 'Search memories', exact: true }).click();
     await expect(page.getByText('Synthetic memory: bicycle is green', { exact: true })).toBeVisible();
+    const workspace = page.getByRole('region', {name:'Workspaces'});
+    await workspace.getByRole('button',{name:'Load workspaces'}).click();
+    await workspace.getByRole('textbox',{name:'Title',exact:true}).fill('Synthetic web project');
+    await workspace.getByRole('button',{name:'Create workspace'}).click();
+    await workspace.getByRole('combobox',{name:'Active workspace'}).selectOption({label:'Synthetic web project (project)'});
+    await expect(workspace.getByText('Workspace: Synthetic web project')).toBeVisible();
+    await expect(page.getByRole('button',{name:'First synthetic conversation',exact:true})).toHaveCount(0);
+    await page.getByText('Memories',{exact:true}).click();
+    await page.getByRole('textbox',{name:'New memory'}).fill('Synthetic project plum');
+    await page.getByRole('button',{name:'Save memory'}).click();
+    await expect(page.getByText('Synthetic project plum',{exact:true})).toBeVisible();
+    await workspace.getByRole('combobox',{name:'Active workspace'}).selectOption({label:'Personal (personal)'});
+    await expect(page.getByRole('button',{name:'First synthetic conversation',exact:true})).toBeVisible();
+    await page.getByText('Memories',{exact:true}).click();
+    await page.getByRole('textbox',{name:'Search memories'}).fill('plum');
+    await page.getByRole('button',{name:'Search memories',exact:true}).click();
+    await expect(page.getByText('Synthetic project plum',{exact:true})).toHaveCount(0);
+    await workspace.getByRole('checkbox',{name:'Synthetic web project'}).click();
+    await expect(workspace.getByRole('checkbox',{name:'Synthetic web project'})).toBeChecked();
+    await page.getByRole('button',{name:'Search memories',exact:true}).click();
+    await expect(page.getByText('Synthetic project plum',{exact:true})).toBeVisible();
+    await expect(page.getByText('Shared memory · read-only',{exact:true})).toBeVisible();
+    await workspace.getByRole('checkbox',{name:'Synthetic web project'}).click();
+    await expect(workspace.getByRole('checkbox',{name:'Synthetic web project'})).not.toBeChecked();
+    await page.getByRole('button',{name:'Search memories',exact:true}).click();
+    await expect(page.getByText('Synthetic project plum',{exact:true})).toHaveCount(0);
   } finally {
     await stopServer(server);
     await rm(data, { recursive: true, force: true });

@@ -80,6 +80,24 @@ The existing turn response adds `phase`: `waiting_provider`, `processing`, `reas
 
 Turn snapshots, terminal responses and assistant history messages may include `usage` with nullable `prompt_tokens`, `output_tokens`, `reasoning_tokens` and `response_tokens`. The output total includes reasoning when reported by the provider; the response count is derived only from a reported valid reasoning split. Previous records and providers without usage omit the object. Model capabilities expose effective `context_tokens` and optional `max_output_tokens`. Current worker jobs include the effective context budget and an optional usage-reporting flag; legacy workers remain compatible.
 
+### v0.4.0 workspace and network archive contract
+
+Local chat, memory, turn and SSE requests accept `X-Xanode-Workspace` with an active workspace ID. Omitting the header preserves the personal assistant scope. The Core checks resource ownership on every scoped operation; paired HTTPS devices remain bound to the personal workspace. Explicit grants permit read-only memory retrieval from active target scopes, including in provider context. No grant permits writing to the target or accessing its conversation history. Revoking a grant prevents subsequent retrieval. The encrypted private vault remains unavailable.
+
+The following management and archive routes are available only via the trusted local owner boundary. Archive retrieval requires the current workspace and a locally verified revision; tombstones and conflicting revisions are excluded.
+
+| Route | Request / response |
+|---|---|
+| GET /v1/workspaces | Workspace IDs, kinds, titles and archive flags |
+| POST /v1/workspaces | `{kind,title}` creates a project or story scope |
+| POST /v1/workspaces/{id} | `{title,archived}` renames or archives/restores a workspace |
+| GET /v1/workspaces/{id}/grants | Explicit target workspace IDs |
+| POST /v1/workspaces/{id}/grants | `{target_id,enabled}` changes read-only memory access |
+| GET /v1/storage/status | Archive configuration flag and outbox pending, conflict, verified and cached counts |
+| GET /v1/storage/archive/{kind}/{id} | Verified remote payload; 404 if absent or no longer verified, 503 if unavailable |
+
+See [network archive setup and ownership](synology-storage.md) for synchronization and recovery.
+
 | Método/ruta | Alcance | Fase |
 |---|---|---|
 | GET /v1/health | estado mínimo sin secretos; detalles admin | 0.0 |

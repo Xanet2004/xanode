@@ -21,7 +21,11 @@ try {
     $launcher = if ($windows) { 'launch-xanode.cmd' } else { 'launch-xanode.sh' }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $launcher) -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repo 'docs/installation.md') -Destination (Join-Path $stage 'INSTALL.md')
-    foreach ($document in @('remote-development.md','memory-development.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
+    Copy-Item -LiteralPath (Join-Path $repo 'config.example.toml') -Destination $stage
+    foreach ($document in @('remote-development.md','memory-development.md','synology-storage.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
+    $deployment = Join-Path $stage 'synology'
+    New-Item -ItemType Directory -Path $deployment | Out-Null
+    foreach ($file in @('compose.yaml','.env.example','start.sh','init.sh','001-schema.sql','backup.sh','restore.sh','validate.ps1','validate.sh')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'deploy/synology') $file) -Destination $deployment }
     $optionalScripts = Join-Path $stage 'scripts'
     New-Item -ItemType Directory -Path $optionalScripts | Out-Null
     foreach ($file in @('e5-embed.py','requirements-memory.txt','register-core-task.ps1','xanode-core.service.example')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $optionalScripts }

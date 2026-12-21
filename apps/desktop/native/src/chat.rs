@@ -19,6 +19,7 @@ const LOCAL: &str = "http://127.0.0.1:3210";
 struct Client {
     origin: String,
     token: String,
+    workspace: String,
 }
 fn server_origin(input: &str) -> Result<String> {
     let url = url::Url::parse(input.trim()).map_err(|_| "Invalid server origin.")?;
@@ -174,9 +175,18 @@ fn api<T: DeserializeOwned>(
         "POST" => agent
             .post(&url)
             .header("Authorization", &auth)
+            .header("X-Xanode-Workspace", &client.workspace)
             .send_json(body.unwrap_or_else(|| json!({}))),
-        "DELETE" => agent.delete(&url).header("Authorization", &auth).call(),
-        _ => agent.get(&url).header("Authorization", &auth).call(),
+        "DELETE" => agent
+            .delete(&url)
+            .header("Authorization", &auth)
+            .header("X-Xanode-Workspace", &client.workspace)
+            .call(),
+        _ => agent
+            .get(&url)
+            .header("Authorization", &auth)
+            .header("X-Xanode-Workspace", &client.workspace)
+            .call(),
     }
     .map_err(|_| "The Core is unavailable.".to_owned())?;
     let mut response = response;
@@ -217,6 +227,15 @@ enum Update {
     Memory(MemoryCatalog),
     Settings(ProviderSettings, String),
     Diagnostic(String, Option<Value>),
+    Workspaces(Vec<Workspace>, Vec<String>, Value),
+}
+
+#[derive(Clone, Deserialize)]
+struct Workspace {
+    id: String,
+    kind: String,
+    title: String,
+    archived: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -250,6 +269,8 @@ struct MemoryItem {
     pinned: bool,
     version: i64,
     sources: Vec<Value>,
+    #[serde(default)]
+    scope_id: String,
 }
 #[derive(Deserialize)]
 struct MemoryCatalog {
@@ -298,6 +319,12 @@ pub struct ChatApp {
     settings: Option<ProviderSettings>,
     settings_profile: String,
     settings_notice: String,
+    workspace_open: bool,
+    workspaces: Vec<Workspace>,
+    workspace_grants: Vec<String>,
+    workspace_title: String,
+    workspace_kind: String,
+    storage_status: Value,
 }
 
 impl ChatApp {
@@ -320,7 +347,13 @@ impl ChatApp {
         self.client = Client {
             origin: origin.clone(),
             token: self.token.trim().into(),
+            workspace: "personal".into(),
         };
+        self.workspaces.clear();
+        self.workspace_grants.clear();
+        self.workspace_open = false;
+        self.workspace_title.clear();
+        self.storage_status = Value::Null;
         self.online = false;
         self.conversations.clear();
         self.models.clear();
@@ -365,6 +398,7 @@ impl ChatApp {
             client: Client {
                 origin: origin.clone(),
                 token: String::new(),
+                workspace: "personal".into(),
             },
             address: origin,
             token: String::new(),
@@ -394,6 +428,12 @@ impl ChatApp {
             settings: None,
             settings_profile: String::new(),
             settings_notice: String::new(),
+            workspace_open: false,
+            workspaces: Vec::new(),
+            workspace_grants: Vec::new(),
+            workspace_title: String::new(),
+            workspace_kind: "project".into(),
+            storage_status: Value::Null,
         }
     }
     fn spawn(
@@ -417,6 +457,201 @@ impl ChatApp {
                 client.api("GET", "/models", None)?,
             ))
         });
+    }
+    fn load_workspaces(&self, ctx: &egui::Context) {
+        self.spawn(ctx, |client| {
+            Ok(Update::Workspaces(
+                client.api("GET", "/workspaces", None)?,
+                client.api(
+                    "GET",
+                    &format!("/workspaces/{}/grants", client.workspace),
+                    None,
+                )?,
+                client.api("GET", "/storage/status", None)?,
+            ))
+        });
+    }
+    fn update_workspace(&self, ctx: &egui::Context, id: String, title: String, archived: bool) {
+        self.spawn(ctx, move |client| {
+            client.api::<Value>(
+                "POST",
+                &format!("/workspaces/{id}"),
+                Some(json!({"title":title,"archived":archived})),
+            )?;
+            let current = if archived && client.workspace == id {
+                "personal"
+            } else {
+                &client.workspace
+            };
+            Ok(Update::Workspaces(
+                client.api("GET", "/workspaces", None)?,
+                client.api("GET", &format!("/workspaces/{current}/grants"), None)?,
+                client.api("GET", "/storage/status", None)?,
+            ))
+        });
+    }
+    fn switch_workspace(&mut self, ctx: &egui::Context, id: String) {
+        if self.client.workspace == id {
+            return;
+        }
+        self.stop_stream();
+        let (sender, receiver) = mpsc::channel();
+        self.sender = sender;
+        self.receiver = receiver;
+        self.client.workspace = id;
+        self.conversations.clear();
+        self.selected.clear();
+        self.messages.clear();
+        self.live = None;
+        self.before = None;
+        self.draft.clear();
+        self.title.clear();
+        self.pending_request = None;
+        self.delete_pending = false;
+        self.error.clear();
+        self.memory = MemoryPanel::default();
+        self.diagnostics.clear();
+        self.diagnostics_expanded.clear();
+        self.workspace_grants.clear();
+        self.catalog(ctx);
+        self.load_workspaces(ctx);
+    }
+    fn render_workspaces(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let enabled = self.online && !self.busy && self.partial().is_none();
+        if ui
+            .add_enabled(enabled, egui::Button::new("Load workspaces"))
+            .clicked()
+        {
+            self.load_workspaces(ctx);
+        }
+        let mut selected = self.client.workspace.clone();
+        egui::ComboBox::from_id_salt("workspace-selector")
+            .selected_text(
+                self.workspaces
+                    .iter()
+                    .find(|w| w.id == selected)
+                    .map(|w| w.title.as_str())
+                    .unwrap_or("Personal"),
+            )
+            .show_ui(ui, |ui| {
+                for workspace in &self.workspaces {
+                    if !workspace.archived {
+                        ui.add_enabled_ui(enabled, |ui| {
+                            ui.selectable_value(
+                                &mut selected,
+                                workspace.id.clone(),
+                                format!("{} ({})", workspace.title, workspace.kind),
+                            );
+                        });
+                    }
+                }
+            });
+        if selected != self.client.workspace {
+            self.switch_workspace(ctx, selected);
+        }
+        ui.separator();
+        let label = ui.label("Workspace title").id;
+        ui.add(egui::TextEdit::singleline(&mut self.workspace_title))
+            .labelled_by(label);
+        egui::ComboBox::from_id_salt("workspace-kind")
+            .selected_text(&self.workspace_kind)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.workspace_kind, "project".into(), "Project");
+                ui.selectable_value(&mut self.workspace_kind, "story".into(), "Story");
+            });
+        if ui
+            .add_enabled(
+                enabled && !self.workspace_title.trim().is_empty(),
+                egui::Button::new("Create workspace"),
+            )
+            .clicked()
+        {
+            let body = json!({"title":self.workspace_title,"kind":self.workspace_kind});
+            self.workspace_title.clear();
+            self.spawn(ctx, move |client| {
+                client.api::<Value>("POST", "/workspaces", Some(body))?;
+                Ok(Update::Workspaces(
+                    client.api("GET", "/workspaces", None)?,
+                    client.api(
+                        "GET",
+                        &format!("/workspaces/{}/grants", client.workspace),
+                        None,
+                    )?,
+                    client.api("GET", "/storage/status", None)?,
+                ))
+            });
+        }
+        if ui
+            .add_enabled(
+                enabled && !self.workspace_title.trim().is_empty(),
+                egui::Button::new("Rename workspace"),
+            )
+            .clicked()
+        {
+            self.update_workspace(
+                ctx,
+                self.client.workspace.clone(),
+                self.workspace_title.clone(),
+                false,
+            );
+            self.workspace_title.clear();
+        }
+        if let Some(current) = self.workspaces.iter().find(|w| {
+            w.id == self.client.workspace && matches!(w.kind.as_str(), "project" | "story")
+        }) && ui
+            .add_enabled(enabled, egui::Button::new("Archive workspace"))
+            .clicked()
+        {
+            self.update_workspace(ctx, current.id.clone(), current.title.clone(), true);
+        }
+        for workspace in &self.workspaces {
+            if workspace.archived
+                && ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(format!("Restore {}", workspace.title)),
+                    )
+                    .clicked()
+            {
+                self.update_workspace(ctx, workspace.id.clone(), workspace.title.clone(), false);
+            }
+        }
+        ui.separator();
+        ui.label("Read access granted to this workspace");
+        for workspace in &self.workspaces {
+            if workspace.id == self.client.workspace || workspace.archived {
+                continue;
+            }
+            let mut granted = self.workspace_grants.contains(&workspace.id);
+            if ui
+                .add_enabled(enabled, egui::Checkbox::new(&mut granted, &workspace.title))
+                .changed()
+            {
+                let target = workspace.id.clone();
+                self.spawn(ctx, move |client| {
+                    client.api::<Value>(
+                        "POST",
+                        &format!("/workspaces/{}/grants", client.workspace),
+                        Some(json!({"target_id":target,"enabled":granted})),
+                    )?;
+                    Ok(Update::Workspaces(
+                        client.api("GET", "/workspaces", None)?,
+                        client.api(
+                            "GET",
+                            &format!("/workspaces/{}/grants", client.workspace),
+                            None,
+                        )?,
+                        client.api("GET", "/storage/status", None)?,
+                    ))
+                });
+            }
+        }
+        ui.label(format!(
+            "Archive configured: {} | Pending: {} | Conflicts: {}",
+            self.storage_status["configured"],
+            self.storage_status["outbox"]["pending"],
+            self.storage_status["outbox"]["conflicts"]
+        ));
     }
     fn history(&self, ctx: &egui::Context, id: String, older: Option<i64>) {
         if id.is_empty() {
@@ -468,6 +703,7 @@ impl ChatApp {
                 let mut response = agent(true)
                     .get(format!("{}/v1/turns/{id}/stream", client.origin))
                     .header("Authorization", client.authorization())
+                    .header("X-Xanode-Workspace", &client.workspace)
                     .call()
                     .map_err(|_| "Stream connection lost.".to_owned())?;
                 if !response.status().is_success() {
@@ -570,6 +806,18 @@ impl ChatApp {
     fn updates(&mut self, ctx: &egui::Context) {
         while let Ok(update) = self.receiver.try_recv() {
             match update {
+                Update::Workspaces(items, grants, status) => {
+                    self.workspaces = items;
+                    self.workspace_grants = grants;
+                    self.storage_status = status;
+                    if self
+                        .workspaces
+                        .iter()
+                        .any(|w| w.id == self.client.workspace && w.archived)
+                    {
+                        self.switch_workspace(ctx, "personal".into());
+                    }
+                }
                 Update::Diagnostic(id, value) => {
                     self.diagnostics.insert(id, value);
                 }
@@ -808,6 +1056,8 @@ impl ChatApp {
         egui::ScrollArea::vertical().id_salt("memory-results").max_height(240.).show(ui,|ui|{
             for item in items {ui.separator();ui.label(&item.text);ui.label(format!("{} · revision {}{}",item.state,item.version,if item.pinned{" · pinned"}else{""}));ui.small(&item.id);
                 for source in &item.sources{if source["kind"]=="message"{ui.small(format!("Message {}",source["message_id"].as_str().unwrap_or("unknown")));}else{ui.small("Manually entered");}}
+                let own=match self.client.workspace.as_str(){"personal"=>"personal-assistant","global"=>"global-user",id=>id};
+                if !item.scope_id.is_empty()&&item.scope_id!=own{ui.small("Shared memory · read-only");continue;}
                 ui.horizontal_wrapped(|ui|{
                     if ui.add_enabled(enabled,egui::Button::new("Edit")).clicked(){self.memory.editing=Some(item.clone());}
                     if ui.add_enabled(enabled,egui::Button::new(if item.state=="candidate"{"Approve"}else if item.state=="active"{"Disable"}else{"Enable"})).clicked(){let state=if item.state=="active"{"disabled"}else{"active"};self.memory_action(ctx,"POST",format!("/memory/{}",item.id),Some(json!({"text":item.text,"state":state,"pinned":item.pinned,"version":item.version})));}
@@ -1060,6 +1310,24 @@ impl eframe::App for ChatApp {
                 if ui.button("Memories").clicked() {
                     self.memory.open = !self.memory.open;
                 }
+                if self.client.origin.starts_with("http://127.0.0.1:")
+                    || self.client.origin.starts_with("http://localhost:")
+                {
+                    if ui.button("Workspaces").clicked() {
+                        self.workspace_open = !self.workspace_open;
+                        if self.workspace_open {
+                            self.load_workspaces(&ctx);
+                        }
+                    }
+                    ui.label(format!(
+                        "Workspace: {}",
+                        self.workspaces
+                            .iter()
+                            .find(|w| w.id == self.client.workspace)
+                            .map(|w| w.title.as_str())
+                            .unwrap_or("Personal")
+                    ));
+                }
                 if (self.client.origin.starts_with("http://127.0.0.1:")
                     || self.client.origin.starts_with("http://localhost:"))
                     && ui.button("Model settings").clicked()
@@ -1089,6 +1357,12 @@ impl eframe::App for ChatApp {
                 .vscroll(true)
                 .show(&ctx, |ui| self.render_memory(ui, &ctx));
             self.memory.open = memory_open;
+            let mut workspace_open = self.workspace_open;
+            egui::Window::new("Workspaces")
+                .open(&mut workspace_open)
+                .vscroll(true)
+                .show(&ctx, |ui| self.render_workspaces(ui, &ctx));
+            self.workspace_open = workspace_open;
             let mut settings_open = self.settings_open;
             egui::Window::new("Model settings")
                 .open(&mut settings_open)
