@@ -130,6 +130,25 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await expect(page.getByRole('alert')).toContainText('cannot process images');
     await page.getByRole('button',{name:'View image',exact:true}).click();
     await expect(page.getByAltText('Conversation attachment')).toBeVisible();
+    await page.getByRole('button',{name:'Reanalyze image',exact:true}).click();
+    await expect(page.getByAltText('Draft image')).toBeVisible();
+    await page.getByRole('button',{name:'Remove image',exact:true}).click();
+    await expect(page.getByAltText('Draft image')).toHaveCount(0);
+    const composer=page.getByRole('textbox',{name:'Message',exact:true});
+    const shortcut=page.getByLabel('Send shortcut');
+    for (const [mode,sendKey,newline] of [['enter','Enter','Shift+Enter'],['shift-enter','Shift+Enter','Enter'],['ctrl-enter','Control+Enter','Enter']]) {
+      const responses=page.getByText('This is a deterministic local mock response.',{exact:true});
+      const before=await responses.count();
+      await shortcut.selectOption(mode);
+      await composer.fill(`Synthetic shortcut ${mode}`);
+      await composer.press(newline);
+      await expect(composer).toHaveValue(`Synthetic shortcut ${mode}\n`);
+      await composer.press(sendKey);
+      await expect(page.getByText(`Synthetic shortcut ${mode}`,{exact:true})).toBeVisible();
+      await expect(responses).toHaveCount(before+1);
+      await expect(page.getByRole('button',{name:'Stop',exact:true})).toHaveCount(0,{timeout:10000});
+      await expect(composer).toHaveValue('');
+    }
   } finally {
     await stopServer(server);
     await rm(data, { recursive: true, force: true });

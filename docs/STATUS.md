@@ -18,6 +18,8 @@ Last reviewed: 2026-12-21 · Phase v0.5.0 (vision and attachments), local verifi
 
 ## v0.5.0 — vision and image attachments (local development)
 
+Owner corrective pass: the installed Qwen3.5 9B Abliterated profile reported a configured/effective context of 10,240 with 8,192 output tokens. After the 1,024 image reserve and 64 framing allowance only 960 conservative text-budget units remained, which could exclude the complete mandatory system and current message before inference. Image preprocessing also enlarged small images to the configured upper bound. The correction avoids upscaling, accounts for reported encoder geometry with a configurable reserve, preserves complete mandatory context by bounding the effective generation ceiling, records effective limits alongside actual provider counts, and supports explicit historical reanalysis and configurable send shortcuts. Existing profile settings and original attachments are retained. The provider language-model context metadata reports a 262,144-token architectural maximum; actual runtime allocation needs a separate live observation.
+
 Milestone [v0.5.0](https://github.com/Xanet2004/xanode/milestone/6) remains open pending publication approval.
 
 | Ticket | Issue | Implementation and evidence |

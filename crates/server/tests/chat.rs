@@ -90,7 +90,9 @@ async fn vision_payloads_scope_failure_and_delegate() {
             let last=body["messages"].as_array().unwrap().last().unwrap();
             let data=STANDARD.decode(last["images"][0].as_str().unwrap()).unwrap();
             let image=image::load_from_memory(&data).unwrap();assert_eq!((image.width(),image.height()),(128,64));
-            assert_eq!(body["keep_alive"],0);assert_eq!(body["options"]["num_ctx"],4096);
+            assert_eq!(body["keep_alive"],0);assert_eq!(body["truncate"],false);
+            let context=body["options"]["num_ctx"].as_u64().unwrap();
+            if context==10240 {assert!(body["options"]["num_predict"].as_u64().unwrap()<8192);}else{assert_eq!(context,4096);}
             ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"Synthetic image read\"},\"done\":false}\n{\"done\":true}\n")
         }))
         .route("/v1/models",get(||async{Json(json!({"data":[{"id":"vision","supports_vision":true}]}))}))
@@ -115,8 +117,16 @@ async fn vision_payloads_scope_failure_and_delegate() {
     strata.id = "vision-strata".into();
     strata.kind = Kind::Strata;
     strata.endpoint = format!("{endpoint}/v1");
+    let mut constrained = ollama.clone();
+    constrained.id = "vision-constrained".into();
+    constrained.context_tokens = 10240;
+    constrained.max_output_tokens = 8192;
     let store = Store::memory().unwrap();
-    let chat = Chat::new(store.clone(), vec![Profile::mock(), ollama, strata]).unwrap();
+    let chat = Chat::new(
+        store.clone(),
+        vec![Profile::mock(), ollama, strata, constrained],
+    )
+    .unwrap();
     let app = router_with_chat(chat.clone());
     let text_conversation = create(&app, "mock").await;
     let path = format!("/v1/conversations/{text_conversation}/attachments");
@@ -194,7 +204,7 @@ async fn vision_payloads_scope_failure_and_delegate() {
     let events = stream(&app, &retry).await;
     assert!(events.contains("Synthetic image read"));
     assert!(events.contains("vision-ollama"));
-    for profile in ["vision-ollama", "vision-strata"] {
+    for profile in ["vision-ollama", "vision-strata", "vision-constrained"] {
         let conversation = create(&app, profile).await;
         let item = json_request(
             &app,
@@ -203,7 +213,12 @@ async fn vision_payloads_scope_failure_and_delegate() {
             json!({"mime":"image/png","data":original}),
         )
         .await;
-        let turn=json_request(&app,"POST",&format!("/v1/conversations/{conversation}/turns"),json!({"client_message_id":Uuid::new_v4().to_string(),"profile_id":profile,"text":"Read the image","attachment_ids":[item["id"]]})).await;
+        let text = if profile == "vision-constrained" {
+            "Read the image. ".repeat(32)
+        } else {
+            "Read the image".into()
+        };
+        let turn=json_request(&app,"POST",&format!("/v1/conversations/{conversation}/turns"),json!({"client_message_id":Uuid::new_v4().to_string(),"profile_id":profile,"text":text,"attachment_ids":[item["id"]]})).await;
         let events = stream(&app, turn["id"].as_str().unwrap()).await;
         assert!(events.contains("turn.completed"));
         assert!(!events.contains(&original));
@@ -216,6 +231,25 @@ async fn vision_payloads_scope_failure_and_delegate() {
         .await;
         assert_eq!(page["messages"][0]["attachments"][0]["id"], item["id"]);
         assert_eq!(page["messages"][1]["inference_profile_id"], profile);
+        if profile == "vision-constrained" {
+            assert!(
+                page["messages"][1]["usage"]["effective_output_tokens"]
+                    .as_u64()
+                    .unwrap()
+                    < 8192
+            );
+        }
+        let reused = json_request(
+            &app,
+            "POST",
+            &format!(
+                "/v1/conversations/{conversation}/attachments/{}/reuse",
+                item["id"].as_str().unwrap()
+            ),
+            json!({}),
+        )
+        .await;
+        assert_ne!(reused["id"], item["id"]);
     }
     task.abort();
 }

@@ -85,12 +85,30 @@ pub fn decode(bytes: &[u8]) -> Result<(DynamicImage, &'static str), StoreError> 
 
 pub fn encode_preview(bytes: &[u8], max_dimension: u32) -> Result<String, StoreError> {
     let (image, _) = decode(bytes)?;
-    let scaled = image.thumbnail(max_dimension, max_dimension);
+    let scaled = if image.width().max(image.height()) > max_dimension {
+        image.thumbnail(max_dimension, max_dimension)
+    } else {
+        image
+    };
     let mut buffer = Cursor::new(Vec::new());
     scaled
         .write_to(&mut buffer, ImageFormat::Png)
         .map_err(|_| StoreError::Invalid)?;
     Ok(STANDARD.encode(buffer.into_inner()))
+}
+
+impl Attachment {
+    pub fn token_reserve(&self, dimension: u32, grid: Option<u32>, minimum: usize) -> usize {
+        let Some(grid) = grid.filter(|g| *g > 0) else {
+            return minimum;
+        };
+        let longest = self.width.max(self.height).max(1);
+        let scale = longest.min(dimension);
+        let width = (u64::from(self.width) * u64::from(scale)).div_ceil(u64::from(longest));
+        let height = (u64::from(self.height) * u64::from(scale)).div_ceil(u64::from(longest));
+        let estimated = width.div_ceil(u64::from(grid)) * height.div_ceil(u64::from(grid)) + 64;
+        minimum.max(estimated as usize)
+    }
 }
 
 fn metadata(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
@@ -127,6 +145,16 @@ pub(crate) fn bind_attachments(
 }
 
 impl Store {
+    pub fn reuse_attachment(&self, conversation: &str, id: &str) -> Result<Attachment, StoreError> {
+        let (mime, bytes): (String, Vec<u8>) = {
+            let db = self.db()?;
+            if !crate::store::visible(&db, conversation, self.workspace_id())? {
+                return Err(StoreError::NotFound);
+            }
+            db.query_row("SELECT mime,original FROM attachments WHERE conversation_id=?1 AND id=?2 AND message_id IS NOT NULL",params![conversation,id],|row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or(StoreError::NotFound)?
+        };
+        self.add_attachment(conversation, &mime, bytes)
+    }
     pub fn draft_attachments(&self, conversation: &str) -> Result<Vec<Attachment>, StoreError> {
         let db = self.db()?;
         if !crate::store::visible(&db, conversation, self.workspace_id())? {
@@ -333,6 +361,11 @@ mod tests {
         let preview = STANDARD.decode(encode_preview(&bytes, 8).unwrap()).unwrap();
         let (small, _) = decode(&preview).unwrap();
         assert_eq!((small.width(), small.height()), (8, 4));
+        let full = STANDARD
+            .decode(encode_preview(&bytes, 1024).unwrap())
+            .unwrap();
+        let (original_size, _) = decode(&full).unwrap();
+        assert_eq!((original_size.width(), original_size.height()), (32, 16));
     }
 
     #[test]

@@ -2,7 +2,11 @@ param(
     [Parameter(Mandatory)][string]$ServerBinary,
     [string]$Model = 'qwen3.5:9b',
     [string]$TextModel = 'qwen3:4b-instruct',
-    [ValidateRange(1024,65535)][int]$Port = 43226
+    [ValidateRange(1024,65535)][int]$Port = 43226,
+    [ValidateRange(4096,32768)][int]$ContextTokens=4096,
+    [ValidateRange(128,8192)][int]$OutputTokens=128,
+    [ValidateRange(320,1024)][int]$FixtureSize=320,
+    [switch]$DirectOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($Model -notmatch '^[A-Za-z0-9._:/-]+$' -or $TextModel -notmatch '^[A-Za-z0-9._:/-]+$') { throw 'Invalid fixture model name.' }
@@ -19,7 +23,7 @@ $text = Model-Info $TextModel
 if ($vision.capabilities -notcontains 'vision' -or $text.capabilities -contains 'vision' -or $vision.remote_host -or $text.remote_host) { throw 'Select a local vision model and a local text-only model.' }
 Add-Type -AssemblyName System.Drawing
 function New-Fixture([bool]$Readable) {
-    $bitmap = [System.Drawing.Bitmap]::new(320,160)
+    $bitmap = [System.Drawing.Bitmap]::new($FixtureSize, $(if($FixtureSize -eq 320){160}else{$FixtureSize}))
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $buffer = [IO.MemoryStream]::new()
     $font = [System.Drawing.Font]::new('Arial',40,[System.Drawing.FontStyle]::Bold)
@@ -54,8 +58,8 @@ label = "Vision fixture"
 kind = "ollama"
 model = "$Model"
 endpoint = "$ollama"
-context_tokens = 4096
-max_output_tokens = 128
+context_tokens = $ContextTokens
+max_output_tokens = $OutputTokens
 reasoning = false
 [[profiles]]
 id = "text-fixture"
@@ -85,8 +89,13 @@ function Test-ImageTurn([string]$Profile,[bool]$Readable,[string]$Question) {
     $attachment = Post-Core "/conversations/$($conversation.id)/attachments" @{mime='image/png';data=(New-Fixture $Readable)}
     $turn = Post-Core "/conversations/$($conversation.id)/turns" @{client_message_id=[guid]::NewGuid().ToString();profile_id=$Profile;text=$Question;attachment_ids=@($attachment.id)}
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    $allocated=$null
     do {
         Start-Sleep -Milliseconds 500
+        if ($null -eq $allocated) {
+            $running=(Invoke-RestMethod "$ollama/api/ps" -TimeoutSec 5).models
+            $allocated=($running | Where-Object name -eq $Model | Select-Object -First 1).context_length
+        }
         $turn = Invoke-RestMethod "$origin/v1/turns/$($turn.id)" -TimeoutSec 5
     } while ($turn.status -eq 'partial' -and $clock.Elapsed.TotalSeconds -lt 150)
     if ($turn.status -ne 'committed') { throw "Vision fixture failed: $($turn.error)" }
@@ -94,6 +103,8 @@ function Test-ImageTurn([string]$Profile,[bool]$Readable,[string]$Question) {
     $history = Invoke-RestMethod "$origin/v1/conversations/$($conversation.id)/messages"
     if ($history.messages[0].attachments[0].id -ne $attachment.id) { throw 'Attachment was not persisted.' }
     Write-Host "Profile $Profile response: $($turn.text)"
+    Write-Host ("Usage: "+($turn.usage | ConvertTo-Json -Compress))
+    if ($allocated) {Write-Host "Ollama allocated context: $allocated"}
     return $turn
 }
 try {
@@ -105,9 +116,11 @@ try {
     if (!$ready) { throw 'Isolated Core did not start.' }
     $direct = Test-ImageTurn 'vision-fixture' $true 'What is the rectangle color and what two-character code is printed? Answer with only the color and code.'
     if ($direct.text -notmatch '(?i)\bred\b' -or $direct.text -notmatch '(?i)\bX7\b') { throw 'Direct vision response did not match the synthetic fixture.' }
-    $delegated = Test-ImageTurn 'text-fixture' $false 'Can you reliably read a code in the image? Answer UNKNOWN if no code is legible.'
-    if ($delegated.text -notmatch '(?i)\bUNKNOWN\b') { throw 'Vision delegate did not acknowledge the missing evidence.' }
-    Write-Output 'Real local vision passed: color, text recognition, missing evidence, delegate and attachment persistence.'
+    if (!$DirectOnly) {
+        $delegated = Test-ImageTurn 'text-fixture' $false 'Can you reliably read a code in the image? Answer UNKNOWN if no code is legible.'
+        if ($delegated.text -notmatch '(?i)\bUNKNOWN\b') { throw 'Vision delegate did not acknowledge the missing evidence.' }
+    }
+    Write-Output 'Real local vision passed.'
 } finally {
     if ($null -ne $server -and !$server.HasExited) { $server.Kill(); $server.WaitForExit() }
     $env:XANODE_CONFIG = $oldConfig

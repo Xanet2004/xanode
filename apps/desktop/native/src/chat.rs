@@ -16,6 +16,53 @@ use std::{
 };
 
 const LOCAL: &str = "http://127.0.0.1:3210";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SendShortcut {
+    Enter,
+    ShiftEnter,
+    CtrlEnter,
+}
+impl SendShortcut {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Enter => "Enter",
+            Self::ShiftEnter => "Shift+Enter",
+            Self::CtrlEnter => "Ctrl+Enter",
+        }
+    }
+    fn load() -> Self {
+        match server_path()
+            .and_then(|p| {
+                std::fs::read_to_string(p.with_file_name("desktop-send-shortcut.txt")).ok()
+            })
+            .as_deref()
+        {
+            Some("Enter") => Self::Enter,
+            Some("Shift+Enter") => Self::ShiftEnter,
+            _ => Self::CtrlEnter,
+        }
+    }
+    fn save(self) {
+        if let Some(path) = server_path() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(
+                path.with_file_name("desktop-send-shortcut.txt"),
+                self.label(),
+            );
+        }
+    }
+    fn matches(self, modifiers: egui::Modifiers) -> bool {
+        !modifiers.alt
+            && !modifiers.mac_cmd
+            && match self {
+                Self::Enter => !modifiers.shift && !modifiers.ctrl,
+                Self::ShiftEnter => modifiers.shift && !modifiers.ctrl,
+                Self::CtrlEnter => modifiers.ctrl && !modifiers.shift,
+            }
+    }
+}
 #[derive(Clone)]
 struct Client {
     origin: String,
@@ -62,6 +109,14 @@ pub(crate) fn configured_origin() -> String {
 #[cfg(test)]
 mod connection_tests {
     use super::*;
+    #[test]
+    fn send_shortcut_matches_only_selected_modifiers() {
+        assert!(SendShortcut::Enter.matches(egui::Modifiers::NONE));
+        assert!(!SendShortcut::Enter.matches(egui::Modifiers::SHIFT));
+        assert!(SendShortcut::ShiftEnter.matches(egui::Modifiers::SHIFT));
+        assert!(SendShortcut::CtrlEnter.matches(egui::Modifiers::CTRL));
+        assert!(!SendShortcut::CtrlEnter.matches(egui::Modifiers::ALT));
+    }
     #[test]
     fn clipboard_image_is_encoded_as_synthetic_png() {
         let image = egui::ColorImage::filled([32, 16], egui::Color32::RED);
@@ -419,6 +474,7 @@ pub struct ChatApp {
     profile: String,
     title: String,
     draft: String,
+    send_shortcut: SendShortcut,
     messages: Vec<Message>,
     draft_images: Vec<(ImageAttachment, egui::TextureHandle)>,
     images_ready: bool,
@@ -534,6 +590,7 @@ impl ChatApp {
             profile: String::new(),
             title: String::new(),
             draft: String::new(),
+            send_shortcut: SendShortcut::load(),
             messages: Vec::new(),
             draft_images: Vec::new(),
             images_ready: false,
@@ -1740,6 +1797,7 @@ impl eframe::App for ChatApp {
             });
             let mut diagnostic_request = None;
             let mut preview_request = None;
+            let mut reuse_request = None;
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .id_salt("messages")
@@ -1784,6 +1842,18 @@ impl eframe::App for ChatApp {
                                     if ui.button("View image").clicked() {
                                         preview_request = Some(attachment.id.clone());
                                     }
+                                    if ui
+                                        .add_enabled(
+                                            self.online
+                                                && !self.busy
+                                                && partial.is_none()
+                                                && self.images_ready,
+                                            egui::Button::new("Reanalyze image"),
+                                        )
+                                        .clicked()
+                                    {
+                                        reuse_request = Some(attachment.id.clone());
+                                    }
                                 });
                                 if let Some((id, texture)) = &self.history_preview
                                     && id == &attachment.id
@@ -1803,6 +1873,9 @@ impl eframe::App for ChatApp {
                                 .or(message.usage.as_ref())
                             {
                                 let counts = [
+                                    ("Context limit", "effective_context_tokens"),
+                                    ("Output limit", "effective_output_tokens"),
+                                    ("Image reserve", "reserved_image_tokens"),
                                     ("Prompt", "prompt_tokens"),
                                     ("Output total", "output_tokens"),
                                     ("Reasoning", "reasoning_tokens"),
@@ -1888,6 +1961,19 @@ impl eframe::App for ChatApp {
                     Ok(Update::Preview(conversation, id, color))
                 });
             }
+            if let Some(id) = reuse_request {
+                self.busy = true;
+                self.images_ready = false;
+                let conversation = self.selected.clone();
+                self.spawn(&ctx, move |client| {
+                    client.api::<Value>(
+                        "POST",
+                        &format!("/conversations/{conversation}/attachments/{id}/reuse"),
+                        Some(json!({})),
+                    )?;
+                    fetch_drafts(&client, &conversation)
+                });
+            }
             if partial.is_none()
                 && let Some(last) = self.messages.last()
                 && matches!(last.status.as_str(), "failed" | "cancelled")
@@ -1958,6 +2044,21 @@ impl eframe::App for ChatApp {
                 self.remove_image(&ctx, id);
             }
             let message_label = ui.label("Message").id;
+            let old_shortcut = self.send_shortcut;
+            egui::ComboBox::from_id_salt("send-shortcut")
+                .selected_text(self.send_shortcut.label())
+                .show_ui(ui, |ui| {
+                    for shortcut in [
+                        SendShortcut::Enter,
+                        SendShortcut::ShiftEnter,
+                        SendShortcut::CtrlEnter,
+                    ] {
+                        ui.selectable_value(&mut self.send_shortcut, shortcut, shortcut.label());
+                    }
+                });
+            if old_shortcut != self.send_shortcut {
+                self.send_shortcut.save();
+            }
             ui.horizontal(|ui| {
                 let enabled = self.online
                     && !self.busy
@@ -1966,10 +2067,38 @@ impl eframe::App for ChatApp {
                         .models
                         .iter()
                         .any(|m| m.id == self.profile && m.capabilities.available);
+                let editor_id = ui.make_persistent_id("message-composer");
+                let mut send_key = false;
+                if ui.memory(|m| m.has_focus(editor_id)) {
+                    ctx.input_mut(|input| {
+                        if !input
+                            .events
+                            .iter()
+                            .any(|e| matches!(e, egui::Event::Ime(_)))
+                        {
+                            input.events.retain(|e| {
+                                if let egui::Event::Key {
+                                    key: egui::Key::Enter,
+                                    pressed: true,
+                                    modifiers,
+                                    ..
+                                } = e
+                                    && self.send_shortcut.matches(*modifiers)
+                                {
+                                    send_key = true;
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                        }
+                    });
+                }
                 let editor = ui
                     .add_sized(
                         [(ui.available_width() - 90.).max(70.), 50.],
                         egui::TextEdit::multiline(&mut self.draft)
+                            .id(editor_id)
                             .hint_text("Message Xanode")
                             .char_limit(16000),
                     )
@@ -1989,6 +2118,10 @@ impl eframe::App for ChatApp {
                         egui::Button::new("Send"),
                     )
                     .clicked()
+                    || (send_key
+                        && enabled
+                        && self.images_ready
+                        && (!self.draft.trim().is_empty() || !self.draft_images.is_empty()))
                 {
                     self.send(&ctx, None);
                 }

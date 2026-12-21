@@ -106,6 +106,7 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F05-03] Pipeline resize/encode y presupuesto de VRAM/contexto, UI adjuntar/cancelar/estado; referencias de imagen por ID, no repetir base64 en eventos ni en prompts innecesarios.
 - [F05-04] Evaluar imágenes sintéticas (objeto/texto sencillo, ambigüedad, imagen borrosa), respuesta con incertidumbre, prueba de acceso cruzado, captura de desktop queda opcional y con permiso.
 - [F05-05] Probar en hardware objetivo o documentar incompatibilidad/fallback. No bajar otro modelo sin decisión.
+- [F05-06] Correct multimodal context and generation budgets, preserve original dimensions below the configured maximum, distinguish context and output exhaustion, allow explicitly requested historical image reanalysis, and configure send shortcuts. Verify with a locally installed model and Windows/Linux CI before publication.
 
 **Salida:** al menos un perfil compatible interpreta fixture de forma comprobable y puede rechazar capacidades ausentes; archivos grandes o falsos se bloquean; metadata y storage protegidos. No ComfyUI aún.
 

@@ -18,6 +18,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   const [profile, setProfile] = useState('');
   const [title, setTitle] = useState('');
   const [draft, setDraft] = useState('');
+  const [sendShortcut,setSendShortcut]=useState(()=>{try{const value=localStorage.getItem('xanode.sendShortcut');return ['enter','shift-enter','ctrl-enter'].includes(value??'')?value!:'ctrl-enter';}catch{return 'ctrl-enter';}});
   const [images,setImages]=useState<DraftImage[]>([]);
   const [imagesReady,setImagesReady]=useState(false);
   const [historyImage,setHistoryImage]=useState<{id:string;data:string}|null>(null);
@@ -80,6 +81,10 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   }
   async function viewImage(id:string){
     const conversation=selected;try{const {data}=await api<{data:string}>(`/conversations/${conversation}/attachments/${id}`);if(current.current===conversation)setHistoryImage({id,data});}catch(e){report(e);}
+  }
+  async function reuseImage(id:string){
+    const conversation=selected;setBusy(true);setImagesReady(false);setError('');
+    try {await api(`/conversations/${conversation}/attachments/${id}/reuse`,'POST',{});await drafts(conversation);}catch(e){report(e);}finally{setBusy(false);}
   }
 
   useEffect(() => {
@@ -233,7 +238,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
               <p>{live?.assistant_message_id === m.id ? live.text : m.text}</p>
-              {m.attachments?.map(attachment=><div key={attachment.id}><small>{attachment.mime} · {attachment.width} × {attachment.height}</small> <button type="button" onClick={()=>void viewImage(attachment.id)}>View image</button>{historyImage?.id===attachment.id&&<img className="attachment-preview" alt="Conversation attachment" src={`data:image/png;base64,${historyImage.data}`}/>}</div>)}
+              {m.attachments?.map(attachment=><div key={attachment.id}><small>{attachment.mime} · {attachment.width} × {attachment.height}</small> <button type="button" onClick={()=>void viewImage(attachment.id)}>View image</button><button type="button" disabled={!online||busy||!!partial||!imagesReady} onClick={()=>void reuseImage(attachment.id)}>Reanalyze image</button>{historyImage?.id===attachment.id&&<img className="attachment-preview" alt="Conversation attachment" src={`data:image/png;base64,${historyImage.data}`}/>}</div>)}
               {(live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id)&&<small>Vision profile · {live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id}</small>}
               {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage) && <small>Tokens · {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage)}</small>}
               {m.role === 'assistant' && m.status !== 'partial' && m.turn_id && <details onToggle={event => {
@@ -258,7 +263,8 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             {!imagesReady&&<button type="button" disabled={!online||busy} onClick={()=>void drafts(selected).catch(report)}>Reload attachments</button>}
             <small>{models.find(m=>m.id===profile)?.capabilities.vision===true?'Vision supported':'Vision model or configured delegate required for images'}</small>
             {images.map(image=><div key={image.id} className="attachment-draft"><img className="attachment-preview" alt="Draft image" src={`data:image/png;base64,${image.preview}`}/><small>{image.width} × {image.height}</small><button type="button" disabled={busy||!!partial} onClick={()=>void removeImage(image.id)}>Remove image</button></div>)}
-            <textarea aria-label="Message" value={draft} onChange={e => setDraft(e.target.value)} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching images.');else void addImages(files);}}} placeholder="Message Xanode" rows={3} maxLength={16000} />
+            <label>Send shortcut <select value={sendShortcut} onChange={e=>{setSendShortcut(e.target.value);try{localStorage.setItem('xanode.sendShortcut',e.target.value);}catch{/* preference stays in memory */}}}><option value="enter">Enter</option><option value="shift-enter">Shift+Enter</option><option value="ctrl-enter">Ctrl+Enter</option></select></label>
+            <textarea aria-label="Message" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!e.altKey&&!e.metaKey&&((sendShortcut==='enter'&&!e.shiftKey&&!e.ctrlKey)||(sendShortcut==='shift-enter'&&e.shiftKey&&!e.ctrlKey)||(sendShortcut==='ctrl-enter'&&e.ctrlKey&&!e.shiftKey))){e.preventDefault();if(online&&!partial&&available!==false)void send();}}} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching images.');else void addImages(files);}}} placeholder="Message Xanode" rows={3} maxLength={16000} />
             <button type="submit" disabled={!online || available === false || busy || !!partial || !imagesReady || (!draft.trim()&&!images.length)}>Send</button>
           </form>
           {available === false && <small>Model unavailable. Check the provider or select another profile.</small>}

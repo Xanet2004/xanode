@@ -252,6 +252,8 @@ pub struct Capabilities {
     pub context_tokens: usize,
     #[serde(default)]
     pub max_output_tokens: Option<usize>,
+    #[serde(default)]
+    pub image_token_grid: Option<u32>,
 }
 
 impl Capabilities {
@@ -266,6 +268,7 @@ impl Capabilities {
             structured_output: None,
             context_tokens: p.context_tokens,
             max_output_tokens: Some(p.max_output_tokens),
+            image_token_grid: None,
         }
     }
 }
@@ -292,6 +295,12 @@ pub struct TokenUsage {
     pub output_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
     pub response_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_context_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_image_tokens: Option<u64>,
 }
 pub type TextStream = Pin<Box<dyn Stream<Item = Result<GenerationEvent, ProviderError>> + Send>>;
 
@@ -328,6 +337,7 @@ impl Provider for MockProvider {
             structured_output: Some(false),
             context_tokens: p.context_tokens,
             max_output_tokens: Some(p.max_output_tokens),
+            image_token_grid: None,
         })
     }
     async fn stream(&self, _: &Profile, _: &[Message]) -> Result<TextStream, ProviderError> {
@@ -500,9 +510,23 @@ impl Provider for HttpProvider {
                         vec![Reasoning::Enabled(false), Reasoning::Enabled(true)];
                 }
                 if let Some(info) = info["model_info"].as_object() {
+                    // Encoder metadata is not the language model's context window.
+                    let patch = info
+                        .iter()
+                        .find(|(k, _)| k.ends_with(".vision.patch_size"))
+                        .and_then(|(_, v)| v.as_u64());
+                    let merge = info
+                        .iter()
+                        .find(|(k, _)| k.ends_with(".vision.spatial_merge_size"))
+                        .and_then(|(_, v)| v.as_u64());
+                    caps.image_token_grid = patch
+                        .zip(merge)
+                        .and_then(|(p, m)| p.checked_mul(m))
+                        .and_then(|g| u32::try_from(g).ok())
+                        .filter(|g| *g > 0);
                     let context = info
                         .iter()
-                        .filter(|(k, _)| k.ends_with(".context_length"))
+                        .filter(|(k, _)| k.ends_with(".context_length") && !k.contains(".vision."))
                         .filter_map(|(_, v)| v.as_u64())
                         .min();
                     if let Some(context) = context
@@ -566,6 +590,7 @@ impl Provider for HttpProvider {
         }
         if self.kind == Kind::Ollama && !images.is_empty() {
             body["keep_alive"] = json!(0);
+            body["truncate"] = json!(false);
         }
         let response = checked(
             self.request(p, reqwest::Method::POST, path)?
@@ -576,35 +601,65 @@ impl Provider for HttpProvider {
         )
         .await?;
         let kind = self.kind;
+        let context_limit = p.context_tokens as u64;
+        let output_limit = p.max_output_tokens as u64;
         Ok(Box::pin(async_stream::try_stream! {
             let mut chunks=response.bytes_stream();
             let mut decoder=Decoder::new(kind);
             let mut terminal=false;
             let mut limited=false;
+            let mut usage=None;
             while let Some(chunk)=chunks.next().await{
                 let chunk=chunk.map_err(stream_network)?;
                 for event in decoder.push(&chunk)?{
                     if event.reasoning{yield GenerationEvent::Reasoning;}
                     if let Some(text)=event.text{yield GenerationEvent::Text(text);}
-                    if let Some(usage)=event.usage{yield GenerationEvent::Usage(usage);}
+                    if let Some(value)=event.usage{usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                     limited |= event.limited;
                     terminal |= event.done;
-                    if event.end{if limited{Err(ProviderError::OutputLimit)?;}return;}
+                    if event.end{if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}return;}
                 }
             }
             for event in decoder.finish()?{
                 if event.reasoning{yield GenerationEvent::Reasoning;}
                 if let Some(text)=event.text{yield GenerationEvent::Text(text);}
-                if let Some(usage)=event.usage{yield GenerationEvent::Usage(usage);}
+                if let Some(value)=event.usage{usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                 limited |= event.limited;
                 terminal |= event.done;
-                if event.end{if limited{Err(ProviderError::OutputLimit)?;}return;}
+                if event.end{if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}return;}
             }
-            if limited{Err(ProviderError::OutputLimit)?;}
+            if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}
             if terminal{return;}
             Err(ProviderError::Disconnected)?;
         }))
     }
+}
+
+fn classify_length_limit(usage: Option<&TokenUsage>, context: u64, output: u64) -> ProviderError {
+    if let Some((prompt, generated)) = usage.and_then(|u| u.prompt_tokens.zip(u.output_tokens))
+        && generated < output
+        && prompt.saturating_add(generated) >= context
+    {
+        return ProviderError::ContextLimit;
+    }
+    ProviderError::OutputLimit
+}
+
+#[test]
+fn distinguishes_context_and_generation_limits() {
+    let usage = TokenUsage {
+        prompt_tokens: Some(9000),
+        output_tokens: Some(1240),
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_length_limit(Some(&usage), 10240, 8192),
+        ProviderError::ContextLimit
+    );
+    assert_eq!(
+        classify_length_limit(Some(&usage), 10240, 1240),
+        ProviderError::OutputLimit
+    );
 }
 
 struct Event {
@@ -726,6 +781,7 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
                 response_tokens: output_tokens
                     .zip(reasoning_tokens)
                     .and_then(|(total, reasoning)| total.checked_sub(reasoning)),
+                ..Default::default()
             }
         });
         let choices = value["choices"]

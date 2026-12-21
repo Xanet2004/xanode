@@ -355,6 +355,11 @@ impl Store {
         read_turn(&db, id, self.workspace_id())?.ok_or(StoreError::NotFound)
     }
 
+    pub fn turn_user_text(&self, id: &str) -> Result<String> {
+        let db = self.db()?;
+        db.query_row("SELECT m.text FROM turns t JOIN messages m ON m.id=t.user_message_id JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL",params![id,self.workspace_id()],|r|r.get(0)).optional()?.ok_or(StoreError::NotFound)
+    }
+
     pub fn checkpoint(&self, id: &str, text: &str) -> Result<()> {
         let changed=self.db()?.execute("UPDATE messages SET text=?1 WHERE id=(SELECT t.assistant_message_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?2 AND t.status='partial' AND c.workspace_id=?3)", params![text,id,self.workspace_id()])?;
         if changed == 1 {

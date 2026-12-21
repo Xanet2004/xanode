@@ -95,6 +95,20 @@ async fn remove(
     chat.store().remove_attachment(&conversation, &id)?;
     Ok(StatusCode::NO_CONTENT)
 }
+async fn reuse(
+    ScopedChat(chat): ScopedChat,
+    Path((conversation, id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let slot = IMAGE_SLOTS.try_acquire().map_err(|_| busy())?;
+    let store = chat.store().clone();
+    let item = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        store.reuse_attachment(&conversation, &id)
+    })
+    .await
+    .map_err(|_| invalid_image())??;
+    Ok(Json(json!(item)))
+}
 pub fn routes() -> Router<crate::chat::Chat> {
     Router::new()
         .route(
@@ -106,5 +120,9 @@ pub fn routes() -> Router<crate::chat::Chat> {
         .route(
             "/v1/conversations/{conversation}/attachments/{id}",
             get(preview).delete(remove),
+        )
+        .route(
+            "/v1/conversations/{conversation}/attachments/{id}/reuse",
+            axum::routing::post(reuse),
         )
 }
