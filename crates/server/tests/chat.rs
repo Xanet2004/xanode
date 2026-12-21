@@ -173,20 +173,20 @@ async fn rejects_untrusted_browser_origins_and_hosts() {
 #[tokio::test]
 async fn real_http_adapters_and_unavailable_provider() {
     let fake=Router::new()
-        .route("/v1/models",get(||async{Json(json!({"data":[{"id":"local","context_length":4096,"supports_streaming":true}]}))}))
+        .route("/v1/models",get(||async{Json(json!({"data":[{"id":"local","context_length":32768,"max_output_tokens":4096,"supports_streaming":true}]}))}))
         .route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
-            assert_eq!(body["model"],"local");assert_eq!(body["stream"],true);assert!(body.get("tools").is_none());
+            assert_eq!(body["model"],"local");assert_eq!(body["stream"],true);assert_eq!(body["max_tokens"],4096);assert_eq!(body["stream_options"]["include_usage"],true);assert!(body.get("tools").is_none());
             assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Xanode") && system.contains("Strata") && system.contains("user has 22 years") && system.contains("cannot query databases") && system.contains("Current UTC date"));
-            ([("content-type","text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"Strata fixture\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n")
+            ([("content-type","text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"Strata fixture\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":180,\"completion_tokens\":30,\"completion_tokens_details\":{\"reasoning_tokens\":20}}}\n\ndata: [DONE]\n\n")
         }))
         .route("/api/tags",get(||async{Json(json!({"models":[{"name":"local"}]}))}))
         .route("/api/show",post(|Json(body):Json<Value>|async move{
-            assert_eq!(body["model"],"local");Json(json!({"capabilities":["completion","tools"],"model_info":{"local.context_length":4096}}))
+            assert_eq!(body["model"],"local");Json(json!({"capabilities":["completion","tools"],"model_info":{"local.context_length":16384}}))
         }))
         .route("/api/chat",post(|Json(body):Json<Value>|async move{
-            assert_eq!(body["options"]["num_ctx"],4096);assert_eq!(body["model"],"local");
+            assert_eq!(body["options"]["num_ctx"],16384);assert_eq!(body["options"]["num_predict"],4096);assert_eq!(body["model"],"local");
             assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Ollama") && system.contains("user has 22 years") && system.contains("cannot query databases") && system.contains("Current UTC date"));
-            ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"Ollama fixture\"},\"done\":false}\n{\"done\":true}\n")
+            ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"Ollama fixture\"},\"done\":false}\n{\"done\":true,\"prompt_eval_count\":180,\"eval_count\":30}\n")
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -198,10 +198,13 @@ async fn real_http_adapters_and_unavailable_provider() {
     strata.kind = Kind::Strata;
     strata.model = "local".into();
     strata.endpoint = format!("{endpoint}/v1");
+    strata.context_tokens = 32768;
+    strata.max_output_tokens = 8192;
     let mut ollama = strata.clone();
     ollama.kind = Kind::Ollama;
     ollama.id = "ollama".into();
     ollama.endpoint = endpoint;
+    ollama.max_output_tokens = 4096;
     let store = Store::memory().unwrap();
     store.personal_memory().create("user has 22 years").unwrap();
     let app = router_with_chat(Chat::new(store, vec![strata, ollama]).unwrap());
@@ -214,6 +217,15 @@ async fn real_http_adapters_and_unavailable_provider() {
         let events = stream(&app, &id).await;
         assert!(events.contains(expected));
         assert!(events.contains("turn.completed"));
+        let saved = json_request(&app, "GET", &format!("/v1/turns/{id}"), Value::Null).await;
+        assert_eq!(saved["usage"]["prompt_tokens"], 180);
+        assert_eq!(saved["usage"]["output_tokens"], 30);
+        if profile == "strata" {
+            assert_eq!(saved["usage"]["reasoning_tokens"], 20);
+            assert_eq!(saved["usage"]["response_tokens"], 10);
+        } else {
+            assert!(saved["usage"]["reasoning_tokens"].is_null());
+        }
     }
     task.abort();
     let _ = task.await;

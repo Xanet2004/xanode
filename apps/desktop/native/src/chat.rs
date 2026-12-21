@@ -104,6 +104,8 @@ struct Message {
     turn_id: Option<String>,
     #[serde(default)]
     error: Option<String>,
+    #[serde(default)]
+    usage: Option<Value>,
 }
 #[derive(Clone, Deserialize)]
 struct Model {
@@ -116,6 +118,9 @@ struct Model {
 #[derive(Clone, Deserialize)]
 struct Capabilities {
     available: bool,
+    context_tokens: usize,
+    #[serde(default)]
+    max_output_tokens: Option<usize>,
     #[serde(default)]
     reasoning_options: Vec<Value>,
 }
@@ -133,6 +138,8 @@ struct Turn {
     error: Option<String>,
     #[serde(default)]
     phase: String,
+    #[serde(default)]
+    usage: Option<Value>,
 }
 #[derive(Clone, Serialize, PartialEq, Eq)]
 struct Request {
@@ -884,8 +891,22 @@ impl ChatApp {
                 ui.label("Context tokens");
                 ui.add(egui::DragValue::new(&mut profile.context_tokens).range(512..=262144));
                 ui.label("Output tokens");
-                ui.add(egui::DragValue::new(&mut profile.max_output_tokens).range(1..=16384));
+                ui.add(
+                    egui::DragValue::new(&mut profile.max_output_tokens)
+                        .range(1..=profile.context_tokens.saturating_sub(97).max(1))
+                        .clamp_existing_to_range(false),
+                );
             });
+            if let Some(model) = self.models.iter().find(|m| m.id == profile.id) {
+                ui.small(format!(
+                    "Effective context on last refresh: {} tokens",
+                    model.capabilities.context_tokens
+                ));
+                if let Some(output) = model.capabilities.max_output_tokens {
+                    ui.small(format!("Effective output on last refresh: {output} tokens"));
+                }
+            }
+            ui.small("Suggested output: 4096 for chat, 8192 for thinking. Reduce context for large offloaded models.");
             if profile.kind == "ollama" {
                 let options = self
                     .models
@@ -1239,6 +1260,27 @@ impl eframe::App for ChatApp {
                                 .selectable(true),
                             );
                             let status = live.map(|t| t.status.as_str()).unwrap_or(&message.status);
+                            if let Some(usage) = live
+                                .and_then(|turn| turn.usage.as_ref())
+                                .or(message.usage.as_ref())
+                            {
+                                let counts = [
+                                    ("Prompt", "prompt_tokens"),
+                                    ("Output total", "output_tokens"),
+                                    ("Reasoning", "reasoning_tokens"),
+                                    ("Response", "response_tokens"),
+                                ]
+                                .iter()
+                                .filter_map(|(label, key)| {
+                                    usage[*key]
+                                        .as_u64()
+                                        .map(|count| format!("{label}: {count}"))
+                                })
+                                .collect::<Vec<_>>();
+                                if !counts.is_empty() {
+                                    ui.small(format!("Tokens · {}", counts.join(" · ")));
+                                }
+                            }
                             if status != "committed" {
                                 ui.small(if let Some(code) = message.error.as_deref() {
                                     error_message(code)

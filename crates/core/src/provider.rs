@@ -105,8 +105,7 @@ pub fn validate_profiles(profiles: &[Profile]) -> Result<(), ProviderError> {
             || p.context_tokens < 512
             || p.context_tokens > 262144
             || p.max_output_tokens == 0
-            || p.max_output_tokens > 16384
-            || p.max_output_tokens + 96 >= p.context_tokens
+            || p.max_output_tokens.saturating_add(96) >= p.context_tokens
             || p.model.to_ascii_lowercase().contains(":cloud")
             || p.model.to_ascii_lowercase().ends_with("-cloud")
             || p.reasoning.as_ref().is_some_and(|r| p.kind!=Kind::Ollama || matches!(r,Reasoning::Level(level) if level.is_empty()||level.len()>32||!level.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')))
@@ -233,6 +232,8 @@ pub struct Capabilities {
     pub reasoning_options: Vec<Reasoning>,
     pub structured_output: Option<bool>,
     pub context_tokens: usize,
+    #[serde(default)]
+    pub max_output_tokens: Option<usize>,
 }
 
 impl Capabilities {
@@ -246,6 +247,7 @@ impl Capabilities {
             reasoning_options: Vec::new(),
             structured_output: None,
             context_tokens: p.context_tokens,
+            max_output_tokens: Some(p.max_output_tokens),
         }
     }
 }
@@ -264,6 +266,14 @@ pub struct ModelInfo {
 pub enum GenerationEvent {
     Text(String),
     Reasoning,
+    Usage(TokenUsage),
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub prompt_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
+    pub response_tokens: Option<u64>,
 }
 pub type TextStream = Pin<Box<dyn Stream<Item = Result<GenerationEvent, ProviderError>> + Send>>;
 
@@ -286,6 +296,7 @@ impl Provider for MockProvider {
             reasoning_options: Vec::new(),
             structured_output: Some(false),
             context_tokens: p.context_tokens,
+            max_output_tokens: Some(p.max_output_tokens),
         })
     }
     async fn stream(&self, _: &Profile, _: &[Message]) -> Result<TextStream, ProviderError> {
@@ -389,6 +400,13 @@ impl Provider for HttpProvider {
                     caps.context_tokens = caps.context_tokens.min(context);
                 }
                 // OpenAI-compatible model listing does not standardize these capabilities.
+                if let Some(output) = model["max_output_tokens"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n > 0)
+                {
+                    caps.max_output_tokens = Some(p.max_output_tokens.min(output));
+                }
                 caps.streaming = model["supports_streaming"].as_bool();
                 caps.tools = model["supports_tools"].as_bool();
                 caps.vision = model["supports_vision"].as_bool();
@@ -473,7 +491,7 @@ impl Provider for HttpProvider {
         let (path, mut body) = match self.kind {
             Kind::Strata => (
                 "chat/completions",
-                json!({"model":p.model,"messages":messages,"stream":true,"max_tokens":p.max_output_tokens}),
+                json!({"model":p.model,"messages":messages,"stream":true,"max_tokens":p.max_output_tokens,"stream_options":{"include_usage":true}}),
             ),
             Kind::Ollama => (
                 "api/chat",
@@ -498,21 +516,29 @@ impl Provider for HttpProvider {
         Ok(Box::pin(async_stream::try_stream! {
             let mut chunks=response.bytes_stream();
             let mut decoder=Decoder::new(kind);
+            let mut terminal=false;
+            let mut limited=false;
             while let Some(chunk)=chunks.next().await{
                 let chunk=chunk.map_err(stream_network)?;
                 for event in decoder.push(&chunk)?{
                     if event.reasoning{yield GenerationEvent::Reasoning;}
                     if let Some(text)=event.text{yield GenerationEvent::Text(text);}
-                    if event.limited{Err(ProviderError::OutputLimit)?;}
-                    if event.done{return;}
+                    if let Some(usage)=event.usage{yield GenerationEvent::Usage(usage);}
+                    limited |= event.limited;
+                    terminal |= event.done;
+                    if event.end{if limited{Err(ProviderError::OutputLimit)?;}return;}
                 }
             }
             for event in decoder.finish()?{
                 if event.reasoning{yield GenerationEvent::Reasoning;}
                 if let Some(text)=event.text{yield GenerationEvent::Text(text);}
-                if event.limited{Err(ProviderError::OutputLimit)?;}
-                if event.done{return;}
+                if let Some(usage)=event.usage{yield GenerationEvent::Usage(usage);}
+                limited |= event.limited;
+                terminal |= event.done;
+                if event.end{if limited{Err(ProviderError::OutputLimit)?;}return;}
             }
+            if limited{Err(ProviderError::OutputLimit)?;}
+            if terminal{return;}
             Err(ProviderError::Disconnected)?;
         }))
     }
@@ -523,6 +549,8 @@ struct Event {
     done: bool,
     reasoning: bool,
     limited: bool,
+    end: bool,
+    usage: Option<TokenUsage>,
 }
 struct Decoder {
     kind: Kind,
@@ -581,6 +609,8 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             done: true,
             reasoning: false,
             limited: false,
+            end: true,
+            usage: None,
         });
     }
     let value: Value = serde_json::from_str(raw).map_err(|_| ProviderError::InvalidResponse)?;
@@ -612,8 +642,29 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             done,
             reasoning,
             limited: done && value["done_reason"].as_str() == Some("length"),
+            end: done,
+            usage: done
+                .then(|| TokenUsage {
+                    prompt_tokens: value["prompt_eval_count"].as_u64(),
+                    output_tokens: value["eval_count"].as_u64(),
+                    ..Default::default()
+                })
+                .filter(|u| u.prompt_tokens.is_some() || u.output_tokens.is_some()),
         })
     } else {
+        let usage = value["usage"].as_object().map(|_| {
+            let output_tokens = value["usage"]["completion_tokens"].as_u64();
+            let reasoning_tokens =
+                value["usage"]["completion_tokens_details"]["reasoning_tokens"].as_u64();
+            TokenUsage {
+                prompt_tokens: value["usage"]["prompt_tokens"].as_u64(),
+                output_tokens,
+                reasoning_tokens,
+                response_tokens: output_tokens
+                    .zip(reasoning_tokens)
+                    .and_then(|(total, reasoning)| total.checked_sub(reasoning)),
+            }
+        });
         let choices = value["choices"]
             .as_array()
             .ok_or(ProviderError::InvalidResponse)?;
@@ -623,6 +674,8 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
                 done: false,
                 reasoning: false,
                 limited: false,
+                end: false,
+                usage,
             });
         };
         let text = choice["delta"]["content"]
@@ -638,6 +691,8 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             done,
             reasoning,
             limited: choice["finish_reason"].as_str() == Some("length"),
+            end: false,
+            usage,
         })
     }
 }

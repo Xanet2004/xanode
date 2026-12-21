@@ -481,6 +481,7 @@ pub fn context_message(text: String) -> Message {
         turn_id: None,
         created_at: 0,
         error: None,
+        usage: None,
     }
 }
 fn candidate_text(text: &str) -> Option<&str> {

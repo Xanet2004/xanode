@@ -1,3 +1,4 @@
+use crate::provider::TokenUsage;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,6 +45,8 @@ pub struct Message {
     pub created_at: i64,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsage>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -58,6 +61,8 @@ pub struct Turn {
     pub error: Option<String>,
     #[serde(default)]
     pub phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsage>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -105,7 +110,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=5).contains(&version) {
+        } else if !(0..=6).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -130,6 +135,12 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/005_memory_references.sql"))?;
             tx.pragma_update(None, "user_version", 5)?;
+            tx.commit()?;
+        }
+        if version < 6 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/006_token_usage.sql"))?;
+            tx.pragma_update(None, "user_version", 6)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -194,7 +205,7 @@ impl Store {
         if !visible(&db, id)? {
             return Err(StoreError::NotFound);
         }
-        let mut stmt = db.prepare("SELECT m.id,m.sequence,m.role,m.text,m.status,t.id,m.created_at,t.error FROM messages m LEFT JOIN turns t ON t.assistant_message_id=m.id WHERE m.conversation_id=?1 AND m.sequence<?2 ORDER BY m.sequence DESC LIMIT ?3")?;
+        let mut stmt = db.prepare("SELECT m.id,m.sequence,m.role,m.text,m.status,t.id,m.created_at,t.error,t.usage_json FROM messages m LEFT JOIN turns t ON t.assistant_message_id=m.id WHERE m.conversation_id=?1 AND m.sequence<?2 ORDER BY m.sequence DESC LIMIT ?3")?;
         let mut rows: Vec<_> = stmt
             .query_map(params![id, before, limit], message)?
             .collect::<rusqlite::Result<_>>()?;
@@ -264,6 +275,17 @@ impl Store {
             Err(StoreError::Conflict)
         }
     }
+    pub fn record_usage(&self, id: &str, usage: &TokenUsage) -> Result<()> {
+        let value = serde_json::to_string(usage).map_err(|_| StoreError::Invalid)?;
+        let changed = self.db()?.execute(
+            "UPDATE turns SET usage_json=?1 WHERE id=?2 AND status='partial'",
+            params![value, id],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::Conflict);
+        }
+        Ok(())
+    }
 
     pub fn finish(&self, id: &str, status: &str, text: &str, error: Option<&str>) -> Result<Turn> {
         if !matches!(status, "committed" | "cancelled" | "failed") {
@@ -292,7 +314,7 @@ impl Store {
         if !visible(&db, conversation)? {
             return Err(StoreError::NotFound);
         }
-        let mut stmt=db.prepare("SELECT id,sequence,role,text,status,NULL,created_at,NULL FROM messages WHERE conversation_id=?1 AND status='committed' ORDER BY sequence DESC")?;
+        let mut stmt=db.prepare("SELECT id,sequence,role,text,status,NULL,created_at,NULL,NULL FROM messages WHERE conversation_id=?1 AND status='committed' ORDER BY sequence DESC")?;
         let mut rows = stmt.query([conversation])?;
         let mut selected = Vec::new();
         let mut remain = budget;
@@ -334,7 +356,21 @@ fn message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         turn_id: r.get(5)?,
         created_at: r.get(6)?,
         error: r.get(7)?,
+        usage: read_usage(r, 8)?,
     })
+}
+fn read_usage(r: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<TokenUsage>> {
+    r.get::<_, Option<String>>(index)?
+        .map(|value| {
+            serde_json::from_str(&value).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    index,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()
 }
 
 fn insert_message(
@@ -350,9 +386,9 @@ fn insert_message(
 }
 
 fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
-    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL",params![id,PERSONAL],|r|{
+    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error,t.usage_json FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL",params![id,PERSONAL],|r|{
         let status:String=r.get(5)?;let text:String=r.get(6)?;let phase=if status=="partial"{if text.is_empty(){"waiting_provider"}else{"streaming"}}else{status.as_str()}.to_owned();
-        Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase})}).optional()?)
+        Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase,usage:read_usage(r,8)?})}).optional()?)
 }
 
 #[cfg(test)]
@@ -402,13 +438,23 @@ mod tests {
         let mut retry = input("");
         retry.retry_of = Some(first.id);
         let attempt = start(&store, &a.id, &retry);
+        let usage = TokenUsage {
+            prompt_tokens: Some(12),
+            output_tokens: Some(8),
+            ..Default::default()
+        };
+        store.record_usage(&attempt.id, &usage).unwrap();
         store
             .finish(&attempt.id, "committed", "Final response", None)
             .unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.turn(&attempt.id).unwrap().usage, Some(usage.clone()));
         let messages = store.messages(&a.id, i64::MAX, 100).unwrap();
         assert_eq!(messages.len(), 3);
         assert_eq!(messages.iter().filter(|m| m.role == "user").count(), 1);
         assert_eq!(messages[2].text, "Final response");
+        assert_eq!(messages[2].usage, Some(usage));
         assert!(store.messages(&b.id, i64::MAX, 100).unwrap().is_empty());
         store.delete_conversation(&a.id).unwrap();
         assert!(matches!(
@@ -452,7 +498,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            5
+            6
         );
         assert!(Store::open(&path).is_err());
         drop(store);

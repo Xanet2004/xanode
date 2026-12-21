@@ -61,6 +61,9 @@ impl Core {
                 .ok_or(xanode_core::provider::ProviderError::InvalidProfile)?
                 .clone();
             profile.max_output_tokens = profile.max_output_tokens.min(job.max_output_tokens);
+            if let Some(context_tokens) = job.context_tokens {
+                profile.context_tokens = profile.context_tokens.min(context_tokens);
+            }
             if job.reasoning.is_some() {
                 profile.reasoning = job.reasoning.clone();
             }
@@ -83,6 +86,15 @@ impl Core {
                                 .map_err(|_| xanode_core::provider::ProviderError::Disconnected)?;
                             sequence += 1;
                             reasoning = true;
+                        }
+                        continue;
+                    }
+                    xanode_core::provider::GenerationEvent::Usage(usage) => {
+                        if job.report_usage {
+                            self.update(&job.id, &Update::Usage { sequence, usage })
+                                .await
+                                .map_err(|_| xanode_core::provider::ProviderError::Disconnected)?;
+                            sequence += 1;
                         }
                         continue;
                     }

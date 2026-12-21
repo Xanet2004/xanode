@@ -76,6 +76,7 @@ Owner-requested v0.3.0 corrective tasks after manual v0.2.0 Windows testing:
 - [F03-09] Provide observable generation progress, durable safe error diagnostics and regression tests without private logging.
 - [F03-10] Prepare optimized Windows/MSVC and Linux portable archives, checksums and optional local Core launcher; preserve independent and remote operation.
 - [F03-11] Construct concise configurable Core-owned system context with actual model/provider, permissions, memory scope and no unsupported tool claims.
+- [F03-12] Use model-specific editable context and generation budgets, preserve essential context, forward effective limits to supported provider controls, and persist/display reported token usage.
 
 **Salida:** memoria persiste, muestra procedencia, recuerda hecho etiquetado y su corrección; suite sin fugas/saludos innecesarios, fixture de contexto no desborda; publicar resultados respecto a objetivos de doc 03. No archivar a NAS aún salvo backup manual seguro.
 

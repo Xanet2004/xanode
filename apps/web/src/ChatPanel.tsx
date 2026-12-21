@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api as requestApi, errorText, generationLabel, turnStream, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
+import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
 import ModelSettings from './ModelSettings';
 
 type MemoryDiagnostic = { decision: string; hits: number; references?: { id: string; version: number }[] };
@@ -193,6 +193,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
               <p>{live?.assistant_message_id === m.id ? live.text : m.text}</p>
+              {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage) && <small>Tokens · {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage)}</small>}
               {m.role === 'assistant' && m.status !== 'partial' && m.turn_id && <details onToggle={event => {
                 const id = m.turn_id!;
                 if (event.currentTarget.open && diagnostics[id] == null) {

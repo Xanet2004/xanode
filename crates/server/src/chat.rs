@@ -239,7 +239,7 @@ impl Chat {
             } else {
                 latest.as_str()
             };
-            let results = tokio::select! {biased;_=cancel.cancelled()=>return Err("cancelled"),result=self.search_memory(query,memory_budget.saturating_sub(100))=>result};
+            let results = tokio::select! {biased;_=cancel.cancelled()=>return Err("cancelled"),result=self.search_memory(query,usize::MAX)=>result};
             match results {
                 Ok(items) => {
                     let mut text = String::from(
@@ -250,7 +250,8 @@ impl Chat {
                             serde_json::to_string(&item.text).map_err(|_| "storage_error")?;
                         let line = format!("[{} v{}] {}\n", item.id, item.version, quoted);
                         if text.len() + line.len() + 16 > memory_budget {
-                            break;
+                            diagnostic.decision = "partial_budget".into();
+                            continue;
                         }
                         text.push_str(&line);
                         diagnostic.references.push(MemoryReference {
@@ -386,6 +387,7 @@ impl Chat {
             if let Some(reasoning)=&profile.reasoning && !caps.reasoning_options.is_empty()&&!caps.reasoning_options.contains(reasoning){return Err("unsupported_reasoning");}
             if caps.reasoning==Some(false){if profile.reasoning.as_ref().is_some_and(|r|*r!=xanode_core::provider::Reasoning::Enabled(false)){return Err("unsupported_reasoning");}profile.reasoning=None;}
             profile.context_tokens=profile.context_tokens.min(caps.context_tokens);
+            if let Some(output)=caps.max_output_tokens {profile.max_output_tokens=profile.max_output_tokens.min(output);}
             let budget=profile.context_tokens.checked_sub(profile.max_output_tokens+64).filter(|n|*n>0).ok_or("context_limit")?;
             let system=self.system_message(&profile);let reserved=system.as_ref().map_or(0,|m|m.text.len()+16);
             let mut context=self.context(&turn,budget.checked_sub(reserved).ok_or("context_limit")?,&cancel).await?;
@@ -402,7 +404,7 @@ impl Chat {
             loop {
                 let result=tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),item=stream.next()=>item};
                 let Some(chunk)=result else{break;};
-                let chunk=match chunk.map_err(|e|e.code())?{GenerationEvent::Reasoning=>{if turn.phase!="reasoning"{turn.phase="reasoning".into();sender.send_replace(turn.clone());}continue;},GenerationEvent::Text(text)=>text};
+                let chunk=match chunk.map_err(|e|e.code())?{GenerationEvent::Reasoning=>{if turn.phase!="reasoning"{turn.phase="reasoning".into();sender.send_replace(turn.clone());}continue;},GenerationEvent::Usage(usage)=>{self.0.store.record_usage(&turn.id,&usage).map_err(|_|"storage_error")?;turn.usage=Some(usage);sender.send_replace(turn.clone());continue;},GenerationEvent::Text(text)=>text};
                 turn.phase="streaming".into();
                 if turn.text.len()+chunk.len()>profile.max_output_tokens.saturating_mul(32){return Err("response_limit");}
                 turn.text.push_str(&chunk);

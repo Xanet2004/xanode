@@ -26,7 +26,7 @@ max_output_tokens = 256
 # endpoint = "http://127.0.0.1:8080/v1"
 # model = "installed-model-id"
 # context_tokens = 8192
-# max_output_tokens = 512
+# max_output_tokens = 2048  # Conservative starting budget for large offloaded models.
 # api_key_env = "XANODE_STRATA_API_KEY"
 
 # [[profiles]]
@@ -35,6 +35,6 @@ max_output_tokens = 256
 # kind = "ollama"
 # endpoint = "http://127.0.0.1:11434"
 # model = "installed-model-name"
-# context_tokens = 4096
-# max_output_tokens = 512
+# context_tokens = 16384  # Increase to 32768 if supported by model and hardware.
+# max_output_tokens = 4096  # Consider 8192 for thinking-enabled profiles.
 # reasoning = false  # Ollama only; omit to use the model default, or select a supported value.

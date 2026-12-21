@@ -61,7 +61,7 @@ Memory routes use the existing authenticated client boundary (local loopback or 
 | POST /v1/memory/settings | `{enabled}` toggles automatic recall and candidate generation |
 | POST /v1/memory/search | `{query}` explicit FTS/hybrid search with bounded scoped results |
 | POST /v1/memory/reindex | `{reset?: boolean}` optional derived-index reset and bounded next batch, returns pending state |
-| GET /v1/turns/{id}/memory | Scoped, content-free `decision`, `hits`, `context_bytes` and `references` (`id`, `version`) diagnostic. Decisions include `not_requested`, `disabled`, `searched`, `no_match`, `budget_excluded`, and `unavailable`. |
+| GET /v1/turns/{id}/memory | Scoped, content-free `decision`, `hits`, `context_bytes` and `references` (`id`, `version`) diagnostic. Decisions include `not_requested`, `disabled`, `searched`, `no_match`, `budget_excluded`, `partial_budget`, and `unavailable`. |
 
 The v0.1.0 and v0.2.0 conversation and event contracts remain unchanged. Memory and earlier-history excerpts are ephemeral additions to provider context. No new tool-call authority, model-managed memory or cross-scope grants are introduced. See [memory development](memory-development.md).
 
@@ -77,6 +77,8 @@ The local-only settings routes use the trusted loopback Host/Origin boundary. Pa
 | POST /v1/settings/profiles/{id} | `{endpoint,context_tokens,max_output_tokens,reasoning}` updates an existing stable profile; reasoning is null, boolean or compatible named value |
 
 The existing turn response adds `phase`: `waiting_provider`, `processing`, `reasoning`, `streaming` or the terminal status. SSE uses existing snapshots/deltas to communicate phase changes, including reasoning-only activity. No reasoning text is persisted or sent to clients. A failed assistant message includes its durable `error` code in message history. Model metadata adds `reasoning_options` when advertised. The worker bridge can negotiate progress and safe failure codes with current workers while accepting previous records.
+
+Turn snapshots, terminal responses and assistant history messages may include `usage` with nullable `prompt_tokens`, `output_tokens`, `reasoning_tokens` and `response_tokens`. The output total includes reasoning when reported by the provider; the response count is derived only from a reported valid reasoning split. Previous records and providers without usage omit the object. Model capabilities expose effective `context_tokens` and optional `max_output_tokens`. Current worker jobs include the effective context budget and an optional usage-reporting flag; legacy workers remain compatible.
 
 | Método/ruta | Alcance | Fase |
 |---|---|---|

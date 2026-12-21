@@ -45,11 +45,15 @@ pub struct Job {
     pub model: String,
     pub kind: Kind,
     pub max_output_tokens: usize,
+    #[serde(default)]
+    pub context_tokens: Option<usize>,
     pub messages: Vec<Message>,
     #[serde(default)]
     pub reasoning: Option<Reasoning>,
     #[serde(default)]
     pub progress: bool,
+    #[serde(default)]
+    pub report_usage: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -60,6 +64,10 @@ pub enum Update {
     },
     Reasoning {
         sequence: u64,
+    },
+    Usage {
+        sequence: u64,
+        usage: xanode_core::provider::TokenUsage,
     },
     Complete {
         sequence: u64,
@@ -75,6 +83,7 @@ impl Update {
         match self {
             Self::Delta { sequence, .. }
             | Self::Reasoning { sequence }
+            | Self::Usage { sequence, .. }
             | Self::Complete { sequence }
             | Self::Failed { sequence, .. } => *sequence,
         }
@@ -139,9 +148,11 @@ impl Workers {
             model: profile.model.clone(),
             kind: profile.kind,
             max_output_tokens: profile.max_output_tokens,
+            context_tokens: Some(profile.context_tokens),
             messages: context,
             reasoning: profile.reasoning.clone(),
             progress: true,
+            report_usage: true,
         };
         node.job = Some(Active {
             job,
@@ -167,6 +178,7 @@ impl Workers {
                     received=receiver.recv()=>match received{
                         Some(Update::Delta{text,..})=>yield Ok(GenerationEvent::Text(text)),
                         Some(Update::Reasoning{..})=>yield Ok(GenerationEvent::Reasoning),
+                        Some(Update::Usage{usage,..})=>yield Ok(GenerationEvent::Usage(usage)),
                         Some(Update::Complete{..})=>return,
                         Some(Update::Failed{code,..})=>{yield Err(ProviderError::from_code(code.as_deref().unwrap_or("provider_error")));return;}
                         None=>{yield Err(ProviderError::Offline);return;}

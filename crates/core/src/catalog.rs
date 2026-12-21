@@ -56,8 +56,21 @@ pub fn discovered_profile(kind: Kind, endpoint: &str, model: &str) -> Profile {
     profile.label = model.into();
     profile.context_tokens = 8192;
     profile.max_output_tokens = 2048;
+    let normalized = model.to_ascii_lowercase();
+    let small = normalized
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| matches!(part, "4b" | "9b"));
+    if kind == Kind::Ollama && small {
+        profile.context_tokens = 16384;
+        profile.max_output_tokens = if normalized.contains("qwen3.5") {
+            8192
+        } else {
+            4096
+        };
+    }
     profile
 }
+
 impl Store {
     pub fn profiles(&self) -> Result<Vec<Profile>, StoreError> {
         let db = self.db()?;
@@ -139,5 +152,42 @@ impl Store {
         };
         self.db()?.execute(sql, [value])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_budgets_are_model_specific_and_editable() {
+        let small = discovered_profile(Kind::Ollama, "http://127.0.0.1:11434", "qwen3:4b-instruct");
+        let thinking = discovered_profile(
+            Kind::Ollama,
+            "http://127.0.0.1:11434",
+            "huihui_ai/qwen3.5-abliterated:9b",
+        );
+        let offloaded =
+            discovered_profile(Kind::Strata, "http://127.0.0.1:8080/v1", "qwen4-35b-a3b");
+        assert_eq!(
+            (small.context_tokens, small.max_output_tokens),
+            (16384, 4096)
+        );
+        assert_eq!(
+            (thinking.context_tokens, thinking.max_output_tokens),
+            (16384, 8192)
+        );
+        assert_eq!(
+            (offloaded.context_tokens, offloaded.max_output_tokens),
+            (8192, 2048)
+        );
+        let store = Store::memory().unwrap();
+        store.seed_profiles(std::slice::from_ref(&small)).unwrap();
+        let mut edited = small.clone();
+        edited.context_tokens = 32768;
+        edited.max_output_tokens = 8192;
+        store.edit_profile(&edited).unwrap();
+        store.seed_profiles(&[small]).unwrap();
+        assert_eq!(store.profiles().unwrap(), vec![edited]);
     }
 }

@@ -11,9 +11,13 @@ export interface ServerConnection { origin: string; token: string }
 const local = { origin: localServer, token: '' };
 
 export interface Conversation { id: string; title: string; profile_id: string; created_at: number }
-export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null; error?: string | null }
-export interface Model { id: string; label: string; model: string; kind: string; capabilities: { available: boolean; context_tokens: number; streaming: boolean | null; tools: boolean | null; vision: boolean | null; reasoning_options?: (boolean|string)[] }; error: string | null }
-export interface Turn { id: string; conversation_id: string; user_message_id: string; assistant_message_id: string; profile_id: string; status: string; text: string; error: string | null; phase?: string }
+export interface TokenUsage { prompt_tokens?: number | null; output_tokens?: number | null; reasoning_tokens?: number | null; response_tokens?: number | null }
+export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null; error?: string | null; usage?: TokenUsage }
+export interface Model { id: string; label: string; model: string; kind: string; capabilities: { available: boolean; context_tokens: number; max_output_tokens?: number | null; streaming: boolean | null; tools: boolean | null; vision: boolean | null; reasoning_options?: (boolean|string)[] }; error: string | null }
+export interface Turn { id: string; conversation_id: string; user_message_id: string; assistant_message_id: string; profile_id: string; status: string; text: string; error: string | null; phase?: string; usage?: TokenUsage }
+export function usageLabel(usage?: TokenUsage): string {
+  return ([['Prompt', usage?.prompt_tokens], ['Output total', usage?.output_tokens], ['Reasoning', usage?.reasoning_tokens], ['Response', usage?.response_tokens]] as const).filter(([, count]) => count != null).map(([label, count]) => `${label}: ${count}`).join(' · ');
+}
 export interface Page { messages: Message[]; next_before: number | null }
 export interface NewTurn { client_message_id: string; profile_id: string; text: string; retry_of?: string }
 
