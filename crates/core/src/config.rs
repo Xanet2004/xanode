@@ -36,6 +36,7 @@ pub struct Config {
     pub discovery: Option<crate::catalog::DiscoverySettings>,
     pub system_context: bool,
     pub assistant_role: String,
+    pub archive: Option<crate::postgres_archive::ArchiveConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -89,6 +90,7 @@ impl Default for Config {
             discovery: None,
             system_context: true,
             assistant_role: String::new(),
+            archive: None,
         }
     }
 }
@@ -113,6 +115,13 @@ impl Config {
         crate::provider::validate_profiles(&config.profiles)
             .map_err(|_| ConfigError::InvalidFormat)?;
         if !config.memory.validate() {
+            return Err(ConfigError::InvalidFormat);
+        }
+        if config
+            .archive
+            .as_ref()
+            .is_some_and(|archive| !archive.validate())
+        {
             return Err(ConfigError::InvalidFormat);
         }
         if config

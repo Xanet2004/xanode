@@ -105,6 +105,42 @@ impl Store {
         Self::initialize(Connection::open_in_memory()?)
     }
 
+    pub fn snapshot(&self, destination: &Path) -> Result<()> {
+        let db = self.db()?;
+        Self::snapshot_connection(&db, destination)
+    }
+    pub fn snapshot_file(source: &Path, destination: &Path) -> Result<()> {
+        let db = Connection::open_with_flags(source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        Self::snapshot_connection(&db, destination)
+    }
+    fn snapshot_connection(db: &Connection, destination: &Path) -> Result<()> {
+        if !destination.is_absolute()
+            || destination.exists()
+            || destination.components().any(|part| {
+                part.as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("SynologyDrive")
+            })
+            || destination.to_string_lossy().starts_with("\\\\")
+        {
+            return Err(StoreError::Invalid);
+        }
+        let destination = destination.to_str().ok_or(StoreError::Invalid)?;
+        db.execute("VACUUM INTO ?1", [destination])?;
+        Self::verify_snapshot(Path::new(destination))
+    }
+
+    pub fn verify_snapshot(path: &Path) -> Result<()> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if integrity != "ok" || !(1..=8).contains(&version) {
+            return Err(StoreError::Database);
+        }
+        Ok(())
+    }
+
     fn initialize(mut db: Connection) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(3))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
@@ -114,7 +150,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=7).contains(&version) {
+        } else if !(0..=8).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -151,6 +187,12 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/007_workspaces.sql"))?;
             tx.pragma_update(None, "user_version", 7)?;
+            tx.commit()?;
+        }
+        if version < 8 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/008_archive_outbox.sql"))?;
+            tx.pragma_update(None, "user_version", 8)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -516,7 +558,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            7
+            8
         );
         assert!(Store::open(&path).is_err());
         drop(store);

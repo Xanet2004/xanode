@@ -7,6 +7,22 @@ use xanode_core::config::{AppPaths, Config};
 async fn main() -> ExitCode {
     fmt().json().with_target(false).init();
 
+    let arguments = env::args_os().skip(1).collect::<Vec<_>>();
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == "--verify-snapshot")
+    {
+        return if arguments.len() == 2
+            && xanode_core::store::Store::verify_snapshot(&PathBuf::from(&arguments[1])).is_ok()
+        {
+            println!("Snapshot integrity verified.");
+            ExitCode::SUCCESS
+        } else {
+            eprintln!("Snapshot verification failed.");
+            ExitCode::FAILURE
+        };
+    }
+
     let paths = match AppPaths::discover() {
         Ok(paths) => paths,
         Err(error) => {
@@ -19,13 +35,6 @@ async fn main() -> ExitCode {
         Ok(config) => config,
         Err(error) => {
             tracing::error!(message = %error);
-            return ExitCode::FAILURE;
-        }
-    };
-    let listener = match TcpListener::bind(config.bind).await {
-        Ok(listener) => listener,
-        Err(_) => {
-            tracing::error!("Unable to bind the configured loopback address");
             return ExitCode::FAILURE;
         }
     };
@@ -46,6 +55,27 @@ async fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    if arguments.first().is_some_and(|arg| arg == "--snapshot") {
+        let source = data_dir.join("xanode.sqlite");
+        return if arguments.len() == 2
+            && source.is_file()
+            && xanode_core::store::Store::snapshot_file(&source, &PathBuf::from(&arguments[1]))
+                .is_ok()
+        {
+            println!("Snapshot created and verified.");
+            ExitCode::SUCCESS
+        } else {
+            eprintln!("Snapshot creation failed.");
+            ExitCode::FAILURE
+        };
+    }
+    let listener = match TcpListener::bind(config.bind).await {
+        Ok(listener) => listener,
+        Err(_) => {
+            tracing::error!("Unable to bind the configured loopback address");
+            return ExitCode::FAILURE;
+        }
+    };
     if std::fs::create_dir_all(&data_dir).is_err() {
         tracing::error!("Unable to prepare local storage");
         return ExitCode::FAILURE;
@@ -71,6 +101,11 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(archive) = config.archive
+        && chat.configure_archive(archive).is_err()
+    {
+        tracing::warn!("Archive configuration is unavailable; local storage remains active");
+    }
     let admin_token = env::var("XANODE_ADMIN_TOKEN").ok();
     if config.remote.is_some() && admin_token.is_none() {
         tracing::error!("Remote access requires an admin token");

@@ -40,6 +40,7 @@ struct Inner {
     system_context: bool,
     assistant_role: String,
     discovery_lock: Mutex<()>,
+    archive: std::sync::OnceLock<xanode_core::postgres_archive::RemoteArchive>,
 }
 struct Active {
     updates: watch::Receiver<Turn>,
@@ -93,12 +94,41 @@ impl Chat {
                 system_context,
                 assistant_role,
                 discovery_lock: Mutex::new(()),
+                archive: std::sync::OnceLock::new(),
             }),
             store,
         ))
     }
     pub(crate) fn profiles(&self) -> Result<Vec<Profile>, ApiError> {
         Ok(self.1.profiles()?)
+    }
+    pub fn configure_archive(
+        &self,
+        config: xanode_core::postgres_archive::ArchiveConfig,
+    ) -> Result<(), xanode_core::postgres_archive::ArchiveError> {
+        let archive = xanode_core::postgres_archive::RemoteArchive::new(config, &self.1)?;
+        self.0
+            .archive
+            .set(archive.clone())
+            .map_err(|_| xanode_core::postgres_archive::ArchiveError::Configuration)?;
+        let store = self.1.clone();
+        let shutdown = self.0.shutdown.clone();
+        tokio::spawn(async move {
+            let mut delay = archive.interval();
+            loop {
+                let result = tokio::select! {biased;_=shutdown.cancelled()=>return,result=archive.sync_once(&store)=>result};
+                if result.is_ok() {
+                    delay = archive.interval();
+                } else {
+                    delay = delay.saturating_mul(2).min(Duration::from_secs(3600));
+                }
+                tokio::select! {_=shutdown.cancelled()=>return,_=tokio::time::sleep(delay)=>{}}
+            }
+        });
+        Ok(())
+    }
+    pub(crate) fn archive(&self) -> Option<&xanode_core::postgres_archive::RemoteArchive> {
+        self.0.archive.get()
     }
     pub(crate) async fn refresh_discovery(&self) -> Result<Value, ApiError> {
         let _guard = self.0.discovery_lock.lock().await;
@@ -169,17 +199,20 @@ impl Chat {
         budget: usize,
     ) -> Result<Vec<Item>, StoreError> {
         let mut scopes = vec![self.memory()];
+        let mut stores = vec![self.1.clone()];
         for id in self.1.granted_workspaces()? {
-            let memory = self.1.for_workspace(&id)?.workspace_memory();
+            let store = self.1.for_workspace(&id)?;
+            let memory = store.workspace_memory();
             if memory.enabled()? {
                 scopes.push(memory);
+                stores.push(store);
             }
         }
         let has_embeddings = scopes.iter().try_fold(false, |found, scope| {
             Ok::<_, StoreError>(found || scope.has_embeddings()?)
         })?;
         let vector = if let Some(config) = &self.0.memory_config.embedding
-            && has_embeddings
+            && (has_embeddings || self.archive().is_some())
         {
             self.0
                 .embedder
@@ -207,6 +240,59 @@ impl Chat {
                 items.push(item);
             }
         }
+        if let (Some(archive), Some(vector)) = (self.archive(), vector.as_deref()) {
+            for store in stores {
+                if items.len() >= self.0.memory_config.top_k || remaining == 0 {
+                    break;
+                }
+                if store.workspace_id() != self.1.workspace_id()
+                    && !self
+                        .1
+                        .granted_workspaces()?
+                        .iter()
+                        .any(|id| id == store.workspace_id())
+                {
+                    continue;
+                }
+                if let Ok(remote) = tokio::time::timeout(
+                    Duration::from_secs(4),
+                    archive.search(
+                        &store,
+                        vector,
+                        self.0.memory_config.semantic_threshold_percent as f32 / 100.0,
+                        self.0.memory_config.top_k,
+                    ),
+                )
+                .await
+                .unwrap_or(Err(
+                    xanode_core::postgres_archive::ArchiveError::Unavailable,
+                )) {
+                    for item in remote {
+                        if items.len() >= self.0.memory_config.top_k {
+                            break;
+                        }
+                        let cost = item.text.len() + 80;
+                        if cost <= remaining
+                            && xanode_core::memory::relevant_fact_for_query(query, &item.text)
+                            && !items.iter().any(|existing| existing.id == item.id)
+                        {
+                            remaining -= cost;
+                            items.push(item);
+                        }
+                    }
+                }
+            }
+        }
+        // A grant can be revoked while an embedding or remote request is in flight.
+        let mut allowed = vec![self.1.scope_id().to_owned()];
+        for id in self.1.granted_workspaces()? {
+            if let Ok(store) = self.1.for_workspace(&id)
+                && store.workspace_memory().enabled()?
+            {
+                allowed.push(store.scope_id().to_owned());
+            }
+        }
+        items.retain(|item| allowed.contains(&item.scope_id));
         Ok(items)
     }
     pub(crate) fn memory_configured(&self) -> bool {

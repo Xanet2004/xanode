@@ -600,6 +600,10 @@ fn age_query(query: &str) -> bool {
     .any(|phrase| query.contains(&format!(" {phrase} ")))
 }
 
+pub fn relevant_fact_for_query(query: &str, text: &str) -> bool {
+    !age_query(query) || age_fact(text)
+}
+
 fn age_fact(text: &str) -> bool {
     let text = normalize(text);
     let subject = [
@@ -717,7 +721,7 @@ mod tests {
         {
             let db = store.db().unwrap();
             db.execute(
-                "INSERT INTO workspaces VALUES ('private-fixture','story','Synthetic')",
+                "INSERT INTO workspaces(id,kind,title) VALUES ('private-fixture','story','Synthetic')",
                 [],
             )
             .unwrap();

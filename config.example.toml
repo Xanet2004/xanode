@@ -38,3 +38,15 @@ max_output_tokens = 256
 # context_tokens = 16384  # Increase to 32768 if supported by model and hardware.
 # max_output_tokens = 4096  # Consider 8192 for thinking-enabled profiles.
 # reasoning = false  # Ollama only; omit to use the model default, or select a supported value.
+
+# Optional network archive. Keep passwords in the Core process environment.
+# [archive]
+# host = "nas.example.lan"  # Private LAN/VPN address and certificate hostname.
+# port = 5432
+# database = "xanode"
+# user = "xanode_app"
+# password_env = "XANODE_DB_PASSWORD"
+# ca_file = "/absolute/local/path/to/ca.crt"
+# sync_interval_seconds = 10
+# cache_retention_days = 30
+# automatic_cache_eviction = false
