@@ -5,18 +5,20 @@ Last reviewed: 2026-12-20 · Phase v0.3.0 (selective memory), local verification
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
-| Last released version | [v0.2.0](https://github.com/Xanet2004/xanode/releases/tag/v0.2.0) |
-| Released commit | `7029b1269de8a67bc49b01cb00a4fb75097ee54f` (annotated tag) |
+| Last released version | [v0.3.0](https://github.com/Xanet2004/xanode/releases/tag/v0.3.0) |
+| Released commit | `851123ea8376c49337afce280a1aa220adc932da` (annotated tag) |
 | Last locally implemented milestone | F03-01–F03-12 — memory, inference reliability, model discovery, portable startup and model-specific budgets |
-| Milestone implementation | v0.3.0 local in `codex/v0.3.0`; [milestone open](https://github.com/Xanet2004/xanode/milestone/4) |
-| Release gate | v0.2.0 Windows/MSVC, Ubuntu and repository-quality CI passed. v0.3.0 hosted CI/publication await owner approval; manual acceptance deferred |
-| Next step | Complete deferred physical acceptance when devices are available; owner approval and hosted CI required to publish v0.3.0 |
+| Milestone implementation | v0.3.0 published; [milestone closed](https://github.com/Xanet2004/xanode/milestone/4) |
+| Release gate | v0.3.0 Windows/MSVC, Ubuntu and repository-quality CI passed; manual and Strata acceptance deferred |
+| Next step | Implement v0.4.0 with the approved network PostgreSQL/pgvector architecture; physical NAS deployment remains pending |
 | Implementation | Rust Core, SQLite original history, scoped memory and persistent model profiles, FTS5 and optional E5 retrieval, generation diagnostics, remote TLS/worker bridge, egui and React clients, portable startup; Tauri fallback retained |
 | Application tests | Latest targeted checks: 42 Rust, ten web and four preflight tests passed; the previous two browser and E5 checks remain recorded below. Real Ollama age-recall tests passed on both installed profiles, and a 4B budget/usage smoke passed |
 | Platforms | Local Windows GNU and Edge; v0.2.0 hosted Windows/MSVC and Linux checks passed. Linux native GUI, physical LAN/VPN and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), affected Qwen3.5 9B Ollama model (v0.3.0 corrected smoke), multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
 
 ## v0.3.0 — selective memory and history
+
+Published v0.3.0: the exact candidate `851123ea8376c49337afce280a1aa220adc932da` passed [Foundations CI run 50791574182](https://github.com/Xanet2004/xanode/actions/runs/50791574182) on Windows 2025/MSVC, Ubuntu 24.04 and repository-quality (actionlint and Gitleaks). Local whole-history and directory secret scans and Git integrity checks also passed. Main was fast-forwarded, the annotated tag was verified remotely against the candidate, the [source release](https://github.com/Xanet2004/xanode/releases/tag/v0.3.0) was published, and issues #22–#33 plus milestone 4 were closed. Deferred acceptance: real Strata 35B inference, broader reasoning-enabled tests, E5 on a second platform, Linux GUI, Android, physical LAN/VPN, mobile browser and installed service tests. The owner explicitly authorized proceeding without physical-device acceptance.
 
 Additional installed-model memory acceptance: four Ollama profiles (Qwen3 4B Instruct, Qwen3.5 9B, Qwen3.5 9B Abliterated and a locally named 9.7B profile) each passed four short synthetic turns using the updated Windows GNU portable Core with 16,384 context, 4,096 maximum output and thinking disabled. For each profile, a fresh isolated database first contained no age fact, then two approved facts were stored and Core was restarted. All four models acknowledged missing age evidence, recalled the approved synthetic age and unrelated color correctly in independent conversations, and returned the corrected age after revision. All 16 responses matched the intended facts or abstention, and Core diagnostics confirmed the correct reference and revision for each of the 12 positive recalls, with zero references in the four missing-evidence cases. Original response history and provider token usage were checked for each turn. No direct SQL access or fabricated database execution was claimed. No personal database was used. Strata was offline; real-model Strata acceptance and broader reasoning-enabled/physical-device testing remain pending.
 
