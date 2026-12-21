@@ -92,7 +92,7 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
           cargo build --workspace --locked
-          cargo build -p xanode-desktop -p xanode-server -p xanode-worker --release --locked
+          cargo build -p xanode-desktop -p xanode-server --release --locked
       - name: Install Chromium and Linux browser dependencies
         if: runner.os == 'Linux'
         run: pnpm --filter @xanode/web exec playwright install --with-deps chromium
