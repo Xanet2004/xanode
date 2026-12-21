@@ -24,6 +24,8 @@ pub struct Item {
     pub version: i64,
     pub updated_at: i64,
     pub sources: Vec<Source>,
+    #[serde(default)]
+    pub scope_id: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Source {
@@ -52,6 +54,8 @@ pub struct Diagnostic {
 pub struct MemoryReference {
     pub id: String,
     pub version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_id: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub struct IndexEntry {
@@ -66,9 +70,12 @@ pub struct Memory {
 }
 impl Store {
     pub fn personal_memory(&self) -> Memory {
+        self.workspace_memory()
+    }
+    pub fn workspace_memory(&self) -> Memory {
         Memory {
             store: self.clone(),
-            scope: "personal-assistant".into(),
+            scope: self.scope_id().into(),
         }
     }
 }
@@ -109,6 +116,7 @@ fn row_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         version: row.get(4)?,
         updated_at: row.get(5)?,
         sources: Vec::new(),
+        scope_id: row.get(6)?,
     })
 }
 fn sources(db: &Connection, scope: &str, id: &str) -> Result<Vec<Source>> {
@@ -125,7 +133,7 @@ fn sources(db: &Connection, scope: &str, id: &str) -> Result<Vec<Source>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 fn read(db: &Connection, scope: &str, id: &str) -> Result<Item> {
-    let mut item=db.query_row("SELECT id,text,state,pinned,version,updated_at FROM memory_items WHERE scope_id=?1 AND id=?2",params![scope,id],row_item).optional()?.ok_or(StoreError::NotFound)?;
+    let mut item=db.query_row("SELECT id,text,state,pinned,version,updated_at,scope_id FROM memory_items WHERE scope_id=?1 AND id=?2",params![scope,id],row_item).optional()?.ok_or(StoreError::NotFound)?;
     item.sources = sources(db, scope, id)?;
     Ok(item)
 }
@@ -186,7 +194,7 @@ impl Memory {
     }
     pub fn list(&self) -> Result<Vec<Item>> {
         let db = self.store.db()?;
-        let mut statement=db.prepare("SELECT id,text,state,pinned,version,updated_at FROM memory_items WHERE scope_id=?1 ORDER BY pinned DESC,updated_at DESC,id")?;
+        let mut statement=db.prepare("SELECT id,text,state,pinned,version,updated_at,scope_id FROM memory_items WHERE scope_id=?1 ORDER BY pinned DESC,updated_at DESC,id")?;
         let mut items = statement
             .query_map([&self.scope], row_item)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -519,7 +527,7 @@ pub(crate) fn queue_candidate(tx: &Transaction<'_>, turn: &Turn) -> Result<()> {
         |r| r.get(0),
     )?;
     if candidate_text(&text).is_some() {
-        tx.execute("INSERT OR IGNORE INTO memory_jobs(scope_id,conversation_id,message_id,created_at) SELECT s.id,c.id,?1,?2 FROM conversations c JOIN memory_scopes s ON s.workspace_id=c.workspace_id AND s.kind='assistant' AND s.enabled=1 WHERE c.id=?3",params![turn.user_message_id,now(),turn.conversation_id])?;
+        tx.execute("INSERT OR IGNORE INTO memory_jobs(scope_id,conversation_id,message_id,created_at) SELECT s.id,c.id,?1,?2 FROM conversations c JOIN memory_scopes s ON s.workspace_id=c.workspace_id AND s.enabled=1 WHERE c.id=?3",params![turn.user_message_id,now(),turn.conversation_id])?;
     }
     Ok(())
 }

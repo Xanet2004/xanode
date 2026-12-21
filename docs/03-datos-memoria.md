@@ -1,5 +1,7 @@
 # 03 · Datos, memoria selectiva y almacenamiento NAS
 
+**v0.4.0 storage update ([ADR-027](09-decisiones-riesgos.md#adr-027--network-postgresql-archive-with-offline-sqlite-authority)).** Local SQLite is the Core's offline authoritative store and persistent write journal. Centralized PostgreSQL/pgvector is an independently backed-up network archive, with scoped retrieval and verified revision synchronization. It uses authenticated TLS over LAN or VPN; shared folders, SMB and Synology Drive are not required. Embeddings are generated on Core. The previous share-oriented descriptions below document the historical design.
+
 ## Approved scope evolution (ADR-025)
 
 Use one Core-owned local SQLite database with logically partitioned memory scopes by default. A scope is an opaque identity, potentially representing global user memory, personal assistant memory, an individual development project, or an individual story/universe. Multiple conversations may belong to one scope; conversation IDs are never memory scope IDs. The initial personal workspace is the only accessible scope in v0.1.0.

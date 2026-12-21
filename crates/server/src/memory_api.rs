@@ -1,7 +1,7 @@
-use crate::chat::{ApiError, Chat};
+use crate::chat::{ApiError, Chat, ScopedChat};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::Path,
     http::StatusCode,
     routing::{get, post},
 };
@@ -31,20 +31,23 @@ struct Reindex {
     reset: bool,
 }
 
-async fn list(State(chat): State<Chat>) -> Result<Json<Value>, ApiError> {
+async fn list(ScopedChat(chat): ScopedChat) -> Result<Json<Value>, ApiError> {
     let memory = chat.memory();
     memory.drain_candidates()?;
     Ok(Json(
         json!({"enabled":memory.enabled()?,"semantic_configured":chat.memory_configured(),"items":memory.list()?}),
     ))
 }
-async fn create(State(chat): State<Chat>, Json(input): Json<New>) -> Result<Json<Value>, ApiError> {
+async fn create(
+    ScopedChat(chat): ScopedChat,
+    Json(input): Json<New>,
+) -> Result<Json<Value>, ApiError> {
     let item = chat.memory().create(&input.text)?;
     chat.queue_memory_index();
     Ok(Json(json!(item)))
 }
 async fn edit(
-    State(chat): State<Chat>,
+    ScopedChat(chat): ScopedChat,
     Path(id): Path<String>,
     Json(input): Json<Edit>,
 ) -> Result<Json<Value>, ApiError> {
@@ -53,24 +56,27 @@ async fn edit(
     Ok(Json(json!(item)))
 }
 async fn versions(
-    State(chat): State<Chat>,
+    ScopedChat(chat): ScopedChat,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!(chat.memory().versions(&id)?)))
 }
-async fn remove(State(chat): State<Chat>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn remove(
+    ScopedChat(chat): ScopedChat,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
     chat.memory().delete(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn settings(
-    State(chat): State<Chat>,
+    ScopedChat(chat): ScopedChat,
     Json(input): Json<Settings>,
 ) -> Result<StatusCode, ApiError> {
     chat.memory().set_enabled(input.enabled)?;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn search(
-    State(chat): State<Chat>,
+    ScopedChat(chat): ScopedChat,
     Json(input): Json<Search>,
 ) -> Result<Json<Value>, ApiError> {
     if input.query.trim().is_empty() || input.query.len() > 4000 {
@@ -83,7 +89,7 @@ async fn search(
     Ok(Json(json!(chat.search_memory(&input.query, 8000).await?)))
 }
 async fn reindex(
-    State(chat): State<Chat>,
+    ScopedChat(chat): ScopedChat,
     Json(input): Json<Reindex>,
 ) -> Result<Json<Value>, ApiError> {
     let memory = chat.memory();
@@ -97,7 +103,7 @@ async fn reindex(
     ))
 }
 async fn diagnostic(
-    State(chat): State<Chat>,
+    ScopedChat(chat): ScopedChat,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!(chat.memory().diagnostic(&id)?)))

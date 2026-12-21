@@ -10,6 +10,15 @@ use xanode_core::{provider::Profile, store::Store};
 use xanode_server::{chat::Chat, router_with_chat};
 
 async fn request(app: &Router, method: &str, path: &str, data: Value) -> (StatusCode, Value) {
+    scoped_request(app, "personal", method, path, data).await
+}
+async fn scoped_request(
+    app: &Router,
+    workspace: &str,
+    method: &str,
+    path: &str,
+    data: Value,
+) -> (StatusCode, Value) {
     let response = app
         .clone()
         .oneshot(
@@ -17,6 +26,7 @@ async fn request(app: &Router, method: &str, path: &str, data: Value) -> (Status
                 .method(method)
                 .uri(path)
                 .header("content-type", "application/json")
+                .header("x-xanode-workspace", workspace)
                 .body(Body::from(data.to_string()))
                 .unwrap(),
         )
@@ -25,6 +35,94 @@ async fn request(app: &Router, method: &str, path: &str, data: Value) -> (Status
     let status = response.status();
     let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn workspace_access_and_revocable_grants() {
+    let store = Store::memory().unwrap();
+    let project = store
+        .create_workspace("project", "Synthetic project")
+        .unwrap();
+    let story = store.create_workspace("story", "Synthetic story").unwrap();
+    let story_store = store.for_workspace(&story.id).unwrap();
+    let item = story_store
+        .workspace_memory()
+        .create("The fictional artifact is violet.")
+        .unwrap();
+    let conversation = story_store.create_conversation("Story", "mock").unwrap();
+    let app = router_with_chat(Chat::new(store.clone(), vec![Profile::mock()]).unwrap());
+    let (_, found) = scoped_request(
+        &app,
+        &project.id,
+        "POST",
+        "/v1/memory/search",
+        json!({"query":"artifact violet"}),
+    )
+    .await;
+    assert_eq!(found, json!([]));
+    assert_eq!(
+        scoped_request(
+            &app,
+            &project.id,
+            "GET",
+            &format!("/v1/conversations/{}/messages", conversation.id),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, own) = scoped_request(
+        &app,
+        &story.id,
+        "POST",
+        "/v1/memory/search",
+        json!({"query":"artifact violet"}),
+    )
+    .await;
+    assert_eq!(own[0]["id"], item.id);
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            &format!("/v1/workspaces/{}/grants", project.id),
+            json!({"target_id":story.id,"enabled":true})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, shared) = scoped_request(
+        &app,
+        &project.id,
+        "POST",
+        "/v1/memory/search",
+        json!({"query":"artifact violet"}),
+    )
+    .await;
+    assert_eq!(shared[0]["scope_id"], story.id);
+    assert_eq!(
+        scoped_request(
+            &app,
+            &project.id,
+            "DELETE",
+            &format!("/v1/memory/{}", item.id),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    store.set_grant(&project.id, &story.id, false).unwrap();
+    let (_, revoked) = scoped_request(
+        &app,
+        &project.id,
+        "POST",
+        "/v1/memory/search",
+        json!({"query":"artifact violet"}),
+    )
+    .await;
+    assert_eq!(revoked, json!([]));
 }
 async fn turn(app: &Router, conversation: &str, text: &str) -> String {
     let id = Uuid::new_v4().to_string();

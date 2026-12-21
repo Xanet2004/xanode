@@ -84,17 +84,17 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 
 ## v0.4.0 · Workspaces, NAS y recuperación
 
-**Resultado:** ámbitos independientes, archivo de blobs y copias seguras al DS925+, cache/local-first, restauración.
+**Outcome:** independent workspace scopes, offline SQLite and network PostgreSQL/pgvector persistence on the DS925+, verified archival, synchronization and recovery (ADR-027).
 **Depende:** 0.3. F-07/08/34/27 base; NF-08/09/10/11.
 
-- [F04-01] Workspace CRUD/policy, filtros obligatorios de DB, FTS y vector; grants cross-workspace selectivos y revocables; pruebas de memoria/búsqueda cruzada. Sin abrir vault hasta cifrado verificado.
-- [F04-02] Object store local por hash/ID + manifest, cuotas, cache LRU, referencias; navegar artefactos autorizados.
-- [F04-03] Adapter NAS (share seguro configurado), transferencia temporal, checksum, state pending/verified, reintentos, reconstruir cache, job de archive configurable (diario), no borrar copia pendiente.
-- [F04-04] Snapshot SQLite coherente, export/import neutral, rotación, restore en directorio limpio; no DB activa en share. Cifrado de backups sensibles, no tokens.
-- [F04-05] Pruebas desconexión VPN/NAS, corrupción de blob, espacio bajo, descarga bajo demanda, reinicio durante subida, recuperación de snapshot y tombstone/purga.
-- [F04-06] Base de vault aislado (prototipo cifrado/clave, migración/backup y pruebas de fuga) sin personajes aún; si cifrado no se verifica, desactivar función. Revisar UI no mostrar espacios bloqueados.
+- [F04-01] Workspace ownership, CRUD/policy, default-deny cross-scope grants and scoped conversation, FTS and vector retrieval. Keep the unencrypted private vault unavailable.
+- [F04-02] Local storage abstraction, catalog, durable revision/outbox records, cache retention and disabled-by-default eviction of verified remote-derived cache.
+- [F04-03] Authenticated TLS PostgreSQL/pgvector archive adapter, idempotent transfers, verified digests, conflict and tombstone handling, reconnection/backoff and historical scoped retrieval.
+- [F04-04] Synology Container Manager deployment package, pinned image, migrations, least-privilege app role, health checks, backup/restore and Windows/Linux validation scripts.
+- [F04-05] Isolated local PostgreSQL integration, offline/reconnection, data integrity, revision conflicts, deletion and scope tests, migration and recovery.
+- [F04-06] Minimal workspace controls in egui and React, disabled private vault until encryption is verified, portable binaries and manual NAS acceptance checklist.
 
-**Salida:** zero cross-scope fixtures, archivar/leer objeto verificado, no borrar cuando NAS falla, restaurar DB y artefactos en env limpio. Indicar cuota/espacio. NAS no ejecuta servicios de inferencia. Requisito de privacidad completo se cierra 0.11.
+**Exit:** zero unauthorized retrieval in negative fixtures, verified remote archival and retrieval, offline write continuity, conflict/deletion handling and restoration in a clean environment. No NAS inference, mounted share or physical deployment required for local implementation. Physical LAN/VPN/NAS acceptance remains pending until the owner returns.
 
 ## v0.5.0 · Visión y adjuntos
 

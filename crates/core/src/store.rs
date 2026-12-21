@@ -81,7 +81,11 @@ pub enum Begin {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Connection>>);
+pub struct Store(
+    pub(crate) Arc<Mutex<Connection>>,
+    pub(crate) String,
+    pub(crate) String,
+);
 
 fn now() -> i64 {
     SystemTime::now()
@@ -110,7 +114,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=6).contains(&version) {
+        } else if !(0..=7).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -143,6 +147,12 @@ impl Store {
             tx.pragma_update(None, "user_version", 6)?;
             tx.commit()?;
         }
+        if version < 7 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/007_workspaces.sql"))?;
+            tx.pragma_update(None, "user_version", 7)?;
+            tx.commit()?;
+        }
         // Interrupted attempts survive restart with their last durable partial content.
         let tx = db.transaction()?;
         tx.execute("UPDATE messages SET status='failed' WHERE id IN (SELECT assistant_message_id FROM turns WHERE status='partial')", [])?;
@@ -151,7 +161,11 @@ impl Store {
             [],
         )?;
         tx.commit()?;
-        Ok(Self(Arc::new(Mutex::new(db))))
+        Ok(Self(
+            Arc::new(Mutex::new(db)),
+            PERSONAL.into(),
+            "personal-assistant".into(),
+        ))
     }
 
     pub(crate) fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
@@ -161,8 +175,11 @@ impl Store {
     pub fn create_conversation(&self, title: &str, profile: &str) -> Result<Conversation> {
         let id = Uuid::new_v4().to_string();
         let created_at = now();
-        self.db()?.execute("INSERT INTO conversations (id,workspace_id,title,profile_id,created_at) VALUES (?1,?2,?3,?4,?5)",
-            params![id, PERSONAL, title, profile, created_at])?;
+        let changed=self.db()?.execute("INSERT INTO conversations (id,workspace_id,title,profile_id,created_at) SELECT ?1,id,?3,?4,?5 FROM workspaces WHERE id=?2 AND archived=0",
+            params![id, self.workspace_id(), title, profile, created_at])?;
+        if changed != 1 {
+            return Err(StoreError::NotFound);
+        }
         Ok(Conversation {
             id,
             title: title.into(),
@@ -175,7 +192,7 @@ impl Store {
         let db = self.db()?;
         let mut stmt = db.prepare("SELECT id,title,profile_id,created_at FROM conversations WHERE workspace_id=?1 AND deleted_at IS NULL ORDER BY created_at DESC,rowid DESC")?;
         Ok(stmt
-            .query_map([PERSONAL], |r| {
+            .query_map([self.workspace_id()], |r| {
                 Ok(Conversation {
                     id: r.get(0)?,
                     title: r.get(1)?,
@@ -189,11 +206,11 @@ impl Store {
     pub fn delete_conversation(&self, id: &str) -> Result<()> {
         let db = self.db()?;
         let changed = db.execute("UPDATE conversations SET deleted_at=?1 WHERE id=?2 AND workspace_id=?3 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM turns WHERE conversation_id=?2 AND status='partial')",
-            params![now(), id, PERSONAL])?;
+            params![now(), id, self.workspace_id()])?;
         if changed != 0 {
             return Ok(());
         }
-        if visible(&db, id)? {
+        if visible(&db, id, self.workspace_id())? {
             Err(StoreError::Conflict)
         } else {
             Err(StoreError::NotFound)
@@ -202,7 +219,7 @@ impl Store {
 
     pub fn messages(&self, id: &str, before: i64, limit: u32) -> Result<Vec<Message>> {
         let db = self.db()?;
-        if !visible(&db, id)? {
+        if !visible(&db, id, self.workspace_id())? {
             return Err(StoreError::NotFound);
         }
         let mut stmt = db.prepare("SELECT m.id,m.sequence,m.role,m.text,m.status,t.id,m.created_at,t.error,t.usage_json FROM messages m LEFT JOIN turns t ON t.assistant_message_id=m.id WHERE m.conversation_id=?1 AND m.sequence<?2 ORDER BY m.sequence DESC LIMIT ?3")?;
@@ -223,10 +240,10 @@ impl Store {
         }
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        if !visible(&tx, conversation)? {
+        if !visible(&tx, conversation, self.workspace_id())? {
             return Err(StoreError::NotFound);
         }
-        if let Some(existing) = read_turn(&tx, &input.client_message_id)? {
+        if let Some(existing) = read_turn(&tx, &input.client_message_id, self.workspace_id())? {
             let (original, retry): (String,Option<String>) = tx.query_row("SELECT u.text,t.retry_of FROM turns t JOIN messages u ON u.id=t.user_message_id WHERE t.id=?1", [&existing.id], |r| Ok((r.get(0)?,r.get(1)?)))?;
             if existing.conversation_id != conversation
                 || existing.profile_id != input.profile_id
@@ -257,18 +274,19 @@ impl Store {
             "UPDATE conversations SET profile_id=?1 WHERE id=?2",
             params![input.profile_id, conversation],
         )?;
-        let turn = read_turn(&tx, &input.client_message_id)?.ok_or(StoreError::Database)?;
+        let turn = read_turn(&tx, &input.client_message_id, self.workspace_id())?
+            .ok_or(StoreError::Database)?;
         tx.commit()?;
         Ok(Begin::Started(turn))
     }
 
     pub fn turn(&self, id: &str) -> Result<Turn> {
         let db = self.db()?;
-        read_turn(&db, id)?.ok_or(StoreError::NotFound)
+        read_turn(&db, id, self.workspace_id())?.ok_or(StoreError::NotFound)
     }
 
     pub fn checkpoint(&self, id: &str, text: &str) -> Result<()> {
-        let changed=self.db()?.execute("UPDATE messages SET text=?1 WHERE id=(SELECT assistant_message_id FROM turns WHERE id=?2 AND status='partial')", params![text,id])?;
+        let changed=self.db()?.execute("UPDATE messages SET text=?1 WHERE id=(SELECT t.assistant_message_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?2 AND t.status='partial' AND c.workspace_id=?3)", params![text,id,self.workspace_id()])?;
         if changed == 1 {
             Ok(())
         } else {
@@ -278,8 +296,8 @@ impl Store {
     pub fn record_usage(&self, id: &str, usage: &TokenUsage) -> Result<()> {
         let value = serde_json::to_string(usage).map_err(|_| StoreError::Invalid)?;
         let changed = self.db()?.execute(
-            "UPDATE turns SET usage_json=?1 WHERE id=?2 AND status='partial'",
-            params![value, id],
+            "UPDATE turns SET usage_json=?1 WHERE id=?2 AND status='partial' AND conversation_id IN (SELECT id FROM conversations WHERE workspace_id=?3)",
+            params![value, id, self.workspace_id()],
         )?;
         if changed != 1 {
             return Err(StoreError::Conflict);
@@ -294,14 +312,14 @@ impl Store {
         let mut db = self.db()?;
         let tx = db.transaction()?;
         let changed = tx.execute(
-            "UPDATE turns SET status=?1,error=?2 WHERE id=?3 AND status='partial'",
-            params![status, error, id],
+            "UPDATE turns SET status=?1,error=?2 WHERE id=?3 AND status='partial' AND conversation_id IN (SELECT id FROM conversations WHERE workspace_id=?4)",
+            params![status, error, id, self.workspace_id()],
         )?;
         if changed != 1 {
             return Err(StoreError::Conflict);
         }
         tx.execute("UPDATE messages SET text=?1,status=?2 WHERE id=(SELECT assistant_message_id FROM turns WHERE id=?3)",params![text,status,id])?;
-        let turn = read_turn(&tx, id)?.ok_or(StoreError::Database)?;
+        let turn = read_turn(&tx, id, self.workspace_id())?.ok_or(StoreError::Database)?;
         if status == "committed" {
             crate::memory::queue_candidate(&tx, &turn)?;
         }
@@ -311,7 +329,7 @@ impl Store {
 
     pub fn context(&self, conversation: &str, budget: usize) -> Result<Vec<Message>> {
         let db = self.db()?;
-        if !visible(&db, conversation)? {
+        if !visible(&db, conversation, self.workspace_id())? {
             return Err(StoreError::NotFound);
         }
         let mut stmt=db.prepare("SELECT id,sequence,role,text,status,NULL,created_at,NULL,NULL FROM messages WHERE conversation_id=?1 AND status='committed' ORDER BY sequence DESC")?;
@@ -342,8 +360,8 @@ impl Store {
     }
 }
 
-fn visible(db: &Connection, id: &str) -> Result<bool> {
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND workspace_id=?2 AND deleted_at IS NULL)",params![id,PERSONAL],|r|r.get(0))?)
+fn visible(db: &Connection, id: &str, workspace: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM conversations c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL AND w.archived=0)",params![id,workspace],|r|r.get(0))?)
 }
 
 fn message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
@@ -385,8 +403,8 @@ fn insert_message(
     Ok(id)
 }
 
-fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
-    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error,t.usage_json FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL",params![id,PERSONAL],|r|{
+fn read_turn(db: &Connection, id: &str, workspace: &str) -> Result<Option<Turn>> {
+    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error,t.usage_json FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN workspaces w ON w.id=c.workspace_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL AND w.archived=0",params![id,workspace],|r|{
         let status:String=r.get(5)?;let text:String=r.get(6)?;let phase=if status=="partial"{if text.is_empty(){"waiting_provider"}else{"streaming"}}else{status.as_str()}.to_owned();
         Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase,usage:read_usage(r,8)?})}).optional()?)
 }
@@ -498,7 +516,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            6
+            7
         );
         assert!(Store::open(&path).is_err());
         drop(store);
