@@ -37,6 +37,7 @@ pub struct Config {
     pub system_context: bool,
     pub assistant_role: String,
     pub archive: Option<crate::postgres_archive::ArchiveConfig>,
+    pub vision: crate::attachments::VisionConfig,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -91,6 +92,7 @@ impl Default for Config {
             system_context: true,
             assistant_role: String::new(),
             archive: None,
+            vision: Default::default(),
         }
     }
 }
@@ -114,7 +116,7 @@ impl Config {
         }
         crate::provider::validate_profiles(&config.profiles)
             .map_err(|_| ConfigError::InvalidFormat)?;
-        if !config.memory.validate() {
+        if !config.memory.validate() || !config.vision.validate() {
             return Err(ConfigError::InvalidFormat);
         }
         if config

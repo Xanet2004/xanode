@@ -446,6 +446,45 @@ mod tests {
             )
             .unwrap();
         assert!(offline.sync_once(&store).await.is_err());
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let conversation = scoped
+            .create_conversation("Synthetic offline image", "mock")
+            .unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            32,
+            16,
+            image::Rgb([14, 128, 255]),
+        ))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+        let bytes = bytes.into_inner();
+        let attachment = scoped
+            .add_attachment(&conversation.id, "image/png", bytes.clone())
+            .unwrap();
+        let crate::store::Begin::Started(image_turn) = scoped
+            .begin(
+                &conversation.id,
+                &crate::store::NewTurn {
+                    client_message_id: uuid::Uuid::new_v4().to_string(),
+                    profile_id: "mock".into(),
+                    text: "Synthetic offline attachment".into(),
+                    retry_of: None,
+                    attachment_ids: vec![attachment.id.clone()],
+                },
+            )
+            .unwrap()
+        else {
+            panic!("Expected new turn")
+        };
+        scoped
+            .finish(&image_turn.id, "failed", "", Some("vision_unavailable"))
+            .unwrap();
+        assert!(offline.sync_once(&store).await.is_err());
+        assert_eq!(
+            scoped.attachment(&conversation.id, &attachment.id).unwrap(),
+            bytes
+        );
         assert_eq!(
             store.workspace_memory().list().unwrap()[0].text,
             updated.text
@@ -460,6 +499,28 @@ mod tests {
         while store.archive_status().unwrap().pending > 0 {
             archive.sync_once(&store).await.unwrap();
         }
+        let image_record = archive
+            .fetch(&scoped, "message", &image_turn.user_message_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            STANDARD
+                .decode(
+                    image_record["attachments"][0]["original_base64"]
+                        .as_str()
+                        .unwrap()
+                )
+                .unwrap(),
+            bytes
+        );
+        assert!(
+            archive
+                .fetch(&store, "message", &image_turn.user_message_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             archive
                 .fetch(&store, "memory", &personal.id)

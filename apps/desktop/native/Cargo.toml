@@ -13,7 +13,9 @@ ureq = { version = "3", default-features = false, features = ["json", "native-tl
 url = "2"
 directories = "6"
 uuid = { version = "1", features = ["v4"] }
+base64 = "0.23.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "=0.18.0"
 
 [dev-dependencies]
 egui_commonmark = { version = "=0.26.0", features = ["better_syntax_highlighting"] }
-image = { version = "0.25", default-features = false, features = ["png"] }

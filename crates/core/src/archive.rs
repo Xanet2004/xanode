@@ -69,6 +69,24 @@ fn payload(db: &Connection, key: &RecordKey) -> Result<String> {
         return Ok("null".into());
     };
     let mut value: Value = serde_json::from_str(&raw).map_err(|_| StoreError::Database)?;
+    if key.kind == "message" {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let mut query=db.prepare("SELECT id,mime,width,height,original FROM attachments WHERE message_id=?1 ORDER BY position")?;
+        let attachments=query.query_map([&key.record_id],|row|Ok(serde_json::json!({"id":row.get::<_,String>(0)?,"mime":row.get::<_,String>(1)?,"width":row.get::<_,u32>(2)?,"height":row.get::<_,u32>(3)?,"original_base64":STANDARD.encode(row.get::<_,Vec<u8>>(4)?)})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        if !attachments.is_empty() {
+            value["attachments"] = serde_json::json!(attachments);
+        }
+    }
+    if key.kind == "turn" {
+        let profile: Option<String> = db.query_row(
+            "SELECT inference_profile_id FROM turns WHERE id=?1",
+            [&key.record_id],
+            |row| row.get(0),
+        )?;
+        if let Some(profile) = profile {
+            value["inference_profile_id"] = serde_json::json!(profile);
+        }
+    }
     if key.kind == "memory" {
         let embedding = db.query_row("SELECT e.vector FROM memory_embeddings e JOIN memory_chunks c ON c.scope_id=e.scope_id AND c.rowid=e.chunk_id JOIN memory_scopes s ON s.id=c.scope_id WHERE s.workspace_id=?1 AND c.item_id=?2 AND e.model_id=?3",params![key.workspace_id,key.record_id,crate::embedding::MODEL_ID],|r|r.get::<_,Vec<u8>>(0)).optional()?;
         if let Some(bytes) = embedding {

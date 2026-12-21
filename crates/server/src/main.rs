@@ -106,6 +106,10 @@ async fn main() -> ExitCode {
     {
         tracing::warn!("Archive configuration is unavailable; local storage remains active");
     }
+    if chat.configure_vision(config.vision).is_err() {
+        tracing::error!("Invalid vision configuration");
+        return ExitCode::FAILURE;
+    }
     let admin_token = env::var("XANODE_ADMIN_TOKEN").ok();
     if config.remote.is_some() && admin_token.is_none() {
         tracing::error!("Remote access requires an admin token");

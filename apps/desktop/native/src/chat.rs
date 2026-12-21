@@ -1,4 +1,5 @@
 use crate::{Connection, HealthApp, theme::Theme};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -62,6 +63,15 @@ pub(crate) fn configured_origin() -> String {
 mod connection_tests {
     use super::*;
     #[test]
+    fn clipboard_image_is_encoded_as_synthetic_png() {
+        let image = egui::ColorImage::filled([32, 16], egui::Color32::RED);
+        let bytes = clipboard_png(&image).unwrap();
+        assert_eq!(image_mime(&bytes).unwrap(), "image/png");
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (32, 16));
+        assert_eq!(decoded.to_rgba8().get_pixel(0, 0).0, [255, 0, 0, 255]);
+    }
+    #[test]
     fn remote_server_requires_https_and_an_origin() {
         assert_eq!(
             server_origin("https://core.example:3443/").unwrap(),
@@ -107,6 +117,108 @@ struct Message {
     error: Option<String>,
     #[serde(default)]
     usage: Option<Value>,
+    #[serde(default)]
+    attachments: Vec<ImageAttachment>,
+    #[serde(default)]
+    inference_profile_id: Option<String>,
+}
+#[derive(Clone, Deserialize)]
+struct ImageAttachment {
+    id: String,
+    width: u32,
+    height: u32,
+    mime: String,
+}
+const MAX_IMAGE_BYTES: usize = 6 * 1024 * 1024;
+fn read_image_file(path: &std::path::Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| "Unable to open image.")?;
+    let mut bytes = Vec::new();
+    file.take((MAX_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Unable to read image.")?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("Image exceeds 6 MiB.".into());
+    }
+    Ok(bytes)
+}
+fn image_mime(bytes: &[u8]) -> Result<&'static str> {
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => Ok("image/png"),
+        Ok(image::ImageFormat::Jpeg) => Ok("image/jpeg"),
+        Ok(image::ImageFormat::WebP) => Ok("image/webp"),
+        _ => Err("Select a PNG, JPEG or WebP image.".into()),
+    }
+}
+fn clipboard_png(color: &egui::ColorImage) -> Result<Vec<u8>> {
+    let [width, height] = color.size;
+    if width > 4096 || height > 4096 || width.saturating_mul(height) > 16_000_000 {
+        return Err("Clipboard image is too large.".into());
+    }
+    use image::ImageEncoder as _;
+    let rgba: Vec<_> = color
+        .pixels
+        .iter()
+        .flat_map(|pixel| pixel.to_srgba_unmultiplied())
+        .collect();
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(
+            &rgba,
+            width as u32,
+            height as u32,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|_| "Unable to encode clipboard image.")?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("Clipboard image exceeds 6 MiB.".into());
+    }
+    Ok(bytes)
+}
+fn preview(client: &Client, conversation: &str, id: &str) -> Result<egui::ColorImage> {
+    let data: Value = client.api(
+        "GET",
+        &format!("/conversations/{conversation}/attachments/{id}"),
+        None,
+    )?;
+    let encoded = data["data"].as_str().ok_or("Invalid image preview.")?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Image preview exceeds limits.".into());
+    }
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|_| "Invalid image preview.")?;
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(384);
+    limits.max_image_height = Some(384);
+    limits.max_alloc = Some(2 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader
+        .decode()
+        .map_err(|_| "Invalid image preview.")?
+        .to_rgba8();
+    if image.width() > 384 || image.height() > 384 {
+        return Err("Image preview exceeds limits.".into());
+    }
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+fn fetch_drafts(client: &Client, conversation: &str) -> Result<Update> {
+    let images: Vec<ImageAttachment> = client.api(
+        "GET",
+        &format!("/conversations/{conversation}/attachments"),
+        None,
+    )?;
+    let mut previews = Vec::new();
+    for image in images {
+        let color = preview(client, conversation, &image.id)?;
+        previews.push((image, color));
+    }
+    Ok(Update::Drafts(conversation.into(), previews))
 }
 #[derive(Clone, Deserialize)]
 struct Model {
@@ -124,6 +236,8 @@ struct Capabilities {
     max_output_tokens: Option<usize>,
     #[serde(default)]
     reasoning_options: Vec<Value>,
+    #[serde(default)]
+    vision: Option<bool>,
 }
 #[derive(Deserialize)]
 struct Page {
@@ -141,6 +255,8 @@ struct Turn {
     phase: String,
     #[serde(default)]
     usage: Option<Value>,
+    #[serde(default)]
+    inference_profile_id: Option<String>,
 }
 #[derive(Clone, Serialize, PartialEq, Eq)]
 struct Request {
@@ -148,6 +264,7 @@ struct Request {
     profile_id: String,
     text: String,
     retry_of: Option<String>,
+    attachment_ids: Vec<String>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -228,6 +345,8 @@ enum Update {
     Settings(ProviderSettings, String),
     Diagnostic(String, Option<Value>),
     Workspaces(Vec<Workspace>, Vec<String>, Value),
+    Drafts(String, Vec<(ImageAttachment, egui::ColorImage)>),
+    Preview(String, String, egui::ColorImage),
 }
 
 #[derive(Clone, Deserialize)]
@@ -301,6 +420,9 @@ pub struct ChatApp {
     title: String,
     draft: String,
     messages: Vec<Message>,
+    draft_images: Vec<(ImageAttachment, egui::TextureHandle)>,
+    images_ready: bool,
+    history_preview: Option<(String, egui::TextureHandle)>,
     before: Option<i64>,
     live: Option<Turn>,
     busy: bool,
@@ -364,6 +486,9 @@ impl ChatApp {
         self.before = None;
         self.pending_request = None;
         self.draft.clear();
+        self.draft_images.clear();
+        self.images_ready = false;
+        self.history_preview = None;
         self.title.clear();
         self.busy = false;
         self.delete_pending = false;
@@ -410,6 +535,9 @@ impl ChatApp {
             title: String::new(),
             draft: String::new(),
             messages: Vec::new(),
+            draft_images: Vec::new(),
+            images_ready: false,
+            history_preview: None,
             before: None,
             live: None,
             busy: false,
@@ -505,6 +633,9 @@ impl ChatApp {
         self.live = None;
         self.before = None;
         self.draft.clear();
+        self.draft_images.clear();
+        self.images_ready = false;
+        self.history_preview = None;
         self.title.clear();
         self.pending_request = None;
         self.delete_pending = false;
@@ -670,6 +801,9 @@ impl ChatApp {
         self.stop_stream();
         self.selected = id;
         self.messages.clear();
+        self.draft_images.clear();
+        self.images_ready = false;
+        self.history_preview = None;
         self.live = None;
         self.before = None;
         self.delete_pending = false;
@@ -678,6 +812,62 @@ impl ChatApp {
             self.profile = item.profile_id.clone();
         }
         self.history(ctx, self.selected.clone(), None);
+        self.load_drafts(ctx);
+    }
+    fn load_drafts(&mut self, ctx: &egui::Context) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.busy = true;
+        self.images_ready = false;
+        let id = self.selected.clone();
+        self.spawn(ctx, move |client| fetch_drafts(&client, &id));
+    }
+    fn upload_images(&mut self, ctx: &egui::Context, images: Vec<Vec<u8>>) {
+        if images.is_empty()
+            || self.busy
+            || !self.images_ready
+            || !self.online
+            || self.selected.is_empty()
+        {
+            return;
+        }
+        if self.draft_images.len() + images.len() > 4 {
+            self.error = "Attach at most four images per message.".into();
+            return;
+        }
+        if let Some(error) = images.iter().find_map(|bytes| image_mime(bytes).err()) {
+            self.error = error;
+            return;
+        }
+        self.busy = true;
+        self.images_ready = false;
+        self.error.clear();
+        let id = self.selected.clone();
+        self.spawn(ctx, move |client| {
+            for bytes in images {
+                let mime = image_mime(&bytes)?;
+                client.api::<ImageAttachment>(
+                    "POST",
+                    &format!("/conversations/{id}/attachments"),
+                    Some(json!({"mime":mime,"data":STANDARD.encode(bytes)})),
+                )?;
+            }
+            fetch_drafts(&client, &id)
+        });
+    }
+    fn remove_image(&mut self, ctx: &egui::Context, attachment: String) {
+        self.busy = true;
+        self.images_ready = false;
+        let id = self.selected.clone();
+        self.spawn(ctx, move |client| {
+            client.api::<Value>(
+                "DELETE",
+                &format!("/conversations/{id}/attachments/{attachment}"),
+                None,
+            )?;
+            fetch_drafts(&client, &id)
+        });
     }
     fn stop_stream(&mut self) {
         if let Some((_, flag)) = self.stream.take() {
@@ -771,7 +961,9 @@ impl ChatApp {
         } else {
             self.draft.clone()
         };
-        if retry.is_none() && text.trim().is_empty() {
+        if retry.is_none()
+            && (!self.images_ready || text.trim().is_empty() && self.draft_images.is_empty())
+        {
             return;
         }
         let mut input = Request {
@@ -779,12 +971,21 @@ impl ChatApp {
             profile_id: self.profile.clone(),
             text,
             retry_of: retry,
+            attachment_ids: Vec::new(),
         };
+        if input.retry_of.is_none() {
+            input.attachment_ids = self
+                .draft_images
+                .iter()
+                .map(|(a, _)| a.id.clone())
+                .collect();
+        }
         if let Some((conversation, previous)) = &self.pending_request
             && conversation == &self.selected
             && previous.profile_id == input.profile_id
             && previous.text == input.text
             && previous.retry_of == input.retry_of
+            && previous.attachment_ids == input.attachment_ids
         {
             input = previous.clone();
         }
@@ -806,6 +1007,31 @@ impl ChatApp {
     fn updates(&mut self, ctx: &egui::Context) {
         while let Ok(update) = self.receiver.try_recv() {
             match update {
+                Update::Drafts(conversation, images) if conversation == self.selected => {
+                    self.images_ready = true;
+                    self.draft_images = images
+                        .into_iter()
+                        .map(|(a, color)| {
+                            let texture = ctx.load_texture(
+                                format!("draft-{}", a.id),
+                                color,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            (a, texture)
+                        })
+                        .collect();
+                    self.busy = false;
+                }
+                Update::Preview(conversation, id, color) if conversation == self.selected => {
+                    self.history_preview = Some((
+                        id.clone(),
+                        ctx.load_texture(
+                            format!("preview-{id}"),
+                            color,
+                            egui::TextureOptions::LINEAR,
+                        ),
+                    ));
+                }
                 Update::Workspaces(items, grants, status) => {
                     self.workspaces = items;
                     self.workspace_grants = grants;
@@ -888,9 +1114,16 @@ impl ChatApp {
                 }
                 Update::Started(id, turn) => {
                     self.busy = false;
+                    let is_retry = self
+                        .pending_request
+                        .as_ref()
+                        .is_some_and(|(_, request)| request.retry_of.is_some());
                     self.pending_request = None;
                     if self.selected == id {
-                        self.draft.clear();
+                        if !is_retry {
+                            self.draft.clear();
+                            self.draft_images.clear();
+                        }
                         let turn_id = turn.id.clone();
                         self.live = Some(turn);
                         self.history(ctx, id, None);
@@ -1506,10 +1739,19 @@ impl eframe::App for ChatApp {
                 }
             });
             let mut diagnostic_request = None;
+            let mut preview_request = None;
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .id_salt("messages")
-                .max_height((ui.available_height() - 100.).max(40.))
+                .max_height(
+                    (ui.available_height()
+                        - if self.draft_images.is_empty() {
+                            140.
+                        } else {
+                            260.
+                        })
+                    .max(40.),
+                )
                 .show(ui, |ui| {
                     for message in &self.messages {
                         theme.card().show(ui, |ui| {
@@ -1533,6 +1775,28 @@ impl eframe::App for ChatApp {
                                 .wrap()
                                 .selectable(true),
                             );
+                            for attachment in &message.attachments {
+                                ui.horizontal(|ui| {
+                                    ui.small(format!(
+                                        "{} · {} × {}",
+                                        attachment.mime, attachment.width, attachment.height
+                                    ));
+                                    if ui.button("View image").clicked() {
+                                        preview_request = Some(attachment.id.clone());
+                                    }
+                                });
+                                if let Some((id, texture)) = &self.history_preview
+                                    && id == &attachment.id
+                                {
+                                    ui.image((texture.id(), texture.size_vec2()));
+                                }
+                            }
+                            if let Some(profile) = live
+                                .and_then(|turn| turn.inference_profile_id.as_ref())
+                                .or(message.inference_profile_id.as_ref())
+                            {
+                                ui.small(format!("Vision profile: {profile}"));
+                            }
                             let status = live.map(|t| t.status.as_str()).unwrap_or(&message.status);
                             if let Some(usage) = live
                                 .and_then(|turn| turn.usage.as_ref())
@@ -1617,6 +1881,13 @@ impl eframe::App for ChatApp {
                     Ok(Update::Diagnostic(id, value))
                 });
             }
+            if let Some(id) = preview_request {
+                let conversation = self.selected.clone();
+                self.spawn(&ctx, move |client| {
+                    let color = preview(&client, &conversation, &id)?;
+                    Ok(Update::Preview(conversation, id, color))
+                });
+            }
             if partial.is_none()
                 && let Some(last) = self.messages.last()
                 && matches!(last.status.as_str(), "failed" | "cancelled")
@@ -1624,6 +1895,67 @@ impl eframe::App for ChatApp {
                 && ui.button("Retry last turn").clicked()
             {
                 self.send(&ctx, Some(id));
+            }
+            let image_enabled = self.online && !self.busy && partial.is_none() && self.images_ready;
+            let mut selected_files = Vec::new();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(image_enabled, egui::Button::new("Attach image"))
+                    .clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                        .pick_file()
+                {
+                    selected_files.push(read_image_file(&path));
+                }
+                if ui
+                    .add_enabled(
+                        self.online && !self.busy && partial.is_none(),
+                        egui::Button::new("Reload attachments"),
+                    )
+                    .clicked()
+                {
+                    self.load_drafts(&ctx);
+                }
+                if let Some(model) = self.models.iter().find(|m| m.id == self.profile) {
+                    ui.small(match model.capabilities.vision {
+                        Some(true) => "Vision supported",
+                        Some(false) => "Text model; vision delegate required",
+                        None => "Vision capability unknown",
+                    });
+                }
+            });
+            let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+            if !dropped.is_empty() {
+                if !image_enabled {
+                    self.error =
+                        "Wait until the conversation is ready before attaching images.".into();
+                } else if dropped.len() > 4 {
+                    selected_files.push(Err("Attach at most four images per message.".into()));
+                } else {
+                    for file in dropped {
+                        selected_files.push(read_image_file(file.path()));
+                    }
+                }
+            }
+            let mut remove_image = None;
+            ui.horizontal_wrapped(|ui| {
+                for (attachment, texture) in &self.draft_images {
+                    ui.vertical(|ui| {
+                        let scale = (96. / texture.size_vec2().max_elem()).min(1.);
+                        ui.image((texture.id(), texture.size_vec2() * scale));
+                        ui.small(format!("{} × {}", attachment.width, attachment.height));
+                        if ui
+                            .add_enabled(image_enabled, egui::Button::new("Remove image"))
+                            .clicked()
+                        {
+                            remove_image = Some(attachment.id.clone());
+                        }
+                    });
+                }
+            });
+            if let Some(id) = remove_image {
+                self.remove_image(&ctx, id);
             }
             let message_label = ui.label("Message").id;
             ui.horizontal(|ui| {
@@ -1634,16 +1966,26 @@ impl eframe::App for ChatApp {
                         .models
                         .iter()
                         .any(|m| m.id == self.profile && m.capabilities.available);
-                ui.add_sized(
-                    [(ui.available_width() - 90.).max(70.), 50.],
-                    egui::TextEdit::multiline(&mut self.draft)
-                        .hint_text("Message Xanode")
-                        .char_limit(16000),
-                )
-                .labelled_by(message_label);
+                let editor = ui
+                    .add_sized(
+                        [(ui.available_width() - 90.).max(70.), 50.],
+                        egui::TextEdit::multiline(&mut self.draft)
+                            .hint_text("Message Xanode")
+                            .char_limit(16000),
+                    )
+                    .labelled_by(message_label);
+                if editor.has_focus() && image_enabled {
+                    for event in ctx.input(|input| input.events.clone()) {
+                        if let egui::Event::PasteImage(image) = event {
+                            selected_files.push(clipboard_png(&image));
+                        }
+                    }
+                }
                 if ui
                     .add_enabled(
-                        enabled && !self.draft.trim().is_empty(),
+                        enabled
+                            && self.images_ready
+                            && (!self.draft.trim().is_empty() || !self.draft_images.is_empty()),
                         egui::Button::new("Send"),
                     )
                     .clicked()
@@ -1651,6 +1993,12 @@ impl eframe::App for ChatApp {
                     self.send(&ctx, None);
                 }
             });
+            if !selected_files.is_empty() {
+                match selected_files.into_iter().collect::<Result<Vec<_>>>() {
+                    Ok(images) => self.upload_images(&ctx, images),
+                    Err(error) => self.error = error,
+                }
+            }
         });
     }
 }
@@ -1666,6 +2014,10 @@ fn error_message(code: &str) -> &'static str {
         "worker_unavailable" => "The configured inference worker is unavailable.",
         "provider_timeout" => "The model provider timed out.",
         "model_unavailable" => "The model is not available locally.",
+        "vision_unavailable" => {
+            "This model cannot process images. Select a vision-capable model or configure a local vision delegate."
+        }
+        "invalid_image" => "The image could not be decoded or prepared.",
         "context_limit" => "The model context limit was exceeded.",
         "output_token_limit" => {
             "Output token limit reached, including reasoning. Increase the output limit or adjust reasoning."

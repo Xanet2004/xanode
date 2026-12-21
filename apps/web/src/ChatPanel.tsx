@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
+import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn, type ImageAttachment } from './chat';
 import ModelSettings from './ModelSettings';
 
 type MemoryDiagnostic = { decision: string; hits: number; references?: { id: string; version: number }[] };
+type DraftImage = ImageAttachment & { preview: string };
+const MAX_FILE_BYTES=6*1024*1024;
+function imageData(file: File):Promise<string>{
+  if(file.size>MAX_FILE_BYTES || !['image/png','image/jpeg','image/webp'].includes(file.type)) return Promise.reject(new Error('Select a PNG, JPEG or WebP image up to 6 MiB.'));
+  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Unable to read image.'));reader.readAsDataURL(file);});
+}
 
 export default function ChatPanel({ online, connection }: { online: boolean; connection: ServerConnection }) {
   const api = useCallback(<T,>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) => requestApi<T>(path, method, body, signal, connection), [connection]);
@@ -12,6 +18,9 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   const [profile, setProfile] = useState('');
   const [title, setTitle] = useState('');
   const [draft, setDraft] = useState('');
+  const [images,setImages]=useState<DraftImage[]>([]);
+  const [imagesReady,setImagesReady]=useState(false);
+  const [historyImage,setHistoryImage]=useState<{id:string;data:string}|null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [before, setBefore] = useState<number | null>(null);
   const [live, setLive] = useState<Turn | null>(null);
@@ -42,7 +51,35 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
     setMessages(page.messages); setBefore(page.next_before);
     const partial = [...page.messages].reverse().find(m => m.status === 'partial' && m.turn_id);
     setStreamId(partial?.turn_id ?? '');
-    if (!partial) setLive(null);
+    if (!partial) {
+      setLive(null);
+      const last=page.messages.at(-1);
+      if(last?.status==='failed')setError(errorText(last.error??null));
+    }
+  }
+  const drafts=useCallback(async(id:string,signal?:AbortSignal)=>{
+    const items=await api<ImageAttachment[]>(`/conversations/${id}/attachments`,'GET',undefined,signal);
+    const result:DraftImage[]=[];
+    for (const item of items) {
+      const {data}=await api<{data:string}>(`/conversations/${id}/attachments/${item.id}`,'GET',undefined,signal);
+      result.push({...item,preview:data});
+    }
+    if(current.current===id && !signal?.aborted) {setImages(result);setImagesReady(true);}
+  },[api]);
+  async function addImages(files:File[]) {
+    if(files.length===0)return;
+    if(busy || !imagesReady || !selected || !online || live?.status==='partial'){setError('Wait until the conversation is ready before attaching images.');return;}
+    if(images.length+files.length>4){setError('Attach at most four images per message.');return;}
+    const id=selected;setBusy(true);setImagesReady(false);setError('');
+    try {for(const file of files){await api(`/conversations/${id}/attachments`,'POST',{mime:file.type,data:await imageData(file)});}}
+    catch(e){report(e);} finally { try{await drafts(id);}catch(e){report(e);}setBusy(false); }
+  }
+  async function removeImage(id:string) {
+    setBusy(true);setImagesReady(false);setError('');const conversation=selected;
+    try{await api(`/conversations/${conversation}/attachments/${id}`,'DELETE');await drafts(conversation);}catch(e){report(e);}finally{setBusy(false);}
+  }
+  async function viewImage(id:string){
+    const conversation=selected;try{const {data}=await api<{data:string}>(`/conversations/${conversation}/attachments/${id}`);if(current.current===conversation)setHistoryImage({id,data});}catch(e){report(e);}
   }
 
   useEffect(() => {
@@ -100,6 +137,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
     current.current = selected;
     if (!selected || !online) return;
     const controller = new AbortController();
+    void drafts(selected,controller.signal).catch(e=>{if(!controller.signal.aborted) report(e);});
     void api<Page>(`/conversations/${selected}/messages`, 'GET', undefined, controller.signal).then(page => {
       if (controller.signal.aborted || current.current !== selected) return;
       setMessages(page.messages); setBefore(page.next_before);
@@ -108,13 +146,14 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
       if (!partial) setLive(null);
     }).catch(e => { if (!controller.signal.aborted) report(e); });
     return () => controller.abort();
-  }, [selected, online, api]);
+  }, [selected, online, api, drafts]);
 
   useEffect(() => { if (live) scroll.current?.scrollTo({ top: scroll.current.scrollHeight }); }, [live]);
 
   function select(id: string) {
+    if(current.current===id)return;
     const conversation = conversations.find(c => c.id === id);
-    current.current = id; setSelected(id); setMessages([]); setLive(null); setStreamId(''); setError('');
+    current.current = id; setSelected(id); setMessages([]); setLive(null); setStreamId(''); setError('');setImages([]);setImagesReady(false);setHistoryImage(null);
     if (conversation) setProfile(conversation.profile_id);
   }
 
@@ -127,11 +166,12 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   }
 
   async function send(retryOf?: string) {
-    if (busy || !selected || !profile || (!retryOf && !draft.trim())) return;
+    if (busy || !selected || !profile || (!retryOf && (!imagesReady || (!draft.trim() && !images.length)))) return;
     const conversation = selected;
     let input = request.current?.input;
-    if (!input || request.current?.conversation !== conversation || input.text !== (retryOf ? '' : draft) || input.profile_id !== profile || input.retry_of !== retryOf) {
-      input = { client_message_id: crypto.randomUUID(), profile_id: profile, text: retryOf ? '' : draft, ...(retryOf ? { retry_of: retryOf } : {}) };
+    const attachmentIds=retryOf?[]:images.map(image=>image.id);
+    if (!input || request.current?.conversation !== conversation || input.text !== (retryOf ? '' : draft) || input.profile_id !== profile || input.retry_of !== retryOf || JSON.stringify(input.attachment_ids??[])!==JSON.stringify(attachmentIds)) {
+      input = { client_message_id: crypto.randomUUID(), profile_id: profile, text: retryOf ? '' : draft, ...(retryOf ? { retry_of: retryOf } : {}), attachment_ids:attachmentIds };
       request.current = { conversation, input };
     }
     setBusy(true); setError('');
@@ -139,7 +179,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
       const turn = await api<Turn>(`/conversations/${conversation}/turns`, 'POST', input);
       request.current = null;
       if (current.current !== conversation) return;
-      if (!retryOf) setDraft('');
+      if (!retryOf) {setDraft('');setImages([]);}
       setLive(turn);
       await history(conversation);
     } catch (e) { report(e); } finally { setBusy(false); }
@@ -193,6 +233,8 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
               <p>{live?.assistant_message_id === m.id ? live.text : m.text}</p>
+              {m.attachments?.map(attachment=><div key={attachment.id}><small>{attachment.mime} · {attachment.width} × {attachment.height}</small> <button type="button" onClick={()=>void viewImage(attachment.id)}>View image</button>{historyImage?.id===attachment.id&&<img className="attachment-preview" alt="Conversation attachment" src={`data:image/png;base64,${historyImage.data}`}/>}</div>)}
+              {(live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id)&&<small>Vision profile · {live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id}</small>}
               {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage) && <small>Tokens · {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage)}</small>}
               {m.role === 'assistant' && m.status !== 'partial' && m.turn_id && <details onToggle={event => {
                 const id = m.turn_id!;
@@ -211,9 +253,13 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             <button disabled={!online || busy} onClick={() => void history(selected).catch(report)}>Refresh conversation</button>
             {partial && <button disabled={!online} onClick={() => void api<Turn>(`/turns/${partial}/cancel`, 'POST', {}).catch(report)}>Stop</button>}
           </div>
-          <form onSubmit={e => { e.preventDefault(); void send(); }}>
-            <textarea aria-label="Message" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Message Xanode" rows={3} maxLength={16000} />
-            <button type="submit" disabled={!online || available === false || busy || !!partial || !draft.trim()}>Send</button>
+          <form onSubmit={e => { e.preventDefault(); void send(); }} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching images.');else void addImages(Array.from(e.dataTransfer.files));}}>
+            <label>Attach images <input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={!online||busy||!!partial||!imagesReady} onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value='';void addImages(files);}}/></label>
+            {!imagesReady&&<button type="button" disabled={!online||busy} onClick={()=>void drafts(selected).catch(report)}>Reload attachments</button>}
+            <small>{models.find(m=>m.id===profile)?.capabilities.vision===true?'Vision supported':'Vision model or configured delegate required for images'}</small>
+            {images.map(image=><div key={image.id} className="attachment-draft"><img className="attachment-preview" alt="Draft image" src={`data:image/png;base64,${image.preview}`}/><small>{image.width} × {image.height}</small><button type="button" disabled={busy||!!partial} onClick={()=>void removeImage(image.id)}>Remove image</button></div>)}
+            <textarea aria-label="Message" value={draft} onChange={e => setDraft(e.target.value)} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching images.');else void addImages(files);}}} placeholder="Message Xanode" rows={3} maxLength={16000} />
+            <button type="submit" disabled={!online || available === false || busy || !!partial || !imagesReady || (!draft.trim()&&!images.length)}>Send</button>
           </form>
           {available === false && <small>Model unavailable. Check the provider or select another profile.</small>}
         </>}

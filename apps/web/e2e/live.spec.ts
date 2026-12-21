@@ -114,6 +114,22 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await expect(workspace.getByRole('checkbox',{name:'Synthetic web project'})).not.toBeChecked();
     await page.getByRole('button',{name:'Search memories',exact:true}).click();
     await expect(page.getByText('Synthetic project plum',{exact:true})).toHaveCount(0);
+    await page.getByRole('button',{name:'First synthetic conversation',exact:true}).click();
+    const png=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=32;canvas.height=16;const context=canvas.getContext('2d')!;context.fillStyle='#ff0000';context.fillRect(0,0,32,16);return canvas.toDataURL('image/png').split(',')[1];});
+    const input=page.getByLabel('Attach images');
+    const file={name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
+    await input.setInputFiles(file);
+    await expect(page.getByAltText('Draft image')).toBeVisible();
+    await page.getByRole('button',{name:'Remove image',exact:true}).click();
+    await expect(page.getByAltText('Draft image')).toHaveCount(0);
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(file);
+    await expect(page.getByAltText('Draft image')).toBeVisible();
+    await page.getByRole('textbox',{name:'Message',exact:true}).fill('What is in this synthetic image?');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
+    await expect(page.getByRole('alert')).toContainText('cannot process images');
+    await page.getByRole('button',{name:'View image',exact:true}).click();
+    await expect(page.getByAltText('Conversation attachment')).toBeVisible();
   } finally {
     await stopServer(server);
     await rm(data, { recursive: true, force: true });

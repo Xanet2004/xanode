@@ -28,6 +28,7 @@ max_output_tokens = 256
 # context_tokens = 8192
 # max_output_tokens = 2048  # Conservative starting budget for large offloaded models.
 # api_key_env = "XANODE_STRATA_API_KEY"
+# vision_enabled = false  # Set true only when the local Strata vision encoder is confirmed and metadata is absent.
 
 # [[profiles]]
 # id = "ollama"
@@ -50,3 +51,9 @@ max_output_tokens = 256
 # sync_interval_seconds = 10
 # cache_retention_days = 30
 # automatic_cache_eviction = false
+
+# Optional local-only vision Settings. A delegate answers the complete image turn on demand.
+# [vision]
+# delegate_profile = "local-vision-profile-id"
+# max_dimension = 1024
+# tokens_per_image = 1024

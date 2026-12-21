@@ -47,6 +47,10 @@ pub struct Message {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::attachments::Attachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_profile_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +67,8 @@ pub struct Turn {
     pub phase: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_profile_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -73,6 +79,8 @@ pub struct NewTurn {
     #[serde(default)]
     pub text: String,
     pub retry_of: Option<String>,
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
 }
 
 pub enum Begin {
@@ -135,7 +143,7 @@ impl Store {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if integrity != "ok" || !(1..=8).contains(&version) {
+        if integrity != "ok" || !(1..=9).contains(&version) {
             return Err(StoreError::Database);
         }
         Ok(())
@@ -150,7 +158,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=8).contains(&version) {
+        } else if !(0..=9).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -193,6 +201,12 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/008_archive_outbox.sql"))?;
             tx.pragma_update(None, "user_version", 8)?;
+            tx.commit()?;
+        }
+        if version < 9 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/009_attachments.sql"))?;
+            tx.pragma_update(None, "user_version", 9)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -264,10 +278,13 @@ impl Store {
         if !visible(&db, id, self.workspace_id())? {
             return Err(StoreError::NotFound);
         }
-        let mut stmt = db.prepare("SELECT m.id,m.sequence,m.role,m.text,m.status,t.id,m.created_at,t.error,t.usage_json FROM messages m LEFT JOIN turns t ON t.assistant_message_id=m.id WHERE m.conversation_id=?1 AND m.sequence<?2 ORDER BY m.sequence DESC LIMIT ?3")?;
+        let mut stmt = db.prepare("SELECT m.id,m.sequence,m.role,m.text,m.status,t.id,m.created_at,t.error,t.usage_json,t.inference_profile_id FROM messages m LEFT JOIN turns t ON t.assistant_message_id=m.id WHERE m.conversation_id=?1 AND m.sequence<?2 ORDER BY m.sequence DESC LIMIT ?3")?;
         let mut rows: Vec<_> = stmt
             .query_map(params![id, before, limit], message)?
             .collect::<rusqlite::Result<_>>()?;
+        for item in &mut rows {
+            item.attachments = crate::attachments::message_attachments(&db, &item.id)?;
+        }
         rows.reverse();
         Ok(rows)
     }
@@ -275,8 +292,12 @@ impl Store {
     pub fn begin(&self, conversation: &str, input: &NewTurn) -> Result<Begin> {
         if Uuid::parse_str(&input.client_message_id).is_err()
             || input.text.len() > 65536
-            || (input.retry_of.is_none() && input.text.trim().is_empty())
-            || (input.retry_of.is_some() && !input.text.is_empty())
+            || (input.retry_of.is_none()
+                && input.text.trim().is_empty()
+                && input.attachment_ids.is_empty())
+            || (input.retry_of.is_some()
+                && (!input.text.is_empty() || !input.attachment_ids.is_empty()))
+            || input.attachment_ids.len() > crate::attachments::MAX_IMAGES
         {
             return Err(StoreError::Invalid);
         }
@@ -291,6 +312,11 @@ impl Store {
                 || existing.profile_id != input.profile_id
                 || retry != input.retry_of
                 || (retry.is_none() && original != input.text)
+                || (retry.is_none()
+                    && crate::attachments::message_attachments(&tx, &existing.user_message_id)?
+                        .iter()
+                        .map(|a| &a.id)
+                        .ne(input.attachment_ids.iter()))
             {
                 return Err(StoreError::Conflict);
             }
@@ -307,7 +333,9 @@ impl Store {
             tx.query_row("SELECT user_message_id FROM turns WHERE id=?1 AND conversation_id=?2 AND status IN ('failed','cancelled') AND rowid=(SELECT max(rowid) FROM turns WHERE conversation_id=?2)",
                 params![retry,conversation], |r|r.get::<_,String>(0)).optional()?.ok_or(StoreError::Conflict)?
         } else {
-            insert_message(&tx, conversation, "user", &input.text, "committed")?
+            let id = insert_message(&tx, conversation, "user", &input.text, "committed")?;
+            crate::attachments::bind_attachments(&tx, conversation, &id, &input.attachment_ids)?;
+            id
         };
         let assistant_id = insert_message(&tx, conversation, "assistant", "", "partial")?;
         tx.execute("INSERT INTO turns (id,conversation_id,user_message_id,assistant_message_id,profile_id,status,retry_of) VALUES (?1,?2,?3,?4,?5,'partial',?6)",
@@ -346,6 +374,13 @@ impl Store {
         }
         Ok(())
     }
+    pub fn record_inference_profile(&self, id: &str, profile: &str) -> Result<()> {
+        let changed=self.db()?.execute("UPDATE turns SET inference_profile_id=?1 WHERE id=?2 AND status='partial' AND conversation_id IN (SELECT id FROM conversations WHERE workspace_id=?3)",params![profile,id,self.workspace_id()])?;
+        if changed != 1 {
+            return Err(StoreError::Conflict);
+        }
+        Ok(())
+    }
 
     pub fn finish(&self, id: &str, status: &str, text: &str, error: Option<&str>) -> Result<Turn> {
         if !matches!(status, "committed" | "cancelled" | "failed") {
@@ -374,14 +409,19 @@ impl Store {
         if !visible(&db, conversation, self.workspace_id())? {
             return Err(StoreError::NotFound);
         }
-        let mut stmt=db.prepare("SELECT id,sequence,role,text,status,NULL,created_at,NULL,NULL FROM messages WHERE conversation_id=?1 AND status='committed' ORDER BY sequence DESC")?;
+        let mut stmt=db.prepare("SELECT id,sequence,role,text,status,NULL,created_at,NULL,NULL,NULL FROM messages WHERE conversation_id=?1 AND status='committed' ORDER BY sequence DESC")?;
         let mut rows = stmt.query([conversation])?;
         let mut selected = Vec::new();
         let mut remain = budget;
         while let Some(row) = rows.next()? {
-            let item = message(row)?;
+            let mut item = message(row)?;
+            item.attachments = crate::attachments::message_attachments(&db, &item.id)?;
             // UTF-8 bytes conservatively bound ordinary text token counts, plus per-message framing.
-            let cost = item.text.len().saturating_add(16);
+            let cost = item
+                .text
+                .len()
+                .saturating_add(16)
+                .saturating_add(if !item.attachments.is_empty() { 128 } else { 0 });
             if cost > remain {
                 if selected.is_empty() {
                     return Err(StoreError::Invalid);
@@ -402,7 +442,7 @@ impl Store {
     }
 }
 
-fn visible(db: &Connection, id: &str, workspace: &str) -> Result<bool> {
+pub(crate) fn visible(db: &Connection, id: &str, workspace: &str) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM conversations c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL AND w.archived=0)",params![id,workspace],|r|r.get(0))?)
 }
 
@@ -417,6 +457,8 @@ fn message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         created_at: r.get(6)?,
         error: r.get(7)?,
         usage: read_usage(r, 8)?,
+        attachments: Vec::new(),
+        inference_profile_id: r.get(9)?,
     })
 }
 fn read_usage(r: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<TokenUsage>> {
@@ -446,9 +488,9 @@ fn insert_message(
 }
 
 fn read_turn(db: &Connection, id: &str, workspace: &str) -> Result<Option<Turn>> {
-    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error,t.usage_json FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN workspaces w ON w.id=c.workspace_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL AND w.archived=0",params![id,workspace],|r|{
+    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error,t.usage_json,t.inference_profile_id FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN workspaces w ON w.id=c.workspace_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL AND w.archived=0",params![id,workspace],|r|{
         let status:String=r.get(5)?;let text:String=r.get(6)?;let phase=if status=="partial"{if text.is_empty(){"waiting_provider"}else{"streaming"}}else{status.as_str()}.to_owned();
-        Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase,usage:read_usage(r,8)?})}).optional()?)
+        Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase,usage:read_usage(r,8)?,inference_profile_id:r.get(9)?})}).optional()?)
 }
 
 #[cfg(test)]
@@ -460,6 +502,7 @@ mod tests {
             profile_id: "mock".into(),
             text: text.into(),
             retry_of: None,
+            attachment_ids: Vec::new(),
         }
     }
     fn start(store: &Store, conversation: &str, input: &NewTurn) -> Turn {
@@ -558,13 +601,55 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            8
+            9
         );
         assert!(Store::open(&path).is_err());
         drop(store);
         assert_eq!(
             Store::open(&path).unwrap().conversations().unwrap()[0].id,
             id
+        );
+    }
+
+    #[test]
+    fn migrates_v04_archive_acknowledgements_without_rewriting_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v04.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        for migration in [
+            include_str!("../migrations/002_devices.sql"),
+            include_str!("../migrations/003_memory.sql"),
+            include_str!("../migrations/004_profiles.sql"),
+            include_str!("../migrations/005_memory_references.sql"),
+            include_str!("../migrations/006_token_usage.sql"),
+            include_str!("../migrations/007_workspaces.sql"),
+            include_str!("../migrations/008_archive_outbox.sql"),
+        ] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 8).unwrap();
+        conn.execute("INSERT INTO conversations (id,workspace_id,title,profile_id,created_at) VALUES ('old','personal','Legacy archive','mock',1)",[]).unwrap();
+        conn.execute("INSERT INTO messages(id,conversation_id,role,text,status,created_at) VALUES ('old-message','old','user','Original','committed',1)",[]).unwrap();
+        let sequence: i64 = conn
+            .query_row(
+                "SELECT sequence FROM messages WHERE id='old-message'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let payload=serde_json::json!({"id":"old-message","conversation_id":"old","sequence":sequence,"role":"user","text":"Original","status":"committed","created_at":1}).to_string();
+        let digest = crate::archive::checksum(&payload);
+        conn.execute("UPDATE archive_outbox SET acknowledged_revision=revision,acknowledged_digest=?1 WHERE kind='message' AND record_id='old-message'",[&digest]).unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        let messages = store.messages("old", i64::MAX, 20).unwrap();
+        assert_eq!(messages[0].text, "Original");
+        assert!(messages[0].attachments.is_empty());
+        assert!(
+            store
+                .verified_archive_record("message", "old-message", 1, &digest, &payload)
+                .unwrap()
         );
     }
     #[test]

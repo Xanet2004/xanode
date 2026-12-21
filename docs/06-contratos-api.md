@@ -98,6 +98,19 @@ The following management and archive routes are available only via the trusted l
 
 See [network archive setup and ownership](synology-storage.md) for synchronization and recovery.
 
+### v0.5.0 image attachments
+
+All attachment routes use the same authenticated and workspace-scoped boundary as conversations. Cross-scope memory grants do not permit attachment access.
+
+| Route | Request / response |
+|---|---|
+| GET /v1/conversations/{id}/attachments | Draft image metadata |
+| POST /v1/conversations/{id}/attachments | `{mime,data}` with raw base64 PNG/JPEG/WebP; returns scoped ID, MIME, width, height and original byte length |
+| GET /v1/conversations/{id}/attachments/{attachment_id} | Explicit metadata-stripped PNG preview `{mime,data}` |
+| DELETE /v1/conversations/{id}/attachments/{attachment_id} | Delete an unbound draft, 404 for inaccessible or already bound attachments |
+
+The existing turn request accepts optional `attachment_ids`, with at most four draft IDs belonging to the current conversation. Text can be empty for an image turn. An idempotent replay must keep the same ordered IDs. A retry reuses the original message and its attachments. Message history optionally includes attachment metadata and inference-profile ID, without inline image bytes. The existing SSE turn contract exposes the actual `inference_profile_id` for image inference and safe `vision_unavailable`/`invalid_image` errors. See [vision configuration](vision-development.md) for upload limits, storage, budget and provider behavior.
+
 | Método/ruta | Alcance | Fase |
 |---|---|---|
 | GET /v1/health | estado mínimo sin secretos; detalles admin | 0.0 |

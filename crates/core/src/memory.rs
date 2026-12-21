@@ -490,6 +490,8 @@ pub fn context_message(text: String) -> Message {
         created_at: 0,
         error: None,
         usage: None,
+        attachments: Vec::new(),
+        inference_profile_id: None,
     }
 }
 fn candidate_text(text: &str) -> Option<&str> {
@@ -811,6 +813,7 @@ mod tests {
                     profile_id: "mock".into(),
                     text: "Remember that the fictional cat is named Nori".into(),
                     retry_of: None,
+                    attachment_ids: Vec::new(),
                 },
             )
             .unwrap()

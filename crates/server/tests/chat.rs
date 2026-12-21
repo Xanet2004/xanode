@@ -74,6 +74,153 @@ async fn stream(app: &Router, id: &str) -> String {
 }
 
 #[tokio::test]
+async fn vision_payloads_scope_failure_and_delegate() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+    use std::io::Cursor;
+    let mut buffer = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(RgbImage::from_pixel(400, 200, Rgb([220, 20, 10])))
+        .write_to(&mut buffer, ImageFormat::Png)
+        .unwrap();
+    let original = STANDARD.encode(buffer.into_inner());
+    let fake=Router::new()
+        .route("/api/tags",get(||async{Json(json!({"models":[{"name":"vision"}]}))}))
+        .route("/api/show",post(||async{Json(json!({"capabilities":["completion","vision"]}))}))
+        .route("/api/chat",post(|Json(body):Json<Value>|async move{
+            let last=body["messages"].as_array().unwrap().last().unwrap();
+            let data=STANDARD.decode(last["images"][0].as_str().unwrap()).unwrap();
+            let image=image::load_from_memory(&data).unwrap();assert_eq!((image.width(),image.height()),(128,64));
+            assert_eq!(body["keep_alive"],0);assert_eq!(body["options"]["num_ctx"],4096);
+            ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"Synthetic image read\"},\"done\":false}\n{\"done\":true}\n")
+        }))
+        .route("/v1/models",get(||async{Json(json!({"data":[{"id":"vision","supports_vision":true}]}))}))
+        .route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
+            let last=body["messages"].as_array().unwrap().last().unwrap();
+            assert_eq!(last["content"][0]["type"],"text");
+            let data=last["content"][1]["image_url"]["url"].as_str().unwrap().strip_prefix("data:image/png;base64,").unwrap();
+            let image=image::load_from_memory(&STANDARD.decode(data).unwrap()).unwrap();assert_eq!((image.width(),image.height()),(128,64));
+            ([("content-type","text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"Synthetic image read\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(listener, fake).await.unwrap();
+    });
+    let mut ollama = Profile::mock();
+    ollama.kind = Kind::Ollama;
+    ollama.id = "vision-ollama".into();
+    ollama.model = "vision".into();
+    ollama.endpoint = endpoint.clone();
+    let mut strata = ollama.clone();
+    strata.id = "vision-strata".into();
+    strata.kind = Kind::Strata;
+    strata.endpoint = format!("{endpoint}/v1");
+    let store = Store::memory().unwrap();
+    let chat = Chat::new(store.clone(), vec![Profile::mock(), ollama, strata]).unwrap();
+    let app = router_with_chat(chat.clone());
+    let text_conversation = create(&app, "mock").await;
+    let path = format!("/v1/conversations/{text_conversation}/attachments");
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            &path,
+            json!({"mime":"image/jpeg","data":original})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let item = json_request(
+        &app,
+        "POST",
+        &path,
+        json!({"mime":"image/png","data":original}),
+    )
+    .await;
+    let attachment = item["id"].as_str().unwrap();
+    let start = json!({"client_message_id":Uuid::new_v4().to_string(),"profile_id":"mock","text":"What is in this image?","attachment_ids":[attachment]});
+    let other = create(&app, "mock").await;
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            &format!("/v1/conversations/{other}/turns"),
+            start.clone()
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let turn = json_request(
+        &app,
+        "POST",
+        &format!("/v1/conversations/{text_conversation}/turns"),
+        start,
+    )
+    .await;
+    let events = stream(&app, turn["id"].as_str().unwrap()).await;
+    assert!(events.contains("vision_unavailable"));
+    assert!(!events.contains(&original));
+    let project = store
+        .create_workspace("project", "Synthetic isolated scope")
+        .unwrap();
+    let cross = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("{path}/{attachment}"))
+                .header("X-Xanode-Workspace", project.id)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross.status(), StatusCode::NOT_FOUND);
+    chat.configure_vision(xanode_core::attachments::VisionConfig {
+        delegate_profile: Some("vision-ollama".into()),
+        max_dimension: 128,
+        tokens_per_image: 1024,
+    })
+    .unwrap();
+    let retry = start_turn(
+        &app,
+        &text_conversation,
+        "mock",
+        "",
+        Some(turn["id"].as_str().unwrap().into()),
+    )
+    .await;
+    let events = stream(&app, &retry).await;
+    assert!(events.contains("Synthetic image read"));
+    assert!(events.contains("vision-ollama"));
+    for profile in ["vision-ollama", "vision-strata"] {
+        let conversation = create(&app, profile).await;
+        let item = json_request(
+            &app,
+            "POST",
+            &format!("/v1/conversations/{conversation}/attachments"),
+            json!({"mime":"image/png","data":original}),
+        )
+        .await;
+        let turn=json_request(&app,"POST",&format!("/v1/conversations/{conversation}/turns"),json!({"client_message_id":Uuid::new_v4().to_string(),"profile_id":profile,"text":"Read the image","attachment_ids":[item["id"]]})).await;
+        let events = stream(&app, turn["id"].as_str().unwrap()).await;
+        assert!(events.contains("turn.completed"));
+        assert!(!events.contains(&original));
+        let page = json_request(
+            &app,
+            "GET",
+            &format!("/v1/conversations/{conversation}/messages"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(page["messages"][0]["attachments"][0]["id"], item["id"]);
+        assert_eq!(page["messages"][1]["inference_profile_id"], profile);
+    }
+    task.abort();
+}
+
+#[tokio::test]
 async fn cancellation_retry_stream_and_history_are_consistent() {
     let app = router_with_chat(Chat::new(Store::memory().unwrap(), vec![Profile::mock()]).unwrap());
     let a = create(&app, "mock").await;

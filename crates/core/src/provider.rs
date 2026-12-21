@@ -40,6 +40,9 @@ pub struct Profile {
     pub worker_profile: Option<String>,
     #[serde(default)]
     pub reasoning: Option<Reasoning>,
+    /// Explicit local Strata configuration when the engine omits capability metadata.
+    #[serde(default)]
+    pub vision_enabled: bool,
 }
 
 impl Profile {
@@ -56,6 +59,7 @@ impl Profile {
             worker_id: None,
             worker_profile: None,
             reasoning: None,
+            vision_enabled: false,
         }
     }
 
@@ -108,6 +112,7 @@ pub fn validate_profiles(profiles: &[Profile]) -> Result<(), ProviderError> {
             || p.max_output_tokens.saturating_add(96) >= p.context_tokens
             || p.model.to_ascii_lowercase().contains(":cloud")
             || p.model.to_ascii_lowercase().ends_with("-cloud")
+            || (p.vision_enabled && (p.kind != Kind::Strata || p.worker_id.is_some()))
             || p.reasoning.as_ref().is_some_and(|r| p.kind!=Kind::Ollama || matches!(r,Reasoning::Level(level) if level.is_empty()||level.len()>32||!level.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')))
             || p.api_key_env.as_ref().is_some_and(|s| {
                 s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -146,6 +151,7 @@ pub enum ProviderError {
     OutputLimit,
     Disconnected,
     Rejected,
+    VisionUnavailable,
 }
 impl ProviderError {
     pub fn from_code(code: &str) -> Self {
@@ -159,6 +165,7 @@ impl ProviderError {
             "empty_provider_response" => Self::EmptyResponse,
             "output_token_limit" => Self::OutputLimit,
             "provider_disconnected" => Self::Disconnected,
+            "vision_unavailable" => Self::VisionUnavailable,
             _ => Self::Rejected,
         }
     }
@@ -174,6 +181,7 @@ impl ProviderError {
             Self::OutputLimit => "output_token_limit",
             Self::Disconnected => "provider_disconnected",
             Self::Rejected => "provider_error",
+            Self::VisionUnavailable => "vision_unavailable",
         }
     }
     pub fn message(self) -> &'static str {
@@ -190,6 +198,9 @@ impl ProviderError {
             }
             Self::Disconnected => "The provider disconnected before completing the response.",
             Self::Rejected => "The provider rejected the request.",
+            Self::VisionUnavailable => {
+                "The selected model cannot accept images. Select a verified vision model or configure a local vision delegate."
+            }
         }
     }
 }
@@ -209,7 +220,14 @@ fn stream_network(e: reqwest::Error) -> ProviderError {
 }
 fn provider_error(text: &str) -> ProviderError {
     let lower = text.to_ascii_lowercase();
-    if lower.contains("context")
+    if (lower.contains("vision") || lower.contains("image"))
+        && (lower.contains("unsupported")
+            || lower.contains("not support")
+            || lower.contains("disabled")
+            || lower.contains("unavailable"))
+    {
+        ProviderError::VisionUnavailable
+    } else if lower.contains("context")
         && (lower.contains("limit")
             || lower.contains("length")
             || lower.contains("exceed")
@@ -281,6 +299,19 @@ pub type TextStream = Pin<Box<dyn Stream<Item = Result<GenerationEvent, Provider
 pub trait Provider: Send + Sync {
     async fn probe(&self, p: &Profile) -> Result<Capabilities, ProviderError>;
     async fn stream(&self, p: &Profile, context: &[Message]) -> Result<TextStream, ProviderError>;
+    async fn stream_with_images(
+        &self,
+        p: &Profile,
+        context: &[Message],
+        message_id: &str,
+        images: &[String],
+    ) -> Result<TextStream, ProviderError> {
+        let _ = message_id;
+        if !images.is_empty() {
+            return Err(ProviderError::VisionUnavailable);
+        }
+        self.stream(p, context).await
+    }
 }
 
 pub struct MockProvider;
@@ -409,7 +440,10 @@ impl Provider for HttpProvider {
                 }
                 caps.streaming = model["supports_streaming"].as_bool();
                 caps.tools = model["supports_tools"].as_bool();
-                caps.vision = model["supports_vision"].as_bool();
+                caps.vision = model["supports_vision"]
+                    .as_bool()
+                    .or_else(|| model["vision"].as_bool())
+                    .or(p.vision_enabled.then_some(true));
                 caps.reasoning = model["supports_reasoning"].as_bool();
                 caps.structured_output = model["supports_structured_output"].as_bool();
             }
@@ -484,10 +518,36 @@ impl Provider for HttpProvider {
         Ok(caps)
     }
     async fn stream(&self, p: &Profile, context: &[Message]) -> Result<TextStream, ProviderError> {
+        self.stream_with_images(p, context, "", &[]).await
+    }
+    async fn stream_with_images(
+        &self,
+        p: &Profile,
+        context: &[Message],
+        message_id: &str,
+        images: &[String],
+    ) -> Result<TextStream, ProviderError> {
+        let mut matched = false;
         let messages: Vec<_> = context
             .iter()
-            .map(|m| json!({"role":m.role,"content":m.text}))
+            .map(|m| {
+                if m.id!=message_id || images.is_empty() || m.role!="user" {return json!({"role":m.role,"content":m.text});}
+                matched=true;
+                let text=if m.text.trim().is_empty(){"Describe the attached image(s)."}else{&m.text};
+                match self.kind {
+                    Kind::Ollama=>json!({"role":"user","content":text,"images":images}),
+                    Kind::Strata=>{
+                        let mut parts=vec![json!({"type":"text","text":text})];
+                        parts.extend(images.iter().map(|image|json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{image}")}})));
+                        json!({"role":"user","content":parts})
+                    }
+                    Kind::Mock=>json!({"role":"user","content":text}),
+                }
+            })
             .collect();
+        if !images.is_empty() && !matched {
+            return Err(ProviderError::ContextLimit);
+        }
         let (path, mut body) = match self.kind {
             Kind::Strata => (
                 "chat/completions",
@@ -503,6 +563,9 @@ impl Provider for HttpProvider {
             && let Some(reasoning) = &p.reasoning
         {
             body["think"] = json!(reasoning);
+        }
+        if self.kind == Kind::Ollama && !images.is_empty() {
+            body["keep_alive"] = json!(0);
         }
         let response = checked(
             self.request(p, reqwest::Method::POST, path)?

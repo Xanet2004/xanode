@@ -142,6 +142,34 @@ try {
     $null = Wait-Element 'Save profile'
     Invoke-Button 'Model settings'
     $null = Wait-Element 'Message'
+    Add-Type -AssemblyName System.Drawing
+    $bitmap = [System.Drawing.Bitmap]::new(32,16)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $buffer = [IO.MemoryStream]::new()
+    try {
+        $graphics.Clear([System.Drawing.Color]::Red)
+        $bitmap.Save($buffer,[System.Drawing.Imaging.ImageFormat]::Png)
+        $imageData = [Convert]::ToBase64String($buffer.ToArray())
+    } finally { $graphics.Dispose(); $bitmap.Dispose(); $buffer.Dispose() }
+    $conversation = @(Invoke-RestMethod "$origin/v1/conversations")[0].id
+    $attachmentPath = "$origin/v1/conversations/$conversation/attachments"
+    $imageBody = @{mime='image/png';data=$imageData} | ConvertTo-Json -Compress
+    $null = Wait-Element 'Attach image'
+    $null = Invoke-RestMethod $attachmentPath -Method Post -ContentType 'application/json' -Body $imageBody
+    Invoke-Button 'Reload attachments'
+    $null = Wait-Element 'Remove image'
+    Invoke-Button 'Remove image'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ((Invoke-RestMethod $attachmentPath).Count -ne 0 -and $clock.Elapsed.TotalSeconds -lt 12) { Start-Sleep -Milliseconds 100 }
+    if ((Invoke-RestMethod $attachmentPath).Count -ne 0) { throw 'Native draft removal failed.' }
+    $null = Invoke-RestMethod $attachmentPath -Method Post -ContentType 'application/json' -Body $imageBody
+    Invoke-Button 'Reload attachments'
+    $null = Wait-Element 'Remove image'
+    Set-Message 'Synthetic native image'
+    Invoke-Button 'Send'
+    $null = Wait-Element 'This model cannot process images. Select a vision-capable model or configure a local vision delegate.'
+    $null = Wait-Element 'View image'
+    Invoke-Button 'View image'
     $server.Kill()
     $server.WaitForExit()
     $null = Wait-Element 'Offline'
@@ -152,10 +180,10 @@ try {
     $history = Invoke-RestMethod "$origin/v1/conversations"
     if ($history.Count -ne 1) { throw 'Saved native conversation was not restored.' }
     $messages = Invoke-RestMethod "$origin/v1/conversations/$($history[0].id)/messages"
-    if ($messages.messages.Count -ne 2 -or $messages.messages[1].status -ne 'committed') { throw 'Native chat history was not restored.' }
+    if ($messages.messages.Count -ne 4 -or $messages.messages[1].status -ne 'committed' -or $messages.messages[2].attachments.Count -ne 1 -or $messages.messages[3].error -ne 'vision_unavailable') { throw 'Native chat and image history were not restored.' }
     $memory = Invoke-RestMethod "$origin/v1/memory"
     if ($memory.items.Count -ne 1 -or $memory.items[0].text -ne 'Synthetic native memory') { throw 'Native memory was not restored.' }
-    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, memory creation and restart persistence, automatic offline/reconnect, Core independence.'
+    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, memory, image preview/removal and unsupported model error, restart persistence, offline/reconnect, Core independence.'
 } finally {
     foreach ($process in @($desktop, $server)) {
         if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }

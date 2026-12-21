@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod attachments;
 pub mod catalog;
 pub mod config;
 pub mod devices;
