@@ -37,6 +37,10 @@ __pycache__/
 *.key
 *.p12
 *.pfx
+deploy/synology/secrets/
+deploy/synology/tls/
+*.dump
+*.partial
 *.log
 # Models and user data (keep production data outside the repository)
 data/
