@@ -61,7 +61,7 @@ Memory routes use the existing authenticated client boundary (local loopback or 
 | POST /v1/memory/settings | `{enabled}` toggles automatic recall and candidate generation |
 | POST /v1/memory/search | `{query}` explicit FTS/hybrid search with bounded scoped results |
 | POST /v1/memory/reindex | `{reset?: boolean}` optional derived-index reset and bounded next batch, returns pending state |
-| GET /v1/turns/{id}/memory | Scoped, content-free `decision`, `hits`, `context_bytes` diagnostic |
+| GET /v1/turns/{id}/memory | Scoped, content-free `decision`, `hits`, `context_bytes` and `references` (`id`, `version`) diagnostic. Decisions include `not_requested`, `disabled`, `searched`, `no_match`, `budget_excluded`, and `unavailable`. |
 
 The v0.1.0 and v0.2.0 conversation and event contracts remain unchanged. Memory and earlier-history excerpts are ephemeral additions to provider context. No new tool-call authority, model-managed memory or cross-scope grants are introduced. See [memory development](memory-development.md).
 

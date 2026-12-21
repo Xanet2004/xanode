@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api as requestApi, errorText, generationLabel, turnStream, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn } from './chat';
 import ModelSettings from './ModelSettings';
 
+type MemoryDiagnostic = { decision: string; hits: number; references?: { id: string; version: number }[] };
+
 export default function ChatPanel({ online, connection }: { online: boolean; connection: ServerConnection }) {
   const api = useCallback(<T,>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) => requestApi<T>(path, method, body, signal, connection), [connection]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -16,6 +18,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [streamId, setStreamId] = useState('');
+  const [diagnostics, setDiagnostics] = useState<Record<string, MemoryDiagnostic | null>>({});
   const request = useRef<{ conversation: string; input: NewTurn } | null>(null);
   const current = useRef(selected);
   const scroll = useRef<HTMLDivElement | null>(null);
@@ -190,6 +193,15 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
               <p>{live?.assistant_message_id === m.id ? live.text : m.text}</p>
+              {m.role === 'assistant' && m.status !== 'partial' && m.turn_id && <details onToggle={event => {
+                const id = m.turn_id!;
+                if (event.currentTarget.open && diagnostics[id] == null) {
+                  void api<MemoryDiagnostic>(`/turns/${id}/memory`).then(value => setDiagnostics(previous => ({ ...previous, [id]: value }))).catch(() => setDiagnostics(previous => ({ ...previous, [id]: null })));
+                }
+              }}><summary>Memory retrieval (Core)</summary>
+                {diagnostics[m.turn_id] ? <><small>{diagnostics[m.turn_id]!.decision} · {diagnostics[m.turn_id]!.hits} references</small>
+                  {diagnostics[m.turn_id]!.references?.map(reference => <div key={reference.id}><small>{reference.id} · revision {reference.version}</small></div>)}</> : <small>{m.turn_id in diagnostics ? 'Unavailable' : 'Loading'}</small>}
+              </details>}
               {m.status !== 'committed' && <small>{live?.assistant_message_id === m.id ? generationLabel(live.phase ?? live.status) : m.status === 'partial' ? generationLabel() : m.error ? errorText(m.error) : m.status}</small>}
             </article>)}
           </div>

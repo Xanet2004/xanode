@@ -105,7 +105,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=4).contains(&version) {
+        } else if !(0..=5).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -124,6 +124,12 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/004_profiles.sql"))?;
             tx.pragma_update(None, "user_version", 4)?;
+            tx.commit()?;
+        }
+        if version < 5 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/005_memory_references.sql"))?;
+            tx.pragma_update(None, "user_version", 5)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -446,7 +452,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            4
+            5
         );
         assert!(Store::open(&path).is_err());
         drop(store);

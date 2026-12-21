@@ -104,6 +104,8 @@ async fn memory_api_approval_recall_disable_and_scope_rejection() {
         request(&app, "GET", &format!("/v1/turns/{id}/memory"), Value::Null).await;
     assert_eq!(diagnostic["decision"], "searched");
     assert_eq!(diagnostic["hits"], 1);
+    assert_eq!(diagnostic["references"][0]["id"], memory_id);
+    assert_eq!(diagnostic["references"][0]["version"], 1);
     let _ = turn(
         &app,
         conversation,
@@ -145,4 +147,50 @@ async fn memory_api_approval_recall_disable_and_scope_rejection() {
         store.messages(conversation, i64::MAX, 100).unwrap().len(),
         8
     );
+}
+
+#[tokio::test]
+async fn personal_age_recall_uses_only_active_revisions() {
+    let store = Store::memory().unwrap();
+    let memory = store.personal_memory();
+    let item = memory.create("user has 22 years").unwrap();
+    memory.create("The bicycle is 27 years old").unwrap();
+    let chat = Chat::new(store, vec![Profile::mock()]).unwrap();
+    let app = router_with_chat(chat);
+    let (_, conversation) = request(
+        &app,
+        "POST",
+        "/v1/conversations",
+        json!({"title":"Synthetic age","profile_id":"mock"}),
+    )
+    .await;
+    let conversation = conversation["id"].as_str().unwrap();
+    let id = turn(&app, conversation, "How old am I?").await;
+    let (_, diagnostic) =
+        request(&app, "GET", &format!("/v1/turns/{id}/memory"), Value::Null).await;
+    assert_eq!(
+        diagnostic["references"],
+        json!([{"id":item.id,"version":item.version}])
+    );
+    let (_, updated) = request(
+        &app,
+        "POST",
+        &format!("/v1/memory/{}", item.id),
+        json!({"text":"user has 23 years","state":"active","pinned":false,"version":item.version}),
+    )
+    .await;
+    let id = turn(&app, conversation, "Check your memory again").await;
+    let (_, diagnostic) =
+        request(&app, "GET", &format!("/v1/turns/{id}/memory"), Value::Null).await;
+    assert_eq!(
+        diagnostic["references"],
+        json!([{"id":item.id,"version":updated["version"]}])
+    );
+    let (status, _) = request(&app, "POST", &format!("/v1/memory/{}",item.id), json!({"text":"user has 23 years","state":"disabled","pinned":false,"version":updated["version"]})).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = turn(&app, conversation, "How old am I?").await;
+    let (_, diagnostic) =
+        request(&app, "GET", &format!("/v1/turns/{id}/memory"), Value::Null).await;
+    assert_eq!(diagnostic["decision"], "no_match");
+    assert_eq!(diagnostic["references"], json!([]));
 }

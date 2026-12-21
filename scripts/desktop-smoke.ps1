@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$DesktopBinary,
-    [Parameter(Mandatory)][string]$ServerBinary
+    [Parameter(Mandatory)][string]$ServerBinary,
+    [ValidateRange(1024,65535)][int]$Port = 3210
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
@@ -14,17 +15,19 @@ public static class NativeSmokeWindow {
 '@
 $DesktopBinary = (Resolve-Path -LiteralPath $DesktopBinary).Path
 $ServerBinary = (Resolve-Path -LiteralPath $ServerBinary).Path
-if (Get-NetTCPConnection -LocalPort 3210 -State Listen -ErrorAction SilentlyContinue) { throw 'Core port is already in use.' }
+if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) { throw 'Core port is already in use.' }
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('xanode-desktop-smoke-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $config = Join-Path $scratch 'core.toml'
-Set-Content -LiteralPath $config -Value 'bind = "127.0.0.1:3210"'
+$origin = "http://127.0.0.1:$Port"
+Set-Content -LiteralPath $config -Value "bind = `"127.0.0.1:$Port`""
 $previousConfig = $env:XANODE_CONFIG
 $previousData = $env:XANODE_DATA_DIR
 $previousDesktopServer = $env:XANODE_DESKTOP_SERVER_FILE
 $env:XANODE_CONFIG = $config
 $env:XANODE_DATA_DIR = $scratch
 $env:XANODE_DESKTOP_SERVER_FILE = Join-Path $scratch 'desktop-server.txt'
+Set-Content -LiteralPath $env:XANODE_DESKTOP_SERVER_FILE -Value $origin
 $desktop = $null
 $server = $null
 
@@ -45,6 +48,9 @@ function Wait-Element([string]$Name) {
         if ($null -ne $element) { return $element }
         Start-Sleep -Milliseconds 100
     }
+    $window = [Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+    $names = $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+    Write-Verbose ($names -join ' | ')
     throw "Accessible element not found: $Name"
 }
 
@@ -98,7 +104,7 @@ try {
     $ready = $false
     for ($i = 0; $i -lt 30; $i++) {
         try {
-            if ((Invoke-RestMethod 'http://127.0.0.1:3210/v1/health' -TimeoutSec 1).status -eq 'ok') { $ready = $true; break }
+            if ((Invoke-RestMethod "$origin/v1/health" -TimeoutSec 1).status -eq 'ok') { $ready = $true; break }
         } catch { Start-Sleep -Milliseconds 100 }
     }
     if (-not $ready) { throw 'Core did not start.' }
@@ -109,6 +115,11 @@ try {
     Set-Message 'Synthetic native chat message'
     Invoke-Button 'Send'
     $null = Wait-Element 'This is a deterministic local mock response.'
+    Invoke-Button 'Memory retrieval (Core)'
+    $null = Wait-Element 'not_requested · 0 references'
+    Invoke-Button 'Hide conversations'
+    $null = Wait-Element 'Message'
+    Invoke-Button 'Show conversations'
     Invoke-Button 'Memories'
     Set-Message 'Synthetic native memory' 'New memory'
     Invoke-Button 'Save memory'
@@ -118,18 +129,19 @@ try {
     Invoke-Button 'Load model settings'
     $null = Wait-Element 'Save profile'
     Invoke-Button 'Model settings'
+    $null = Wait-Element 'Message'
     $server.Kill()
     $server.WaitForExit()
     $null = Wait-Element 'Offline'
     $server = Start-Process -FilePath $ServerBinary -PassThru -WindowStyle Hidden
     $null = Wait-Element 'Online'
     if (-not $desktop.CloseMainWindow() -or -not $desktop.WaitForExit(5000)) { throw 'Desktop did not close normally.' }
-    if ($server.HasExited -or (Invoke-RestMethod 'http://127.0.0.1:3210/v1/health').status -ne 'ok') { throw 'Core stopped when the desktop closed.' }
-    $history = Invoke-RestMethod 'http://127.0.0.1:3210/v1/conversations'
+    if ($server.HasExited -or (Invoke-RestMethod "$origin/v1/health").status -ne 'ok') { throw 'Core stopped when the desktop closed.' }
+    $history = Invoke-RestMethod "$origin/v1/conversations"
     if ($history.Count -ne 1) { throw 'Saved native conversation was not restored.' }
-    $messages = Invoke-RestMethod "http://127.0.0.1:3210/v1/conversations/$($history[0].id)/messages"
+    $messages = Invoke-RestMethod "$origin/v1/conversations/$($history[0].id)/messages"
     if ($messages.messages.Count -ne 2 -or $messages.messages[1].status -ne 'committed') { throw 'Native chat history was not restored.' }
-    $memory = Invoke-RestMethod 'http://127.0.0.1:3210/v1/memory'
+    $memory = Invoke-RestMethod "$origin/v1/memory"
     if ($memory.items.Count -ne 1 -or $memory.items[0].text -ne 'Synthetic native memory') { throw 'Native memory was not restored.' }
     Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, memory creation and restart persistence, automatic offline/reconnect, Core independence.'
 } finally {

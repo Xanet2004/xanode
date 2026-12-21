@@ -43,6 +43,7 @@ export default function MemoryPanel({ online, connection }: { online: boolean; c
     {catalog?.items.map(item => <article className="message" key={item.id}>
       {editing?.id === item.id ? <><textarea aria-label="Edit memory" value={editing.text} maxLength={2000} onChange={event => setEditing({ ...editing, text: event.target.value })} /><button disabled={busy} onClick={() => void action(() => update(item, { text: editing.text }))}>Save edit</button><button onClick={() => setEditing(null)}>Cancel edit</button></> : <p>{item.text}</p>}
       <small>{item.state} · revision {item.version}{item.pinned ? ' · pinned' : ''}</small>
+      <small>{item.id}</small>
       {item.sources.map((source, index) => <small key={index} className="memory-source">{source.kind === 'manual' ? 'Manually entered' : `Conversation ${source.conversation_id}, message ${source.message_id}`}</small>)}
       <div className="chat-toolbar">
         <button disabled={!online || busy} onClick={() => setEditing(item)}>Edit</button>

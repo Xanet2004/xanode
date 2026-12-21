@@ -3,6 +3,7 @@ use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
     io::{BufRead, BufReader},
     sync::{
         Arc,
@@ -208,6 +209,7 @@ enum Update {
     Error(String),
     Memory(MemoryCatalog),
     Settings(ProviderSettings, String),
+    Diagnostic(String, Option<Value>),
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -282,6 +284,10 @@ pub struct ChatApp {
     receiver: mpsc::Receiver<Update>,
     memory: MemoryPanel,
     settings_open: bool,
+    connection_open: bool,
+    sidebar_open: bool,
+    diagnostics: HashMap<String, Option<Value>>,
+    diagnostics_expanded: HashSet<String>,
     settings: Option<ProviderSettings>,
     settings_profile: String,
     settings_notice: String,
@@ -325,6 +331,8 @@ impl ChatApp {
         self.memory = MemoryPanel::default();
         self.settings = None;
         self.settings_open = false;
+        self.diagnostics.clear();
+        self.diagnostics_expanded.clear();
         self.settings_profile.clear();
         self.settings_notice.clear();
         self.health.set_endpoint(ctx, format!("{origin}/v1/health"));
@@ -372,6 +380,10 @@ impl ChatApp {
             receiver,
             memory: MemoryPanel::default(),
             settings_open: false,
+            connection_open: false,
+            sidebar_open: true,
+            diagnostics: HashMap::new(),
+            diagnostics_expanded: HashSet::new(),
             settings: None,
             settings_profile: String::new(),
             settings_notice: String::new(),
@@ -551,6 +563,9 @@ impl ChatApp {
     fn updates(&mut self, ctx: &egui::Context) {
         while let Ok(update) = self.receiver.try_recv() {
             match update {
+                Update::Diagnostic(id, value) => {
+                    self.diagnostics.insert(id, value);
+                }
                 Update::Memory(catalog) => {
                     self.memory.catalog = Some(catalog);
                     self.busy = false;
@@ -784,7 +799,7 @@ impl ChatApp {
             .map(|c| c.items.clone())
             .unwrap_or_default();
         egui::ScrollArea::vertical().id_salt("memory-results").max_height(240.).show(ui,|ui|{
-            for item in items {ui.separator();ui.label(&item.text);ui.label(format!("{} · revision {}{}",item.state,item.version,if item.pinned{" · pinned"}else{""}));
+            for item in items {ui.separator();ui.label(&item.text);ui.label(format!("{} · revision {}{}",item.state,item.version,if item.pinned{" · pinned"}else{""}));ui.small(&item.id);
                 for source in &item.sources{if source["kind"]=="message"{ui.small(format!("Message {}",source["message_id"].as_str().unwrap_or("unknown")));}else{ui.small("Manually entered");}}
                 ui.horizontal_wrapped(|ui|{
                     if ui.add_enabled(enabled,egui::Button::new("Edit")).clicked(){self.memory.editing=Some(item.clone());}
@@ -1007,33 +1022,58 @@ impl eframe::App for ChatApp {
                 }
             });
             ui.separator();
-            ui.collapsing("Server connection", |ui| {
-                ui.label("Server origin");
-                if ui.text_edit_singleline(&mut self.address).changed() {
-                    self.token.clear();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(if self.sidebar_open {
+                        "Hide conversations"
+                    } else {
+                        "Show conversations"
+                    })
+                    .clicked()
+                {
+                    self.sidebar_open = !self.sidebar_open;
                 }
-                ui.label("Device token");
-                ui.add(egui::TextEdit::singleline(&mut self.token).password(true));
-                if ui.button("Connect").clicked() {
-                    self.change_server(&ctx);
+                if ui.button("Server connection").clicked() {
+                    self.connection_open = !self.connection_open;
                 }
-            });
-            if ui.button("Memories").clicked() {
-                self.memory.open = !self.memory.open;
-            }
-            if self.memory.open {
-                self.render_memory(ui, &ctx);
-            }
-            if self.client.origin.starts_with("http://127.0.0.1:")
-                || self.client.origin.starts_with("http://localhost:")
-            {
-                if ui.button("Model settings").clicked() {
+                if ui.button("Memories").clicked() {
+                    self.memory.open = !self.memory.open;
+                }
+                if (self.client.origin.starts_with("http://127.0.0.1:")
+                    || self.client.origin.starts_with("http://localhost:"))
+                    && ui.button("Model settings").clicked()
+                {
                     self.settings_open = !self.settings_open;
                 }
-                if self.settings_open {
-                    self.render_settings(ui, &ctx);
-                }
-            }
+            });
+            let mut connection_open = self.connection_open;
+            egui::Window::new("Application and device settings")
+                .open(&mut connection_open)
+                .vscroll(true)
+                .show(&ctx, |ui| {
+                    ui.label("Server origin");
+                    if ui.text_edit_singleline(&mut self.address).changed() {
+                        self.token.clear();
+                    }
+                    ui.label("Device token");
+                    ui.add(egui::TextEdit::singleline(&mut self.token).password(true));
+                    if ui.button("Connect").clicked() {
+                        self.change_server(&ctx);
+                    }
+                });
+            self.connection_open = connection_open;
+            let mut memory_open = self.memory.open;
+            egui::Window::new("Memories")
+                .open(&mut memory_open)
+                .vscroll(true)
+                .show(&ctx, |ui| self.render_memory(ui, &ctx));
+            self.memory.open = memory_open;
+            let mut settings_open = self.settings_open;
+            egui::Window::new("Model settings")
+                .open(&mut settings_open)
+                .vscroll(true)
+                .show(&ctx, |ui| self.render_settings(ui, &ctx));
+            self.settings_open = settings_open;
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_id_salt("model-profile")
                     .selected_text(
@@ -1074,50 +1114,49 @@ impl eframe::App for ChatApp {
                     ));
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                let title_label = ui.label("Title").id;
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.title)
-                        .hint_text("Conversation title")
-                        .char_limit(100),
-                )
-                .labelled_by(title_label);
-                if ui
-                    .add_enabled(
-                        self.online && !self.busy && !self.profile.is_empty(),
-                        egui::Button::new("New conversation"),
-                    )
-                    .clicked()
-                {
-                    self.create(&ctx);
-                }
-                let selected = self
-                    .conversations
-                    .iter()
-                    .find(|c| c.id == self.selected)
-                    .map(|c| c.title.as_str())
-                    .unwrap_or("Select conversation");
-                let mut choice = self.selected.clone();
-                egui::ComboBox::from_id_salt("conversations")
-                    .selected_text(selected)
-                    .show_ui(ui, |ui| {
-                        for c in &self.conversations {
-                            ui.selectable_value(&mut choice, c.id.clone(), &c.title);
+            if self.sidebar_open {
+                egui::Panel::left("conversation-sidebar")
+                    .default_size(210.)
+                    .resizable(true)
+                    .show(ui, |ui| {
+                        let title_label = ui.label("Title").id;
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.title)
+                                .hint_text("Conversation title")
+                                .char_limit(100),
+                        )
+                        .labelled_by(title_label);
+                        if ui
+                            .add_enabled(
+                                self.online && !self.busy && !self.profile.is_empty(),
+                                egui::Button::new("New conversation"),
+                            )
+                            .clicked()
+                        {
+                            self.create(&ctx);
+                        }
+                        let mut choice = self.selected.clone();
+                        egui::ScrollArea::vertical()
+                            .id_salt("conversation-list")
+                            .show(ui, |ui| {
+                                for c in &self.conversations {
+                                    ui.selectable_value(&mut choice, c.id.clone(), &c.title);
+                                }
+                            });
+                        if choice != self.selected && !self.busy {
+                            self.select(&ctx, choice);
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.selected.is_empty() && !self.busy && self.partial().is_none(),
+                                egui::Button::new("Remove"),
+                            )
+                            .clicked()
+                        {
+                            self.delete_pending = true;
                         }
                     });
-                if choice != self.selected && !self.busy {
-                    self.select(&ctx, choice);
-                }
-                if ui
-                    .add_enabled(
-                        !self.selected.is_empty() && !self.busy && self.partial().is_none(),
-                        egui::Button::new("Remove"),
-                    )
-                    .clicked()
-                {
-                    self.delete_pending = true;
-                }
-            });
+            }
             if self.delete_pending {
                 ui.horizontal(|ui| {
                     ui.label("Remove conversation from the list?");
@@ -1171,6 +1210,7 @@ impl eframe::App for ChatApp {
                     });
                 }
             });
+            let mut diagnostic_request = None;
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .id_salt("messages")
@@ -1208,9 +1248,59 @@ impl eframe::App for ChatApp {
                                     status
                                 });
                             }
+                            if message.role == "assistant"
+                                && status != "partial"
+                                && let Some(id) = &message.turn_id
+                            {
+                                if ui.button("Memory retrieval (Core)").clicked()
+                                    && !self.diagnostics_expanded.remove(id)
+                                {
+                                    self.diagnostics_expanded.insert(id.clone());
+                                }
+                                if self.diagnostics_expanded.contains(id) {
+                                    match self.diagnostics.get(id) {
+                                        Some(Some(value)) => {
+                                            ui.label(format!(
+                                                "{} · {} references",
+                                                value["decision"].as_str().unwrap_or("unknown"),
+                                                value["hits"]
+                                            ));
+                                            if let Some(references) = value["references"].as_array()
+                                            {
+                                                for reference in references {
+                                                    ui.small(format!(
+                                                        "{} · revision {}",
+                                                        reference["id"].as_str().unwrap_or(""),
+                                                        reference["version"]
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                        Some(None) => {
+                                            ui.label("Unavailable or loading");
+                                            if ui.button("Refresh retrieval").clicked() {
+                                                diagnostic_request = Some(id.clone());
+                                            }
+                                        }
+                                        None => {
+                                            diagnostic_request = Some(id.clone());
+                                            ui.label("Loading");
+                                        }
+                                    }
+                                }
+                            }
                         });
                     }
                 });
+            if let Some(id) = diagnostic_request {
+                self.diagnostics.insert(id.clone(), None);
+                self.spawn(&ctx, move |client| {
+                    let value = client
+                        .api::<Value>("GET", &format!("/turns/{id}/memory"), None)
+                        .ok();
+                    Ok(Update::Diagnostic(id, value))
+                });
+            }
             if partial.is_none()
                 && let Some(last) = self.messages.last()
                 && matches!(last.status.as_str(), "failed" | "cancelled")

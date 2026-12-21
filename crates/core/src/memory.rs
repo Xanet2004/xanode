@@ -45,6 +45,13 @@ pub struct Diagnostic {
     pub decision: String,
     pub hits: u32,
     pub context_bytes: u32,
+    #[serde(default)]
+    pub references: Vec<MemoryReference>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemoryReference {
+    pub id: String,
+    pub version: i64,
 }
 #[derive(Clone, Debug)]
 pub struct IndexEntry {
@@ -342,7 +349,15 @@ impl Memory {
         if query.len() > 4000 {
             return Err(StoreError::Invalid);
         }
-        let words = terms(query);
+        let age = age_query(query);
+        let words = if age {
+            vec!["age", "years", "old", "edad", "años"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            terms(query)
+        };
         let db = self.store.db()?;
         let mut scores = HashMap::<String, f32>::new();
         if !words.is_empty() {
@@ -387,7 +402,7 @@ impl Memory {
         for (id, _) in ranked {
             let item = read(&db, &self.scope, &id)?;
             let cost = item.text.len() + 80;
-            if item.state == "active" && cost <= remaining {
+            if item.state == "active" && cost <= remaining && (!age || age_fact(&item.text)) {
                 remaining -= cost;
                 output.push(item);
                 if output.len() >= top_k.clamp(1, 8) {
@@ -398,10 +413,18 @@ impl Memory {
         Ok(output)
     }
     pub fn diagnostic(&self, turn_id: &str) -> Result<Diagnostic> {
-        self.store.db()?.query_row("SELECT decision,hits,context_bytes FROM memory_diagnostics WHERE scope_id=?1 AND turn_id=?2",params![self.scope,turn_id],|r|Ok(Diagnostic{decision:r.get(0)?,hits:r.get(1)?,context_bytes:r.get(2)?})).optional()?.ok_or(StoreError::NotFound)
+        let (decision, hits, context_bytes, references): (String, u32, u32, String) = self.store.db()?.query_row("SELECT decision,hits,context_bytes,references_json FROM memory_diagnostics WHERE scope_id=?1 AND turn_id=?2",params![self.scope,turn_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(StoreError::NotFound)?;
+        Ok(Diagnostic {
+            decision,
+            hits,
+            context_bytes,
+            references: serde_json::from_str(&references).map_err(|_| StoreError::Database)?,
+        })
     }
     pub fn record_diagnostic(&self, turn_id: &str, diagnostic: &Diagnostic) -> Result<()> {
-        self.store.db()?.execute("INSERT OR REPLACE INTO memory_diagnostics(scope_id,turn_id,decision,hits,context_bytes) SELECT s.id,t.id,?1,?2,?3 FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN memory_scopes s ON s.workspace_id=c.workspace_id WHERE s.id=?4 AND t.id=?5",params![diagnostic.decision,diagnostic.hits,diagnostic.context_bytes,self.scope,turn_id])?;
+        let references =
+            serde_json::to_string(&diagnostic.references).map_err(|_| StoreError::Database)?;
+        self.store.db()?.execute("INSERT OR REPLACE INTO memory_diagnostics(scope_id,turn_id,decision,hits,context_bytes,references_json) SELECT s.id,t.id,?1,?2,?3,?4 FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN memory_scopes s ON s.workspace_id=c.workspace_id WHERE s.id=?5 AND t.id=?6",params![diagnostic.decision,diagnostic.hits,diagnostic.context_bytes,references,self.scope,turn_id])?;
         Ok(())
     }
     pub fn summarize(
@@ -501,38 +524,41 @@ pub(crate) fn queue_candidate(tx: &Transaction<'_>, turn: &Turn) -> Result<()> {
 }
 pub fn should_retrieve(query: &str) -> bool {
     let query = normalize(query);
-    [
-        "remember",
-        "recall",
-        "previous",
-        "earlier",
-        "last time",
-        "my preference",
-        "what is my",
-        "what was my",
-        "what did i",
-        "which is my",
-        "where is my",
-        "search memory",
-        "recuerda",
-        "recuerdo",
-        "anterior",
-        "antes",
-        "última vez",
-        "mi preferencia",
-        "cuál es mi",
-        "cuál era mi",
-        "cual es mi",
-        "cual era mi",
-        "qué dije",
-        "que dije",
-        "dónde está mi",
-        "como se llama mi",
-        "cómo se llama mi",
-        "busca en memoria",
-    ]
-    .iter()
-    .any(|phrase| query.contains(phrase))
+    (age_query(&query)
+        || [
+            "remember",
+            "recall",
+            "previous",
+            "earlier",
+            "last time",
+            "my preference",
+            "what is my",
+            "what was my",
+            "what did i",
+            "which is my",
+            "where is my",
+            "search memory",
+            "check your memory",
+            "what's my",
+            "recuerda",
+            "recuerdo",
+            "anterior",
+            "antes",
+            "última vez",
+            "mi preferencia",
+            "cuál es mi",
+            "cuál era mi",
+            "cual es mi",
+            "cual era mi",
+            "qué dije",
+            "que dije",
+            "dónde está mi",
+            "como se llama mi",
+            "cómo se llama mi",
+            "busca en memoria",
+        ]
+        .iter()
+        .any(|phrase| query.contains(phrase)))
         && ![
             "remember that ",
             "remember: ",
@@ -542,6 +568,66 @@ pub fn should_retrieve(query: &str) -> bool {
         .iter()
         .any(|prefix| query.starts_with(prefix))
 }
+fn age_query(query: &str) -> bool {
+    let query = format!(
+        " {} ",
+        query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    [
+        "how old am i",
+        "my age",
+        "qué edad tengo",
+        "que edad tengo",
+        "cuántos años tengo",
+        "cuantos años tengo",
+        "mi edad",
+    ]
+    .iter()
+    .any(|phrase| query.contains(&format!(" {phrase} ")))
+}
+
+fn age_fact(text: &str) -> bool {
+    let text = normalize(text);
+    let subject = [
+        "user has ",
+        "user is ",
+        "i am ",
+        "i'm ",
+        "my age",
+        "user's age",
+        "user age",
+        "tengo ",
+        "usuario tiene ",
+        "mi edad",
+        "edad del usuario",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase));
+    let words = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    subject
+        && words.iter().enumerate().any(|(index, word)| {
+            word.parse::<u8>().is_ok_and(|age| age <= 130)
+                && (words
+                    .get(index + 1)
+                    .is_some_and(|word| matches!(*word, "years" | "year" | "años"))
+                    && !words
+                        .get(index + 2)
+                        .is_some_and(|word| matches!(*word, "of" | "de" | "ago"))
+                    || words[..index]
+                        .iter()
+                        .rev()
+                        .take(3)
+                        .any(|word| matches!(*word, "age" | "edad")))
+        })
+}
 fn terms(text: &str) -> Vec<String> {
     let stop: HashSet<&str> = [
         "remember", "recall", "previous", "earlier", "last", "time", "what", "which", "where",
@@ -549,7 +635,8 @@ fn terms(text: &str) -> Vec<String> {
         "our", "your", "not", "for", "recuerda", "recuerdo", "anterior", "antes", "última", "vez",
         "cuál", "cual", "qué", "que", "cómo", "como", "dónde", "donde", "del", "las", "los", "una",
         "uno", "para", "con", "por", "sobre", "está", "era", "mi", "mis", "me", "es", "el", "la",
-        "de", "en", "un", "is", "it", "to", "of", "i", "a",
+        "de", "en", "un", "is", "it", "to", "of", "i", "a", "am", "has", "have", "user", "check",
+        "again",
     ]
     .into_iter()
     .collect();

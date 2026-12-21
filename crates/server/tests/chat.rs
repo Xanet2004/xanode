@@ -176,7 +176,7 @@ async fn real_http_adapters_and_unavailable_provider() {
         .route("/v1/models",get(||async{Json(json!({"data":[{"id":"local","context_length":4096,"supports_streaming":true}]}))}))
         .route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
             assert_eq!(body["model"],"local");assert_eq!(body["stream"],true);assert!(body.get("tools").is_none());
-            assert_eq!(body["messages"][0]["role"],"system");assert!(body["messages"][0]["content"].as_str().unwrap().contains("Xanode"));
+            assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Xanode") && system.contains("Strata") && system.contains("user has 22 years") && system.contains("cannot query databases") && system.contains("Current UTC date"));
             ([("content-type","text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"Strata fixture\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n")
         }))
         .route("/api/tags",get(||async{Json(json!({"models":[{"name":"local"}]}))}))
@@ -185,7 +185,7 @@ async fn real_http_adapters_and_unavailable_provider() {
         }))
         .route("/api/chat",post(|Json(body):Json<Value>|async move{
             assert_eq!(body["options"]["num_ctx"],4096);assert_eq!(body["model"],"local");
-            assert_eq!(body["messages"][0]["role"],"system");assert!(body["messages"][0]["content"].as_str().unwrap().contains("Ollama"));
+            assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Ollama") && system.contains("user has 22 years") && system.contains("cannot query databases") && system.contains("Current UTC date"));
             ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"Ollama fixture\"},\"done\":false}\n{\"done\":true}\n")
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -202,13 +202,15 @@ async fn real_http_adapters_and_unavailable_provider() {
     ollama.kind = Kind::Ollama;
     ollama.id = "ollama".into();
     ollama.endpoint = endpoint;
-    let app = router_with_chat(Chat::new(Store::memory().unwrap(), vec![strata, ollama]).unwrap());
+    let store = Store::memory().unwrap();
+    store.personal_memory().create("user has 22 years").unwrap();
+    let app = router_with_chat(Chat::new(store, vec![strata, ollama]).unwrap());
     let models = json_request(&app, "GET", "/v1/models", Value::Null).await;
     assert_eq!(models[0]["capabilities"]["available"], true);
     assert_eq!(models[1]["capabilities"]["tools"], true);
     for (profile, expected) in [("strata", "Strata fixture"), ("ollama", "Ollama fixture")] {
         let conversation = create(&app, profile).await;
-        let id = start_turn(&app, &conversation, profile, "hello", None).await;
+        let id = start_turn(&app, &conversation, profile, "How old am I?", None).await;
         let events = stream(&app, &id).await;
         assert!(events.contains(expected));
         assert!(events.contains("turn.completed"));
