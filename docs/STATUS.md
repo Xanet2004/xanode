@@ -1,24 +1,24 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-21 · Phase v0.4.0 (workspaces and network archive), local verification.
+Last reviewed: 2026-12-21 · Phase v0.4.0 (workspaces and network archive), published.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
-| Last released version | [v0.3.0](https://github.com/Xanet2004/xanode/releases/tag/v0.3.0) |
-| Released commit | `851123ea8376c49337afce280a1aa220adc932da` (annotated tag) |
+| Last released version | [v0.4.0](https://github.com/Xanet2004/xanode/releases/tag/v0.4.0) |
+| Released commit | `4723b082ea7e60339dbec8a59489b01be3fbb0fc` (annotated tag) |
 | Last locally implemented milestone | F04-01–F04-06 — workspaces, durable network archive, deployment and recovery |
-| Milestone implementation | v0.4.0 implemented locally; GitHub issues and milestone remain open pending publication approval |
-| Release gate | v0.3.0 Windows/MSVC, Ubuntu and repository-quality CI passed. Hosted v0.4.0 CI and physical acceptance remain pending |
-| Next step | Owner approval for v0.4.0 publication; deploy and validate the NAS only when accessible |
+| Milestone implementation | v0.4.0 published; issues #34–#39 and milestone 5 closed |
+| Release gate | v0.4.0 Windows/MSVC, Ubuntu and repository-quality CI passed. Physical acceptance remains pending |
+| Next step | Implement v0.5.0 vision and attachments; deploy and validate the NAS only when accessible |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, revision outbox, generation diagnostics, remote worker bridge, egui and React clients; Tauri fallback retained |
 | Application tests | 46 Rust release tests including PostgreSQL, ten web unit tests, four preflight tests, two Edge browser tests and native UI smoke passed; live archive outage/restart/reconnect and recovery passed |
-| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.4.0 Windows/MSVC and Linux, Linux native GUI, physical LAN/VPN and Android runtime pending |
+| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.4.0 Windows/MSVC and Linux passed; Linux native GUI, physical LAN/VPN and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), affected Qwen3.5 9B Ollama model (v0.3.0 corrected smoke), multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
 
-## v0.4.0 — workspaces and network archive (local development)
+## v0.4.0 — workspaces and network archive
 
-Milestone [v0.4.0](https://github.com/Xanet2004/xanode/milestone/5) is open. ADR-027 records the owner-approved network storage decision. The local candidate covers all six tickets:
+Milestone [v0.4.0](https://github.com/Xanet2004/xanode/milestone/5) is closed. ADR-027 records the owner-approved network storage decision. The local candidate covers all six tickets:
 
 | Ticket | Issue | Implementation and local evidence |
 |---|---|---|
@@ -33,11 +33,13 @@ The Core is authoritative for local writes and grants. PostgreSQL replicates the
 
 Local verification: 46 release Rust tests passed (23 Core, five native, 18 server) under Windows GNU with `XANODE_TEST_ARCHIVE_CONFIG` pointing to an isolated loopback TLS PostgreSQL 16.16/pgvector 1.0.0 container on linux/amd64. The actual database test included lost acknowledgements, normalized synthetic vectors, RLS scope denial, conflicting revisions and tombstones. An additional live scenario stopped the database during Core operation, edited a memory and chatted offline, restarted Core, then restored PostgreSQL and verified queued updates and deletion. The SQLite snapshot CLI produced and verified an independent snapshot; PostgreSQL dump checksum and restoration into a new database passed. Strict Rust Clippy, release native/Core/worker builds, web typecheck, lint, ten unit and four preflight tests, production build, two Edge/real Core smoke tests, native UI automation including workspace creation, actionlint, Gitleaks source and history scans and `git diff --check` passed. No existing user database was accessed or migrated for validation. The Windows GNU portable package was extracted and its SHA-256 verified.
 
-New direct archive dependencies are `tokio-postgres` 0.7.19 and `postgres-native-tls` 0.5.3 (MIT/Apache-2.0); the existing `native-tls` stack is used. `pnpm audit --audit-level high` reported no known vulnerabilities. Physical DS925+ deployment, DSM firewall and TLS, real LAN/OpenVPN access, production-data migration, Arch validation script execution, Linux GUI, Android, actual Strata 35B and prior manual acceptance remain pending. The v0.4.0 hosted Windows/MSVC and Linux CI gates remain pending publication approval; the unchanged Tauri fallback version was updated but its v0.4.0 native build is not included in the targeted local release checks. No v0.4.0 push or release is authorized.
+New direct archive dependencies are `tokio-postgres` 0.7.19 and `postgres-native-tls` 0.5.3 (MIT/Apache-2.0); the existing `native-tls` stack is used. `pnpm audit --audit-level high` reported no known vulnerabilities. Physical DS925+ deployment, DSM firewall and TLS, real LAN/OpenVPN access, production-data migration, Arch validation script execution, Linux GUI, Android, actual Strata 35B and prior manual acceptance remain pending. The unchanged Tauri fallback was built in hosted CI.
+
+Published source release: the exact commit 4723b082ea7e60339dbec8a59489b01be3fbb0fc passed [CI run 50835276773](https://github.com/Xanet2004/xanode/actions/runs/50835276773) on Windows/MSVC, Ubuntu and repository-quality. The first run exposed a worker package selection error after Rust tests passed; the correction builds both server binaries through their server package. Main was fast-forwarded, the annotated tag was verified remotely, and the [release](https://github.com/Xanet2004/xanode/releases/tag/v0.4.0), issues #34–#39 and milestone 5 were published/closed. Physical DS925+, LAN/OpenVPN, actual Strata 35B, Linux GUI and Android remain deferred. The NAS was not contacted.
 
 ## v0.3.0 — selective memory and history
 
-Published v0.3.0: the exact candidate `851123ea8376c49337afce280a1aa220adc932da` passed [Foundations CI run 50791574182](https://github.com/Xanet2004/xanode/actions/runs/50791574182) on Windows 2025/MSVC, Ubuntu 24.04 and repository-quality (actionlint and Gitleaks). Local whole-history and directory secret scans and Git integrity checks also passed. Main was fast-forwarded, the annotated tag was verified remotely against the candidate, the [source release](https://github.com/Xanet2004/xanode/releases/tag/v0.3.0) was published, and issues #22–#33 plus milestone 4 were closed. Deferred acceptance: real Strata 35B inference, broader reasoning-enabled tests, E5 on a second platform, Linux GUI, Android, physical LAN/VPN, mobile browser and installed service tests. The owner explicitly authorized proceeding without physical-device acceptance.
+Published v0.3.0: the exact candidate `4723b082ea7e60339dbec8a59489b01be3fbb0fc` passed [Foundations CI run 50791574182](https://github.com/Xanet2004/xanode/actions/runs/50791574182) on Windows 2025/MSVC, Ubuntu 24.04 and repository-quality (actionlint and Gitleaks). Local whole-history and directory secret scans and Git integrity checks also passed. Main was fast-forwarded, the annotated tag was verified remotely against the candidate, the [source release](https://github.com/Xanet2004/xanode/releases/tag/v0.3.0) was published, and issues #22–#33 plus milestone 4 were closed. Deferred acceptance: real Strata 35B inference, broader reasoning-enabled tests, E5 on a second platform, Linux GUI, Android, physical LAN/VPN, mobile browser and installed service tests. The owner explicitly authorized proceeding without physical-device acceptance.
 
 Additional installed-model memory acceptance: four Ollama profiles (Qwen3 4B Instruct, Qwen3.5 9B, Qwen3.5 9B Abliterated and a locally named 9.7B profile) each passed four short synthetic turns using the updated Windows GNU portable Core with 16,384 context, 4,096 maximum output and thinking disabled. For each profile, a fresh isolated database first contained no age fact, then two approved facts were stored and Core was restarted. All four models acknowledged missing age evidence, recalled the approved synthetic age and unrelated color correctly in independent conversations, and returned the corrected age after revision. All 16 responses matched the intended facts or abstention, and Core diagnostics confirmed the correct reference and revision for each of the 12 positive recalls, with zero references in the four missing-evidence cases. Original response history and provider token usage were checked for each turn. No direct SQL access or fabricated database execution was claimed. No personal database was used. Strata was offline; real-model Strata acceptance and broader reasoning-enabled/physical-device testing remain pending.
 
