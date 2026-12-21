@@ -4,7 +4,7 @@
 
 **Xanode** (Xa + node) is a modular, local-first personal AI platform. A self-hosted server governs memory, permissions, tools and automation. Clients connect from Windows, Linux, Android or the web, and models run on available compute nodes. The design allows users to change models, computers or operating systems while preserving their data.
 
-**Status:** [v0.4.0 workspaces and network archive](https://github.com/Xanet2004/xanode/releases/tag/v0.4.0) is published. It introduces workspace ownership and an optional PostgreSQL/pgvector network archive. See [project status](docs/STATUS.md), [installation](docs/installation.md), [memory setup](docs/memory-development.md), [remote setup](docs/remote-development.md) and [Synology storage](docs/synology-storage.md). Physical NAS/LAN/VPN, Linux native GUI/Wayland and Android runtime verification remain pending.
+**Status:** [v0.4.0 workspaces and network archive](https://github.com/Xanet2004/xanode/releases/tag/v0.4.0) is published. Local v0.5.0 adds scoped image attachments and local multimodal chat. See [project status](docs/STATUS.md), [installation](docs/installation.md), [vision setup](docs/vision-development.md), [memory setup](docs/memory-development.md), [remote setup](docs/remote-development.md) and [Synology storage](docs/synology-storage.md). Physical NAS/LAN/VPN, Linux native GUI/Wayland and Android runtime verification remain pending.
 
 The approved architecture uses Rust/Axum for the sovereign Core, egui for desktop with the Tauri fallback, React/TypeScript for browser, and React/Tauri 2 for Android subject to future testing. v0.1.0 uses local SQLite and replaceable local inference providers. Hermes Agent is a primary technical reuse reference and an optional isolated Python worker candidate; all authorization and data ownership remain in Core. See [ADR-023](docs/research/adr-023-hermes-architecture-proposal.md), [ADR-024](docs/research/adr-024-desktop-strategy-reassessment.md) and [ADR-025](docs/09-decisiones-riesgos.md).
 
@@ -33,6 +33,7 @@ The approved architecture uses Rust/Axum for the sovereign Core, egui for deskto
 | [Portable installation](docs/installation.md) | Launch, runtime requirements, archives and checksums |
 | [Remote development](docs/remote-development.md) | Opt-in TLS, device pairing, user service and inference worker setup |
 | [Memory development](docs/memory-development.md) | Scoped memory, consent, optional CPU embeddings, evaluation and reindexing |
+| [Vision development](docs/vision-development.md) | Local image input, attachment persistence, provider capabilities and resource budgets |
 | [Decisions and risks](docs/09-decisiones-riesgos.md) | Initial ADRs, assumptions, alternatives and open questions |
 | [Official references](docs/10-referencias.md) | Primary sources and aspects requiring verification |
 | [Project status](docs/STATUS.md) | Concise status and session handoff |

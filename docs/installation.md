@@ -20,6 +20,8 @@ The archive contains the native desktop, Core, inference worker and compiled bro
 
 For v0.4.0, stop any older Core and create a verified SQLite snapshot before starting the new Core against an existing installation. The existing OS-local data directory remains in use, and migrations are applied on startup. The optional network archive is disabled until configured. The bundled `config.example.toml`, `synology` deployment directory and [network archive guide](synology-storage.md) explain how to enable it and recover data.
 
+v0.5.0 adds local image attachments and vision. Follow the [vision guide](vision-development.md) to select a compatible model and configure an optional delegate. On Linux, native file selection requires a supported XDG desktop portal backend and libdbus or Zenity, depending on the desktop environment. Windows uses the native file dialog.
+
 ## Packaging workflow
 
 The repository CI builds optimized native Core, worker and desktop executables on Windows/MSVC and Linux x86_64. A manual workflow dispatch additionally generates platform archives and SHA-256 files through `scripts/package-release.ps1` and uploads them as workflow artifacts after the mandatory checks. Download those artifacts for acceptance before attaching the verified archive and checksum to an approved GitHub release. Public binary redistribution remains subject to project licensing and third-party notice review (ADR-021). The GNU platform option is for local packaging tests only. No release is published automatically.

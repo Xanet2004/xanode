@@ -1,20 +1,40 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-21 · Phase v0.4.0 (workspaces and network archive), published.
+Last reviewed: 2026-12-21 · Phase v0.5.0 (vision and attachments), local verification.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.4.0](https://github.com/Xanet2004/xanode/releases/tag/v0.4.0) |
 | Released commit | `4723b082ea7e60339dbec8a59489b01be3fbb0fc` (annotated tag) |
-| Last locally implemented milestone | F04-01–F04-06 — workspaces, durable network archive, deployment and recovery |
-| Milestone implementation | v0.4.0 published; issues #34–#39 and milestone 5 closed |
-| Release gate | v0.4.0 Windows/MSVC, Ubuntu and repository-quality CI passed. Physical acceptance remains pending |
-| Next step | Implement v0.5.0 vision and attachments; deploy and validate the NAS only when accessible |
-| Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, revision outbox, generation diagnostics, remote worker bridge, egui and React clients; Tauri fallback retained |
-| Application tests | 46 Rust release tests including PostgreSQL, ten web unit tests, four preflight tests, two Edge browser tests and native UI smoke passed; live archive outage/restart/reconnect and recovery passed |
-| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.4.0 Windows/MSVC and Linux passed; Linux native GUI, physical LAN/VPN and Android runtime pending |
-| Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), affected Qwen3.5 9B Ollama model (v0.3.0 corrected smoke), multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
+| Last locally implemented milestone | F05-01–F05-05 — scoped image attachments, local vision, preprocessing and portable handoff |
+| Milestone implementation | v0.4.0 published and closed. v0.5.0 candidate locally implemented; issues and milestone remain open |
+| Release gate | v0.4.0 Windows/MSVC, Ubuntu and repository-quality CI passed. Hosted v0.5.0 CI and physical acceptance remain pending |
+| Next step | Owner approval for v0.5.0 publication and remaining manual platform acceptance; deploy and validate the NAS only when accessible |
+| Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, generation diagnostics, remote worker bridge, egui and React clients; Tauri fallback retained |
+| Application tests | 50 Rust release tests plus one targeted v0.4 migration regression passed, including real PostgreSQL image synchronization; ten web unit and four preflight tests, two Edge browser tests and native portable UI smoke passed |
+| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.4.0 Windows/MSVC and Linux passed; v0.5.0 hosted CI, Linux GUI, physical LAN/VPN and Android runtime pending |
+| Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text and vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
+
+## v0.5.0 — vision and image attachments (local development)
+
+Milestone [v0.5.0](https://github.com/Xanet2004/xanode/milestone/6) remains open pending publication approval.
+
+| Ticket | Issue | Implementation and evidence |
+|---|---|---|
+| F05-01 | [#42](https://github.com/Xanet2004/xanode/issues/42) | Migration 009, scoped original image storage, MIME and size validation, bound/draft lifecycle, atomic idempotent turns, previews and original-image archive payload; SQLite persistence, migration and real PostgreSQL offline/reconnection tests passed |
+| F05-02 | [#43](https://github.com/Xanet2004/xanode/issues/43) | Local Ollama/Strata capability detection and native image payloads, optional local delegate, persisted inference-profile provenance, explicit text-only rejection; deterministic HTTP fixtures passed |
+| F05-03 | [#40](https://github.com/Xanet2004/xanode/issues/40) | Configurable resize and image context reservation, stripped metadata, egui and React attachment controls, draft/history previews, removal and retry; Edge UI tests, native portable preview/removal and image encoder unit test passed |
+| F05-04 | [#44](https://github.com/Xanet2004/xanode/issues/44) | Synthetic malformed/oversize and metadata-stripping tests, scoped binding and access denial, persisted rejection, no image bytes in SSE, actual TLS PostgreSQL archive replay; real local vision correctly read color/text and abstained for a blurred image |
+| F05-05 | [#41](https://github.com/Xanet2004/xanode/issues/41) | Local Windows GNU optimized Core/worker/desktop and React package, actual installed Ollama vision model and delegated turn verified from the extracted portable, reproducible vision test script and manual acceptance checklist |
+
+The existing local provider adapters and SQLite/PostgreSQL outbox are reused. Originals remain scoped and unchanged; thumbnails and inference inputs are decoded within limits, resized and re-encoded to strip metadata. PostgreSQL uses the existing message revision and scope policy. No remote schema migration, inference worker image payload, cloud image service or NAS inference is introduced. One optional local vision delegate can answer an entire image turn on demand, and the Core waits for competing text turns. Configurable image context reserves preserve the text and memory budget. Previous images remain in history and are not resent automatically. See [vision configuration, limits, Hermes reuse and test instructions](vision-development.md) and [API contract](06-contratos-api.md).
+
+Verification: Windows GNU optimized Rust suite passed 50 tests (25 Core including actual TLS PostgreSQL/pgvector, six native, 19 server); the additional v0.4 archive digest/migration test passed separately. Strict Clippy and optimized native/Core/worker builds, web typecheck, lint, ten unit and four preflight tests, build, two Edge browser smoke tests, native UI automation using the extracted portable (draft preview/removal, unsupported model error and restart persistence), PowerShell syntax checks, actionlint, Gitleaks source/history and frontend audit passed. The Windows file dialog opened during automation; the automated filename control did not expose a focusable editor, so actual Windows file selection, OS clipboard paste and drag/drop remain manual. The clipboard image encoder itself passed its synthetic test.
+
+Real model acceptance: `scripts/vision-smoke.ps1` passed with the installed Qwen3.5 9B Ollama profile, 4096 context, 128 maximum output tokens, thinking disabled, 512 maximum image dimension and 1024 reserved tokens per image. The direct answer to a synthetic red rectangle with printed code was `red X7`. The text-only Qwen3 4B profile delegated the blurred-image question to the same vision profile and returned `UNKNOWN` with an explanation that no code was legible. The script verified the actual inference profile and persisted attachment IDs for both turns. The test used the extracted portable Core, isolated data, an available local vision model and no new model downloads. The actual Strata image adapter remains an HTTP fixture verification only.
+
+New direct libraries reuse `image` 0.25.10 and `base64` 0.23.1 (MIT/Apache-2.0) from the existing dependency graph and add `rfd` 0.18.0 (MIT) for native file selection. The portable Windows GNU ZIP was created and SHA-256 verified, including deployment/configuration files and the synthetic vision test script. No production data was used. Hosted Windows/MSVC and Linux CI, Linux GUI/Wayland, Tauri v0.5.0 native fallback build, Android, physical Synology/LAN/OpenVPN, actual Strata vision with its installed encoder and all previously deferred physical acceptance remain pending. No v0.5.0 push or release is authorized.
 
 ## v0.4.0 — workspaces and network archive
 
