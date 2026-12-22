@@ -16,6 +16,10 @@ pub enum StoreError {
     NotFound,
     Conflict,
     Invalid,
+    MemoryRevision,
+    MemoryDuplicate,
+    MemoryRetired,
+    MemoryDisabled,
 }
 
 impl From<rusqlite::Error> for StoreError {
@@ -147,7 +151,7 @@ impl Store {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if integrity != "ok" || !(1..=10).contains(&version) {
+        if integrity != "ok" || !(1..=11).contains(&version) {
             return Err(StoreError::Database);
         }
         Ok(())
@@ -162,7 +166,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=10).contains(&version) {
+        } else if !(0..=11).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -218,6 +222,13 @@ impl Store {
             tx.execute_batch(include_str!("../migrations/010_tools.sql"))?;
             crate::memory::seed_retired_digests(&tx)?;
             tx.pragma_update(None, "user_version", 10)?;
+            tx.commit()?;
+        }
+        if version < 11 {
+            let tx = db.transaction()?;
+            crate::memory::seed_retired_digests(&tx)?;
+            crate::memory::reconcile_personal_fact_duplicates(&tx)?;
+            tx.pragma_update(None, "user_version", 11)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -624,7 +635,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            10
+            11
         );
         assert!(Store::open(&path).is_err());
         drop(store);

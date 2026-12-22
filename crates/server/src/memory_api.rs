@@ -12,7 +12,8 @@ use xanode_core::memory::Edit;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct New {
-    text: String,
+    text: Option<String>,
+    fact: Option<xanode_core::facts::PersonalFact>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +43,15 @@ async fn create(
     ScopedChat(chat): ScopedChat,
     Json(input): Json<New>,
 ) -> Result<Json<Value>, ApiError> {
-    let item = chat.memory().create(&input.text)?;
+    let text = match (input.text, input.fact) {
+        (Some(text), None) => text,
+        (None, Some(fact)) => fact
+            .normalized()
+            .map(|f| f.encoded())
+            .ok_or(xanode_core::store::StoreError::Invalid)?,
+        _ => return Err(xanode_core::store::StoreError::Invalid.into()),
+    };
+    let item = chat.memory().create(&text)?;
     chat.queue_memory_index();
     Ok(Json(json!(item)))
 }

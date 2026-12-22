@@ -1,6 +1,6 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-22 · Phase v0.6.0 (tools, permissions and activity), local candidate.
+Last reviewed: 2026-12-23 · Phase v0.6.0 (tools, permissions and activity), reliability correction.
 
 | Field | Status |
 |---|---|
@@ -8,11 +8,11 @@ Last reviewed: 2026-12-22 · Phase v0.6.0 (tools, permissions and activity), loc
 | Last released version | [v0.5.0](https://github.com/Xanet2004/xanode/releases/tag/v0.5.0) |
 | Released commit | `d1da0bc3841bf29ae892728aefa8d31775862bcb` (annotated tag) |
 | Last locally implemented milestone | v0.6.0 tools, permissions and activity, locally verified candidate |
-| Milestone implementation | v0.5.0 published and closed; v0.6.0 local implementation and portable handoff verified, milestone open pending hosted checks and publication approval |
+| Milestone implementation | v0.5.0 published and closed; v0.6.0 reliability correction in verification with publication authorized |
 | Release gate | v0.5.0 Windows/MSVC, Ubuntu and repository-quality CI passed; v0.6.0 hosted checks are pending |
-| Next step | Owner-approved v0.6.0 publication and hosted Windows/MSVC and Linux verification; deferred physical acceptance |
+| Next step | Complete F06-10 regression checks and hosted Windows/MSVC and Linux verification before publishing v0.6.0; deferred physical acceptance |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, egui and React; Tauri fallback retained |
-| Application tests | 61 Rust release tests (including actual TLS PostgreSQL, Docker sandbox/MCP and loopback TLS Device Agent), eleven web unit tests, four preflight tests, three Edge browser smoke tests and native UI smoke passed; final file and native regressions rerun |
+| Application tests | 66 Rust release tests (including actual TLS PostgreSQL, Docker sandbox/MCP and loopback TLS Device Agent), eleven web unit tests, four preflight tests, strict Clippy and release builds passed after F06-10. Prior v0.6 browser and native UI smoke passed. Hosted candidate checks pending. |
 | Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.5.0 Windows/MSVC and Linux passed; v0.6.0 hosted checks, physical LAN/VPN, Linux GUI and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0) |
 
@@ -31,6 +31,15 @@ The [v0.6.0 milestone](https://github.com/Xanet2004/xanode/milestone/7) remains 
 | F06-07 | [#52](https://github.com/Xanet2004/xanode/issues/52) | Scoped memory search/list/get, confirmed create/update/delete, revision and provenance retention, exact normalized retired digests and existing archive outbox |
 | F06-08 | [#53](https://github.com/Xanet2004/xanode/issues/53) | Allowlisted loopback MCP metadata, isolated stdio MCP list/call, read-only Agent Skills standard metadata and instructions; unrestricted Hermes/skill script execution gated |
 | F06-09 | [#54](https://github.com/Xanet2004/xanode/issues/54) | Shared structured activity, explicit temporary provider reasoning display, local approvals, basic Markdown, code-block copy and existing image attachments |
+| F06-10 | [#55](https://github.com/Xanet2004/xanode/issues/55) | Personal recall normalization and exact fact responses, revision-safe deduplication, bounded memory tool exchanges, verified receipts and provider completion reasons; local verification passed; hosted checks pending |
+
+F06-10 reliability investigation: the existing 9B profile actually specifies a 10,240-token context and 8,192-token output target. The Core now reserves tool schemas, current prompt, evidence and tool round capacity within the effective provider window, and reports the provider's final completion reason and applied per-round budget. Historical generic `memory_operation_failed` errors do not establish which failure occurred; scoped test fixtures reproduce stale revision, equivalent duplicate, retired record and disabled memory rejection. Migration 011 disables equivalent active personal facts by scoped normalized identity while preserving revisions, provenance and archive synchronization. Explicit personal fact lookups use the verified Core value when unambiguous and request clarification for conflicting values. General recall and tool calling remain provider-driven. No live user conversation or personal memory was used in testing.
+
+The first real-model trials showed that Qwen3 4B could confuse the subject even with one correct memory hit and the 9B could make repeated or invalid tool requests. The Core correction prevents a false success receipt and stops repeated denied mutations within the same turn. This evidence motivated exact Core responses for narrow personal fact questions. Model-specific tool adherence remains subject to real inference validation. Deferred permission dialogs, application settings, keyboard settings and project/attachment navigation are recorded under F14-07.
+
+Final synthetic model verification: the installed Qwen3 4B profile (32,768 context, 4,096 output) returned the exact approved fact for a Spanish personal-name question through Core lookup, then generated the same correct fact for a general recall prompt (1,121 prompt tokens, three output tokens, provider `stop`). The installed Qwen3.5 Abliterated 9B profile (10,240 configured context, 8,192 requested output, thinking disabled for this fixture) completed real `memory_get` and owner-approved `memory_update` rounds, returned an explicit verified receipt, and stored revision 2. Final provider usage was 1,588 prompt tokens, 43 output tokens, effective per-round output 2,617, and `stop`. No new weights or user records were used. Tests with general prompts and reasoning-enabled profiles remain model-specific.
+
+F06-10 local verification: 66 optimized Rust tests (31 Core, 8 native, 27 server) including live loopback TLS PostgreSQL and Docker sandbox/MCP, strict Clippy, release builds, web typecheck and lint, 11 web and four preflight tests, Vite build, actionlint, Gitleaks and frontend dependency audit. Rebuilt portable Windows GNU archive and verified each extracted executable against the build. Archive SHA-256: `1d5c2e0c79591e2ac059392400271433ff87cf82493cdc18699d74deddda54bf`. Hosted Windows/MSVC and Linux checks are required before publication.
 
 Migration 010 preserves old SQLite data, device tokens, approved memory scope and existing archive behavior. No physical NAS has been contacted. The remote Device Agent currently supports manual owner-initiated read/list/search; remote writes, unrestricted command execution and private vault functionality remain unavailable. Linux GUI, Android, actual Strata tools/vision, DS925+, OpenVPN, physical-device and prior manual acceptance remain pending. The local Docker sandbox fixture exercises a narrowly scoped terminal and synthetic MCP server; production external images and skill scripts are not automatically installed or launched.
 

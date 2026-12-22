@@ -5,6 +5,7 @@ pub mod config;
 pub mod device_files;
 pub mod devices;
 pub mod embedding;
+pub mod facts;
 pub mod mcp;
 pub mod memory;
 pub mod postgres_archive;

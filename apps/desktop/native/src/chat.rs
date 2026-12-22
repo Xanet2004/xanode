@@ -2174,6 +2174,7 @@ impl eframe::App for ChatApp {
                                 if !counts.is_empty() {
                                     ui.small(format!("Tokens · {}", counts.join(" · ")));
                                 }
+                                if let Some(reason)=usage["completion_reason"].as_str(){ui.small(format!("Completion reason: {reason}"));}
                             }
                             if status != "committed" {
                                 ui.small(if let Some(code) = message.error.as_deref() {

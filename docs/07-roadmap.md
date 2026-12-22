@@ -124,6 +124,7 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F06-07] Core memory tools with scoped search/get/list, revision-bound create/update/delete proposals, actual provider results and retired-memory protection.
 - [F06-08] Explicit MCP discovery and isolated execution, allowlisted Agent Skills metadata and instructions, no unrestricted Hermes or external tool runtime.
 - [F06-09] Shared factual activity events, opt-in transient provider reasoning, basic Markdown and code-block copy in egui and React.
+- [F06-10] Personal fact recall and identity normalization, revision-safe deduplication, verified memory tool receipts, actionable failures, bounded tool rounds and provider completion reasons. Verify scope isolation and existing 4B and 9B profiles.
 
 **Salida:** patch fixture solo tras aprobación, rechazo mantiene bytes, permisos expiran y no se reutilizan con cambios, log sin secretos, lectura fuera bloqueada, comando permitido termina/timeout. GUI es S y puede quedar pendiente con nota. Ninguna acción destructiva sobre datos reales.
 
@@ -241,7 +242,7 @@ ADR-025 acceptance for F11-02/03/06 additionally covers multiple conversations p
 - [F14-04] Instaladores/arranque, actualización, migraciones y downgrade policy; AB/fixtures anteriores, guía administración/dispositivo, troubleshooting, registro licencias y versiones.
 - [F14-05] Revisión externa o independiente de scopes, tool permissions, log/no secretos, OSS/licenses, accesibilidad, pruebas E2E y matriz Windows/Linux/Android.
 - [F14-06] Changelog, tag v1.0.0 solo tras gate, release privado si autorizado, plan mantenimiento y extensión.
-- [F14-07] Dedicated interface design and accessibility refinement after the functional milestones, including keyboard, screen reader, contrast, responsive layout and platform acceptance.
+- [F14-07] Dedicated interface design and accessibility refinement after the functional milestones, including keyboard, screen reader, contrast, responsive layout and platform acceptance. Include non-intrusive permission dialogs with scoped approval options, centralized application and keyboard shortcut settings, and improved project navigation and attachment management.
 
 **Salida:** checklist README/producto muestra tests reales para requisitos M; restore y migración demostrados, aislamiento verificado y ningún blocker sin resolver. Si alguna plataforma o requisito M sigue sin prueba, publicar prerelease/notas de limitación, no certificar 1.0.
 

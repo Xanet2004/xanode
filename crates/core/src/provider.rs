@@ -306,6 +306,8 @@ pub struct TokenUsage {
     pub effective_output_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved_image_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_reason: Option<String>,
 }
 pub type TextStream = Pin<Box<dyn Stream<Item = Result<GenerationEvent, ProviderError>> + Send>>;
 
@@ -641,6 +643,9 @@ impl HttpProvider {
         };
         if !definitions.is_empty() {
             body["tools"] = json!(definitions);
+            if self.kind == Kind::Ollama {
+                body["truncate"] = json!(false);
+            }
         }
         if self.kind == Kind::Ollama
             && let Some(reasoning) = &p.reasoning
@@ -670,6 +675,7 @@ impl HttpProvider {
             let mut terminal=false;
             let mut limited=false;
             let mut usage=None;
+            let mut reason=None;
             let mut calls=ToolAccumulator::default();
             while let Some(chunk)=chunks.next().await{
                 let chunk=chunk.map_err(stream_network)?;
@@ -678,10 +684,12 @@ impl HttpProvider {
                     if display_reasoning && let Some(text)=event.reasoning_text{yield GenerationEvent::ReasoningText(text);}
                     calls.add(kind,event.tools,allow_tools)?;
                     if let Some(text)=event.text{yield GenerationEvent::Text(text);}
-                    if let Some(value)=event.usage{usage=Some(value.clone());yield GenerationEvent::Usage(value);}
+                    if event.completion_reason.is_some(){reason=event.completion_reason;}
+                    if let Some(mut value)=event.usage{value.completion_reason=reason.clone();usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                     limited |= event.limited;
                     terminal |= event.done;
                     if event.end{
+                        if let Some(reason)=reason.clone()&&usage.as_ref().is_none_or(|u|u.completion_reason.is_none()){let mut value=usage.clone().unwrap_or_default();value.completion_reason=Some(reason);usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                         if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}
                         if let Some(calls)=calls.finish()?{yield GenerationEvent::ToolCalls(calls);}
                         return;
@@ -693,15 +701,18 @@ impl HttpProvider {
                 if display_reasoning && let Some(text)=event.reasoning_text{yield GenerationEvent::ReasoningText(text);}
                 calls.add(kind,event.tools,allow_tools)?;
                 if let Some(text)=event.text{yield GenerationEvent::Text(text);}
-                if let Some(value)=event.usage{usage=Some(value.clone());yield GenerationEvent::Usage(value);}
+                if event.completion_reason.is_some(){reason=event.completion_reason;}
+                if let Some(mut value)=event.usage{value.completion_reason=reason.clone();usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                 limited |= event.limited;
                 terminal |= event.done;
                 if event.end{
+                    if let Some(reason)=reason.clone()&&usage.as_ref().is_none_or(|u|u.completion_reason.is_none()){let mut value=usage.clone().unwrap_or_default();value.completion_reason=Some(reason);usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                     if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}
                     if let Some(calls)=calls.finish()?{yield GenerationEvent::ToolCalls(calls);}
                     return;
                 }
             }
+            if let Some(reason)=reason&&usage.as_ref().is_none_or(|u|u.completion_reason.is_none()){let mut value=usage.clone().unwrap_or_default();value.completion_reason=Some(reason);usage=Some(value.clone());yield GenerationEvent::Usage(value);}
             if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}
             if terminal{if let Some(calls)=calls.finish()?{yield GenerationEvent::ToolCalls(calls);}return;}
             Err(ProviderError::Disconnected)?;
@@ -745,6 +756,19 @@ struct Event {
     limited: bool,
     end: bool,
     usage: Option<TokenUsage>,
+    completion_reason: Option<String>,
+}
+fn completion_reason(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|reason| {
+            !reason.is_empty()
+                && reason.len() <= 32
+                && reason
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+        .map(str::to_owned)
 }
 #[derive(Default)]
 struct ToolAccumulator {
@@ -877,6 +901,7 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             limited: false,
             end: true,
             usage: None,
+            completion_reason: None,
         });
     }
     let value: Value = serde_json::from_str(raw).map_err(|_| ProviderError::InvalidResponse)?;
@@ -914,6 +939,7 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             tools: value["message"]["tool_calls"].clone(),
             limited: done && value["done_reason"].as_str() == Some("length"),
             end: done,
+            completion_reason: completion_reason(&value["done_reason"]),
             usage: done
                 .then(|| TokenUsage {
                     prompt_tokens: value["prompt_eval_count"].as_u64(),
@@ -950,6 +976,7 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
                 limited: false,
                 end: false,
                 usage,
+                completion_reason: None,
             });
         };
         let text = choice["delta"]["content"]
@@ -972,6 +999,7 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             limited: choice["finish_reason"].as_str() == Some("length"),
             end: false,
             usage,
+            completion_reason: completion_reason(&choice["finish_reason"]),
         })
     }
 }

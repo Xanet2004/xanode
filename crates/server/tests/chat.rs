@@ -87,7 +87,7 @@ async fn provider_tools_round_trip_and_owner_approval() {
         .route("/v1/models",get(||async{Json(json!({"data":[{"id":"fixture","supports_tools":true}]}))}))
         .route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
             let last=body["messages"].as_array().unwrap().last().unwrap();
-            let events=if last["role"]=="tool"{assert_eq!(last["tool_call_id"],"fixture-call");let result:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert!(result.as_array().unwrap().iter().any(|m|m["text"]=="Synthetic blue fact"));vec![json!({"choices":[{"delta":{"content":"Memory retrieved"},"finish_reason":"stop"}]})]}else{vec![json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"fixture-call","function":{"name":"memory_","arguments":"{"}}]}}]}),json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"list","arguments":"}"}}]},"finish_reason":"tool_calls"}]})]};
+            let events=if last["role"]=="tool"{assert_eq!(last["tool_call_id"],"fixture-call");let result:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert!(result["items"].as_array().unwrap().iter().any(|m|m["text"]=="Synthetic blue fact"));vec![json!({"choices":[{"delta":{"content":"Memory retrieved"},"finish_reason":"stop"}]})]}else{vec![json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"fixture-call","function":{"name":"memory_","arguments":"{"}}]}}]}),json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"list","arguments":"}"}}]},"finish_reason":"tool_calls"}]})]};
             ([("content-type","text/event-stream")],format!("{}data: [DONE]\n\n",events.iter().map(|event|format!("data: {event}\n\n")).collect::<String>()))
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -139,7 +139,18 @@ async fn provider_tools_round_trip_and_owner_approval() {
         json_request(&app, "POST", &path, decision.clone()).await;
         assert!(!request(&app, "POST", &path, decision).await.0.is_success());
         let events = stream(&app, &id).await;
-        assert!(events.contains("Tool result received"), "{events}");
+        if approve {
+            assert!(events.contains("Tool result received"), "{events}");
+        } else {
+            assert!(events.contains("permission_denied_or_expired"), "{events}");
+            assert!(
+                store
+                    .turn(&id)
+                    .unwrap()
+                    .text
+                    .contains("No successful result was recorded")
+            );
+        }
         assert!(events.contains("turn.completed"));
         assert_eq!(
             store.workspace_memory().list().unwrap().len(),
@@ -150,6 +161,122 @@ async fn provider_tools_round_trip_and_owner_approval() {
     let id = start_turn(&app, &conversation, "strata", "List memories", None).await;
     let events = stream(&app, &id).await;
     assert!(events.contains("Memory retrieved"), "{events}");
+    task.abort();
+}
+
+#[tokio::test]
+async fn personal_fact_lookup_uses_verified_value_without_model_guessing() {
+    let store = Store::memory().unwrap();
+    let memory = store.workspace_memory();
+    memory.create("My name is Nori").unwrap();
+    memory.create("assistant.name = Lumi").unwrap();
+    let app = router_with_chat(Chat::new(store.clone(), vec![Profile::mock()]).unwrap());
+    let conversation = create(&app, "mock").await;
+    for (question, value) in [("¿Cómo me llamo?", "Nori"), ("¿Cómo te llamas?", "Lumi")] {
+        let id = start_turn(&app, &conversation, "mock", question, None).await;
+        assert!(stream(&app, &id).await.contains("turn.completed"));
+        let turn = store.turn(&id).unwrap();
+        assert_eq!(turn.text, value);
+        assert!(turn.activities.iter().any(|a| a.status == "verified_fact"));
+        assert!(!turn.activities.iter().any(|a| a.kind == "generation"));
+    }
+    memory.create("user.name = Riku").unwrap();
+    let id = start_turn(&app, &conversation, "mock", "What is my name?", None).await;
+    assert!(stream(&app, &id).await.contains("turn.completed"));
+    let reply = store.turn(&id).unwrap().text;
+    assert!(
+        reply.contains("Conflicting approved values")
+            && reply.contains("Nori")
+            && reply.contains("Riku")
+    );
+}
+
+#[tokio::test]
+async fn memory_update_uses_exact_revision_and_verified_receipt_with_small_context() {
+    let store = Store::memory().unwrap();
+    let item = store.workspace_memory().create("My name is Nori").unwrap();
+    let memory_id = item.id.clone();
+    let fake = Router::new()
+        .route("/api/tags", get(|| async { Json(json!({"models":[{"name":"fixture"}]})) }))
+        .route("/api/show", post(|| async { Json(json!({"capabilities":["completion","tools"],"model_info":{"fixture.context_length":10240}})) }))
+        .route("/api/chat", post(move |Json(body): Json<Value>| {
+            let id = memory_id.clone();
+            async move {
+                assert_eq!(body["options"]["num_ctx"], 10240);
+                let last = body["messages"].as_array().unwrap().last().unwrap();
+                let message = if last["role"] != "tool" {
+                    json!({"tool_calls":[{"function":{"name":"memory_get","arguments":{"id":id}}}]})
+                } else {
+                    let result: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+                    if last["tool_name"] == "memory_get" {
+                        assert_eq!(result["fact"]["subject"], "user");
+                        json!({"tool_calls":[{"function":{"name":"memory_update","arguments":{"id":id,"version":result["version"],"fact":{"subject":"user","key":"name","value":"Riku"}}}}]})
+                    } else {
+                        assert_eq!(result["success"], true);
+                        assert_eq!(result["status"], "updated");
+                        assert_eq!(result["version"], 2);
+                        json!({"content":"The record was updated."})
+                    }
+                };
+                ([("content-type", "application/x-ndjson")], format!("{}\n{}\n", json!({"message":message,"done":false}), json!({"done":true,"done_reason":"stop","eval_count":20,"prompt_eval_count":1000})))
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let profile = Profile {
+        id: "fixture".into(),
+        kind: Kind::Ollama,
+        model: "fixture".into(),
+        endpoint,
+        context_tokens: 10240,
+        max_output_tokens: 8192,
+        ..Profile::mock()
+    };
+    let app = router_with_chat(Chat::new(store.clone(), vec![profile]).unwrap());
+    let conversation = create(&app, "fixture").await;
+    let id = start_turn(&app, &conversation, "fixture", "Update my memory", None).await;
+    let proposal = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let state = json_request(&app, "GET", &format!("/v1/turns/{id}"), Value::Null).await;
+            if let Some(pending) = state["activities"].as_array().and_then(|activities| {
+                activities
+                    .iter()
+                    .find(|a| a["kind"] == "permission" && a["status"] == "pending")
+            }) {
+                break pending["reference"].as_str().unwrap().to_owned();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(store.workspace_memory().get(&item.id).unwrap().version, 1);
+    let path = format!("/v1/tool-requests/{proposal}");
+    let view = json_request(&app, "GET", &path, Value::Null).await;
+    json_request(
+        &app,
+        "POST",
+        &path,
+        json!({"approve":true,"digest":view["digest"],"nonce":view["nonce"]}),
+    )
+    .await;
+    let events = stream(&app, &id).await;
+    assert!(events.contains("turn.completed"));
+    let turn = store.turn(&id).unwrap();
+    assert!(
+        turn.text
+            .contains("Core verification: memory_update: updated")
+    );
+    assert_eq!(
+        turn.usage.unwrap().completion_reason.as_deref(),
+        Some("stop")
+    );
+    assert_eq!(store.workspace_memory().get(&item.id).unwrap().version, 2);
+    assert_eq!(
+        store.workspace_memory().versions(&item.id).unwrap().len(),
+        2
+    );
     task.abort();
 }
 
@@ -485,7 +612,7 @@ async fn real_http_adapters_and_unavailable_provider() {
         .route("/v1/models",get(||async{Json(json!({"data":[{"id":"local","context_length":32768,"max_output_tokens":4096,"supports_streaming":true}]}))}))
         .route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
             assert_eq!(body["model"],"local");assert_eq!(body["stream"],true);assert_eq!(body["max_tokens"],4096);assert_eq!(body["stream_options"]["include_usage"],true);assert!(body.get("tools").is_none());
-            assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Xanode") && system.contains("Strata") && system.contains("user has 22 years") && system.contains("cannot query databases") && system.contains("Current UTC date"));
+            assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Xanode") && system.contains("Strata") && system.contains("user's age: 22") && system.contains("cannot query databases") && system.contains("Current UTC date"));
             ([("content-type","text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"Strata fixture\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":180,\"completion_tokens\":30,\"completion_tokens_details\":{\"reasoning_tokens\":20}}}\n\ndata: [DONE]\n\n")
         }))
         .route("/api/tags",get(||async{Json(json!({"models":[{"name":"local"}]}))}))
@@ -494,7 +621,7 @@ async fn real_http_adapters_and_unavailable_provider() {
         }))
         .route("/api/chat",post(|Json(body):Json<Value>|async move{
             assert_eq!(body["options"]["num_ctx"],16384);assert_eq!(body["options"]["num_predict"],4096);assert_eq!(body["model"],"local");
-            assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Ollama") && system.contains("user has 22 years") && system.contains("cannot query databases") && system.contains("Current UTC date"));
+            assert_eq!(body["messages"][0]["role"],"system");let system=body["messages"][0]["content"].as_str().unwrap();assert!(system.contains("Ollama") && system.contains("user's age: 22") && system.contains("cannot query databases") && system.contains("Current UTC date"));
             ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"Ollama fixture\"},\"done\":false}\n{\"done\":true,\"prompt_eval_count\":180,\"eval_count\":30}\n")
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -515,14 +642,21 @@ async fn real_http_adapters_and_unavailable_provider() {
     ollama.endpoint = endpoint;
     ollama.max_output_tokens = 4096;
     let store = Store::memory().unwrap();
-    store.personal_memory().create("user has 22 years").unwrap();
+    store.personal_memory().create("user.age = 22").unwrap();
     let app = router_with_chat(Chat::new(store, vec![strata, ollama]).unwrap());
     let models = json_request(&app, "GET", "/v1/models", Value::Null).await;
     assert_eq!(models[0]["capabilities"]["available"], true);
     assert_eq!(models[1]["capabilities"]["tools"], true);
     for (profile, expected) in [("strata", "Strata fixture"), ("ollama", "Ollama fixture")] {
         let conversation = create(&app, profile).await;
-        let id = start_turn(&app, &conversation, profile, "How old am I?", None).await;
+        let id = start_turn(
+            &app,
+            &conversation,
+            profile,
+            "What is my age, and explain how you know?",
+            None,
+        )
+        .await;
         let events = stream(&app, &id).await;
         assert!(events.contains(expected));
         assert!(events.contains("turn.completed"));

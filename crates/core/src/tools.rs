@@ -44,8 +44,8 @@ mod tests {
         let args =
             json!({"id":created.id,"version":created.version,"text":"Synthetic revised fact"});
         let op = MemoryOperation::parse("memory_update", &args).unwrap();
-        assert!(op.execute(&store, false, &turn).is_err());
-        assert!(op.execute(&other, true, &turn).is_err());
+        assert!(op.execute(&store, false, &turn, 2048).is_err());
+        assert!(op.execute(&other, true, &turn, 2048).is_err());
         assert!(
             MemoryOperation::parse(
                 "memory_update",
@@ -66,20 +66,29 @@ mod tests {
         assert!(store.decide_tool(&request.id, &decision).is_err());
         store.claim_tool(&request.id).unwrap();
         assert!(store.claim_tool(&request.id).is_err());
-        let result = op.execute(&store, true, &turn).unwrap();
+        let result = op.execute(&store, true, &turn, 2048).unwrap();
+        assert_eq!(result["success"], true);
+        assert_eq!(result["status"], "updated");
         assert_eq!(result["version"], 2);
+        assert!(matches!(
+            op.execute(&store, true, &turn, 2048),
+            Err(StoreError::MemoryRevision)
+        ));
         assert!(
-            result["sources"]
-                .as_array()
+            store
+                .workspace_memory()
+                .get(&created.id)
                 .unwrap()
+                .sources
                 .iter()
-                .any(|source| source["message_id"] == store.turn(&turn).unwrap().user_message_id)
+                .any(|source| source.message_id.as_deref()
+                    == Some(&store.turn(&turn).unwrap().user_message_id))
         );
         store
             .finish_tool(&request.id, "completed", "completed")
             .unwrap();
         assert!(store.tool_request(&request.id).unwrap().arguments.is_none());
-        assert!(op.execute(&store, true, &turn).is_err());
+        assert!(op.execute(&store, true, &turn, 2048).is_err());
         assert!(
             store
                 .workspace_memory()
@@ -88,7 +97,7 @@ mod tests {
         );
         let delete =
             MemoryOperation::parse("memory_delete", &json!({"id":created.id,"version":2})).unwrap();
-        delete.execute(&store, true, &turn).unwrap();
+        delete.execute(&store, true, &turn, 2048).unwrap();
         assert!(
             store
                 .workspace_memory()
@@ -307,6 +316,7 @@ pub(crate) fn schema(name: &str, description: &str, properties: Value, required:
     json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
 }
 pub fn memory_definitions() -> Vec<Value> {
+    let fact = json!({"type":"object","properties":{"subject":{"type":"string","enum":["user","assistant"]},"key":{"type":"string"},"value":{"type":"string"}},"required":["subject","key","value"],"additionalProperties":false});
     vec![
         schema(
             "memory_search",
@@ -316,8 +326,8 @@ pub fn memory_definitions() -> Vec<Value> {
         ),
         schema(
             "memory_list",
-            "List current workspace approved memory records",
-            json!({}),
+            "List a page of current workspace approved memory records (default 5, max 10); search for a particular fact first",
+            json!({"limit":{"type":"integer","minimum":1,"maximum":10},"offset":{"type":"integer","minimum":0}}),
             &[],
         ),
         schema(
@@ -328,15 +338,15 @@ pub fn memory_definitions() -> Vec<Value> {
         ),
         schema(
             "memory_create",
-            "Propose a new memory for owner confirmation",
-            json!({"text":{"type":"string"}}),
-            &["text"],
+            "Propose a new memory for owner confirmation. Supply either text or a structured fact with explicit user or assistant subject, key and value.",
+            json!({"text":{"type":"string"},"fact":fact}),
+            &[],
         ),
         schema(
             "memory_update",
-            "Propose rewriting an existing memory revision for owner confirmation",
-            json!({"id":{"type":"string"},"version":{"type":"integer"},"text":{"type":"string"}}),
-            &["id", "version", "text"],
+            "Propose rewriting the current memory revision. Supply exact ID and version from actual results and either text or structured fact.",
+            json!({"id":{"type":"string"},"version":{"type":"integer"},"text":{"type":"string"},"fact":fact}),
+            &["id", "version"],
         ),
         schema(
             "memory_delete",
@@ -354,7 +364,15 @@ struct Query {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Empty {}
+struct List {
+    #[serde(default = "default_memory_limit")]
+    limit: usize,
+    #[serde(default)]
+    offset: usize,
+}
+fn default_memory_limit() -> usize {
+    5
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Id {
@@ -363,14 +381,16 @@ struct Id {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Create {
-    text: String,
+    text: Option<String>,
+    fact: Option<crate::facts::PersonalFact>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Update {
     id: String,
     version: i64,
-    text: String,
+    text: Option<String>,
+    fact: Option<crate::facts::PersonalFact>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -382,7 +402,10 @@ struct Delete {
 #[derive(Debug)]
 pub enum MemoryOperation {
     Search(String),
-    List,
+    List {
+        limit: usize,
+        offset: usize,
+    },
     Get(String),
     Create(String),
     Update {
@@ -401,11 +424,21 @@ fn parse<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T> {
 fn valid_text(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit
 }
+fn memory_text(text: Option<String>, fact: Option<crate::facts::PersonalFact>) -> Result<String> {
+    match (text, fact) {
+        (Some(text), None) => Ok(text),
+        (None, Some(fact)) => fact
+            .normalized()
+            .map(|f| f.encoded())
+            .ok_or(StoreError::Invalid),
+        _ => Err(StoreError::Invalid),
+    }
+}
 impl MemoryOperation {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Search(_) => "memory_search",
-            Self::List => "memory_list",
+            Self::List { .. } => "memory_list",
             Self::Get(_) => "memory_get",
             Self::Create(_) => "memory_create",
             Self::Update { .. } => "memory_update",
@@ -415,9 +448,19 @@ impl MemoryOperation {
     pub fn preview(&self, store: &Store, arguments: &Value) -> Result<Value> {
         self.validate_revision(store)?;
         let previous = match self {
-            Self::Update { id, .. } | Self::Delete { id, .. } => {
-                Some(store.workspace_memory().get(id)?)
+            Self::Update { id, version, text } => {
+                let item = store.workspace_memory().get(id)?;
+                Some(store.workspace_memory().validate_edit(
+                    id,
+                    &crate::memory::Edit {
+                        text: text.clone(),
+                        state: item.state,
+                        pinned: item.pinned,
+                        version: *version,
+                    },
+                )?)
             }
+            Self::Delete { id, .. } => Some(store.workspace_memory().get(id)?),
             _ => None,
         };
         Ok(json!({"requested":arguments,"previous":previous}))
@@ -426,17 +469,23 @@ impl MemoryOperation {
         let operation = match name {
             "memory_search" => Self::Search(parse::<Query>(args)?.query),
             "memory_list" => {
-                let _: Empty = parse(args)?;
-                Self::List
+                let x: List = parse(args)?;
+                Self::List {
+                    limit: x.limit,
+                    offset: x.offset,
+                }
             }
             "memory_get" => Self::Get(parse::<Id>(args)?.id),
-            "memory_create" => Self::Create(parse::<Create>(args)?.text),
+            "memory_create" => {
+                let x: Create = parse(args)?;
+                Self::Create(memory_text(x.text, x.fact)?)
+            }
             "memory_update" => {
                 let x: Update = parse(args)?;
                 Self::Update {
                     id: x.id,
                     version: x.version,
-                    text: x.text,
+                    text: memory_text(x.text, x.fact)?,
                 }
             }
             "memory_delete" => {
@@ -450,7 +499,7 @@ impl MemoryOperation {
         };
         let valid = match &operation {
             Self::Search(q) => valid_text(q, 4000),
-            Self::List => true,
+            Self::List { limit, offset } => (1..=10).contains(limit) && *offset <= 2000,
             Self::Get(id) => Uuid::parse_str(id).is_ok(),
             Self::Create(text) => valid_text(text, 2000),
             Self::Update { id, version, text } => {
@@ -473,55 +522,108 @@ impl MemoryOperation {
         if let Self::Update { id, version, .. } | Self::Delete { id, version } = self {
             let item = store.workspace_memory().get(id)?;
             if item.version != *version || item.state != "active" {
-                return Err(StoreError::Conflict);
+                return Err(if item.version != *version {
+                    StoreError::MemoryRevision
+                } else {
+                    StoreError::MemoryDisabled
+                });
             }
         }
         Ok(())
     }
-    pub fn execute(&self, store: &Store, approved: bool, turn: &str) -> Result<Value> {
+    pub fn execute(
+        &self,
+        store: &Store,
+        approved: bool,
+        turn: &str,
+        budget: usize,
+    ) -> Result<Value> {
         let memory = store.workspace_memory();
         if self.requires_approval() && !approved {
             return Err(StoreError::Conflict);
         }
         if !memory.enabled()? {
-            return Err(StoreError::Conflict);
+            return Err(StoreError::MemoryDisabled);
         }
         self.validate_revision(store)?;
         match self {
             Self::Search(_) => Err(StoreError::Invalid), // Core performs the existing hybrid scoped search asynchronously.
-            Self::List => Ok(json!(
-                memory
-                    .list()?
-                    .into_iter()
-                    .filter(|i| i.state == "active")
-                    .take(20)
-                    .collect::<Vec<_>>()
-            )),
+            Self::List { limit, offset } => {
+                Ok(compact_memories(memory.list()?, *offset, *limit, budget))
+            }
             Self::Get(id) => {
                 let item = memory.get(id)?;
                 if item.state != "active" {
                     return Err(StoreError::NotFound);
                 }
-                Ok(json!(item))
+                Ok(item.tool_value())
             }
-            Self::Create(text) => Ok(json!(memory.create_with_source(text, Some(turn))?)),
+            Self::Create(text) => {
+                let (item, status) = memory.create_with_outcome(text, Some(turn))?;
+                let mut result = item.tool_value();
+                result["status"] = json!(status);
+                result["success"] = json!(true);
+                result["modified"] = json!(status != "already_present");
+                Ok(result)
+            }
             Self::Update { id, version, text } => {
                 let item = memory.get(id)?;
-                Ok(json!(memory.edit_with_source(
+                let updated = memory.edit_with_source(
                     id,
                     crate::memory::Edit {
                         text: text.clone(),
                         state: item.state,
                         pinned: item.pinned,
-                        version: *version
+                        version: *version,
                     },
-                    Some(turn)
-                )?))
+                    Some(turn),
+                )?;
+                let modified = updated.version != *version;
+                let mut result = updated.tool_value();
+                result["success"] = json!(true);
+                result["status"] = json!(if modified { "updated" } else { "unchanged" });
+                result["modified"] = json!(modified);
+                Ok(result)
             }
             Self::Delete { id, version } => {
                 memory.delete_revision(id, *version)?;
-                Ok(json!({"deleted":true,"id":id,"version":version}))
+                Ok(
+                    json!({"success":true,"modified":true,"status":"deleted","deleted":true,"id":id,"version":version}),
+                )
             }
         }
     }
+}
+
+/// Send whole records only, with bounded output and an explicit continuation offset.
+pub fn compact_memories(
+    items: Vec<crate::memory::Item>,
+    offset: usize,
+    limit: usize,
+    budget: usize,
+) -> Value {
+    let mut identities = std::collections::HashSet::new();
+    let records = items
+        .into_iter()
+        .filter(|item| {
+            item.state == "active" && identities.insert((item.scope_id.clone(), item.identity()))
+        })
+        .collect::<Vec<_>>();
+    let total = records.len();
+    let mut selected = Vec::new();
+    let mut used = 120usize;
+    for item in records.into_iter().skip(offset).take(limit) {
+        let compact = item.tool_value();
+        let cost = compact.to_string().len() + 1;
+        if used + cost > budget {
+            break;
+        }
+        used += cost;
+        selected.push(compact);
+    }
+    if selected.is_empty() && offset < total {
+        return json!({"error":"tool_result_too_large","detail":"Search a narrower fact or retrieve its ID directly."});
+    }
+    let next = offset + selected.len();
+    json!({"items":selected,"next_offset":(next<total).then_some(next)})
 }

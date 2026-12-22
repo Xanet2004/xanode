@@ -30,6 +30,8 @@ Direct dependencies are `cap-std` and `cap-fs-ext` 4.0.3 (Apache-2.0 with LLVM e
 
 ## Acceptance
 
+Personal memory tools accept either semantic `text` or an explicit `fact` object with `subject` (`user` or `assistant`), `key` and `value`. Use the exact record ID and revision for updates and deletes. The returned `success`, `status`, `modified`, and revision describe the actual Core operation; `unchanged` and `already_present` do not represent new writes. A failed operation includes an actionable error code; a repeated denied mutation is stopped for the current turn. List results are bounded and use `next_offset`. The Core resolves narrow, unambiguous structured fact queries directly from approved scoped evidence and asks for clarification on conflicting values. Model-generated answers outside this path can still make errors. Completion reason and effective context/output budgets are recorded when available.
+
 Run the existing Rust and web suites and strict lint. To opt in to the actual terminal/MCP fixture, set `XANODE_TEST_DOCKER` to the absolute Docker executable path, preinstall the pinned image and run `cargo test -p xanode-server terminal::tests::real_sandbox_when_configured --locked`. The fixture uses synthetic input and the actual container engine. PostgreSQL uses only the existing isolated TLS fixture and its test configuration. The physical NAS, LAN/OpenVPN, actual Strata tools/vision, Android, native Linux GUI, accessibility, GUI consent prototype and separate physical Device Agent acceptance remain manual.
 
 Manual acceptance checklist:

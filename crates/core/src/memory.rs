@@ -26,6 +26,26 @@ pub struct Item {
     pub sources: Vec<Source>,
     #[serde(default)]
     pub scope_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<crate::facts::PersonalFact>,
+}
+impl Item {
+    pub fn personal_fact(&self) -> Option<crate::facts::PersonalFact> {
+        self.fact
+            .clone()
+            .or_else(|| crate::facts::parse(&self.text, &self.scope_id))
+    }
+    pub fn evidence_text(&self) -> String {
+        self.personal_fact()
+            .map_or_else(|| self.text.clone(), |fact| fact.evidence())
+    }
+    pub fn identity(&self) -> String {
+        self.personal_fact()
+            .map_or_else(|| normalize(&self.text), |fact| fact.identity())
+    }
+    pub fn tool_value(&self) -> serde_json::Value {
+        serde_json::json!({"id":self.id,"version":self.version,"scope_id":self.scope_id,"state":self.state,"text":self.evidence_text(),"fact":self.personal_fact()})
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Source {
@@ -99,16 +119,56 @@ fn digest(text: &str) -> String {
 }
 pub(crate) fn seed_retired_digests(tx: &Transaction<'_>) -> Result<()> {
     let rows = {
-        let mut query=tx.prepare("SELECT v.scope_id,v.text FROM memory_versions v JOIN memory_items m ON m.scope_id=v.scope_id AND m.id=v.item_id WHERE v.text<>m.text")?;
+        let mut query=tx.prepare("SELECT v.scope_id,v.text,m.text FROM memory_versions v JOIN memory_items m ON m.scope_id=v.scope_id AND m.id=v.item_id WHERE v.text<>m.text")?;
         query
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    for (scope, text) in rows {
+    for (scope, text, current) in rows {
+        if digest(&text) == digest(&current) {
+            continue;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO memory_retired_digests VALUES(?1,?2)",
             params![scope, digest(&text)],
         )?;
+        if crate::facts::parse(&text, &scope).map(|f| f.identity())
+            != crate::facts::parse(&current, &scope).map(|f| f.identity())
+        {
+            retire_fact(tx, &scope, &text)?;
+        }
+    }
+    Ok(())
+}
+pub(crate) fn reconcile_personal_fact_duplicates(tx: &Transaction<'_>) -> Result<()> {
+    let rows = {
+        let mut query=tx.prepare("SELECT scope_id,id,text FROM memory_items WHERE state='active' ORDER BY scope_id,pinned DESC,updated_at DESC,id")?;
+        query
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut identities = HashSet::new();
+    for (scope, id, text) in rows {
+        if let Some(fact) = crate::facts::parse(&text, &scope)
+            && !identities.insert((scope.clone(), fact.identity()))
+        {
+            // Preserve the record, its source history and every earlier revision.
+            tx.execute("UPDATE memory_items SET state='disabled',version=version+1,updated_at=?1 WHERE scope_id=?2 AND id=?3",params![now(),scope,id])?;
+            save_version(tx, &scope, &id)?;
+            sync_chunk(tx, &scope, &id)?;
+        }
     }
     Ok(())
 }
@@ -118,6 +178,45 @@ fn is_retired(db: &Connection, scope: &str, hash: &str) -> Result<bool> {
         params![scope, hash],
         |r| r.get(0),
     )?)
+}
+fn retired_text(db: &Connection, scope: &str, text: &str) -> Result<bool> {
+    if is_retired(db, scope, &digest(text))? {
+        return Ok(true);
+    }
+    if let Some(fact) = crate::facts::parse(text, scope) {
+        return is_retired(db, scope, &digest(&fact.identity()));
+    }
+    Ok(false)
+}
+fn retire_fact(tx: &Transaction<'_>, scope: &str, text: &str) -> Result<()> {
+    if let Some(fact) = crate::facts::parse(text, scope) {
+        tx.execute(
+            "INSERT OR IGNORE INTO memory_retired_digests VALUES(?1,?2)",
+            params![scope, digest(&fact.identity())],
+        )?;
+    }
+    Ok(())
+}
+fn equivalent_fact(
+    db: &Connection,
+    scope: &str,
+    text: &str,
+    exclude: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(fact) = crate::facts::parse(text, scope) else {
+        return Ok(None);
+    };
+    let identity = fact.identity();
+    let mut statement=db.prepare("SELECT id,text FROM memory_items WHERE scope_id=?1 AND (?2 IS NULL OR id<>?2) ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'candidate' THEN 1 ELSE 2 END,updated_at DESC,id")?;
+    for row in statement.query_map(params![scope, exclude], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (id, other) = row?;
+        if crate::facts::parse(&other, scope).is_some_and(|other| other.identity() == identity) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
 }
 fn validate(text: &str) -> Result<&str> {
     let text = text.trim();
@@ -130,15 +229,19 @@ fn valid_state(state: &str) -> bool {
     matches!(state, "active" | "disabled" | "candidate")
 }
 fn row_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
+    let text: String = row.get(1)?;
+    let scope_id: String = row.get(6)?;
+    let fact = crate::facts::parse(&text, &scope_id);
     Ok(Item {
         id: row.get(0)?,
-        text: row.get(1)?,
+        text,
         state: row.get(2)?,
         pinned: row.get(3)?,
         version: row.get(4)?,
         updated_at: row.get(5)?,
         sources: Vec::new(),
-        scope_id: row.get(6)?,
+        scope_id,
+        fact,
     })
 }
 fn sources(db: &Connection, scope: &str, id: &str) -> Result<Vec<Source>> {
@@ -171,9 +274,12 @@ fn sync_chunk(tx: &Transaction<'_>, scope: &str, id: &str) -> Result<()> {
     tx.execute("INSERT INTO memory_chunks(scope_id,item_id,text) SELECT scope_id,id,text FROM memory_items WHERE scope_id=?1 AND id=?2 AND state='active'",params![scope,id])?;
     Ok(())
 }
-fn insert(tx: &Transaction<'_>, scope: &str, text: &str, state: &str) -> Result<String> {
+fn insert(tx: &Transaction<'_>, scope: &str, text: &str, state: &str) -> Result<(String, bool)> {
     let text = validate(text)?;
     let hash = digest(text);
+    if let Some(id) = equivalent_fact(tx, scope, text, None)? {
+        return Ok((id, false));
+    }
     if let Some(id) = tx
         .query_row(
             "SELECT id FROM memory_items WHERE scope_id=?1 AND digest=?2",
@@ -182,15 +288,15 @@ fn insert(tx: &Transaction<'_>, scope: &str, text: &str, state: &str) -> Result<
         )
         .optional()?
     {
-        return Ok(id);
+        return Ok((id, false));
     }
     let count: i64 = tx.query_row(
         "SELECT count(*) FROM memory_items WHERE scope_id=?1",
         [scope],
         |r| r.get(0),
     )?;
-    if is_retired(tx, scope, &hash)? {
-        return Err(StoreError::Conflict);
+    if retired_text(tx, scope, text)? {
+        return Err(StoreError::MemoryRetired);
     }
     if count >= MAX_ITEMS as i64 {
         return Err(StoreError::Conflict);
@@ -199,7 +305,40 @@ fn insert(tx: &Transaction<'_>, scope: &str, text: &str, state: &str) -> Result<
     tx.execute("INSERT INTO memory_items(id,scope_id,digest,text,state,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",params![id,scope,hash,text,state,now()])?;
     save_version(tx, scope, &id)?;
     sync_chunk(tx, scope, &id)?;
-    Ok(id)
+    Ok((id, true))
+}
+
+fn validate_edit(db: &Connection, scope: &str, id: &str, edit: &Edit) -> Result<Item> {
+    let text = validate(&edit.text)?;
+    if !valid_state(&edit.state) {
+        return Err(StoreError::Invalid);
+    }
+    let old = read(db, scope, id)?;
+    if old.version != edit.version {
+        return Err(StoreError::MemoryRevision);
+    }
+    let hash = digest(text);
+    if digest(&old.text) != hash
+        && old.identity()
+            != crate::facts::parse(text, scope).map_or_else(|| normalize(text), |f| f.identity())
+        && retired_text(db, scope, text)?
+    {
+        return Err(StoreError::MemoryRetired);
+    }
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memory_items WHERE scope_id=?1 AND digest=?2 AND id!=?3)",
+        params![scope, hash, id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(StoreError::MemoryDuplicate);
+    }
+    if edit.state == "active"
+        && let Some(existing) = equivalent_fact(db, scope, text, Some(id))?
+        && read(db, scope, &existing)?.state == "active"
+    {
+        return Err(StoreError::MemoryDuplicate);
+    }
+    Ok(old)
 }
 
 impl Memory {
@@ -236,9 +375,32 @@ impl Memory {
         self.create_with_source(text, None)
     }
     pub fn create_with_source(&self, text: &str, turn: Option<&str>) -> Result<Item> {
+        self.create_with_outcome(text, turn).map(|(item, _)| item)
+    }
+    pub fn create_with_outcome(
+        &self,
+        text: &str,
+        turn: Option<&str>,
+    ) -> Result<(Item, &'static str)> {
         let mut db = self.store.db()?;
         let tx = db.transaction()?;
-        let id = insert(&tx, &self.scope, text, "active")?;
+        let (id, created) = insert(&tx, &self.scope, text, "active")?;
+        let prior = read(&tx, &self.scope, &id)?;
+        if prior.state == "disabled" {
+            return Err(StoreError::MemoryDisabled);
+        }
+        if prior.state == "candidate" {
+            tx.execute("UPDATE memory_items SET state='active',version=version+1,updated_at=?1 WHERE scope_id=?2 AND id=?3",params![now(),self.scope,id])?;
+            save_version(&tx, &self.scope, &id)?;
+            sync_chunk(&tx, &self.scope, &id)?;
+        }
+        let outcome = if created {
+            "created"
+        } else if prior.state == "candidate" {
+            "activated"
+        } else {
+            "already_present"
+        };
         if let Some(turn) = turn {
             record_tool_source(&tx, &self.store, &self.scope, &id, turn)?;
         } else {
@@ -246,32 +408,29 @@ impl Memory {
         }
         let item = read(&tx, &self.scope, &id)?;
         tx.commit()?;
-        Ok(item)
+        Ok((item, outcome))
     }
     pub fn edit(&self, id: &str, edit: Edit) -> Result<Item> {
         self.edit_with_source(id, edit, None)
     }
+    pub fn validate_edit(&self, id: &str, edit: &Edit) -> Result<Item> {
+        let db = self.store.db()?;
+        validate_edit(&db, &self.scope, id, edit)
+    }
     pub fn edit_with_source(&self, id: &str, edit: Edit, turn: Option<&str>) -> Result<Item> {
         let text = validate(&edit.text)?;
-        if !valid_state(&edit.state) {
-            return Err(StoreError::Invalid);
-        }
         let mut db = self.store.db()?;
         let tx = db.transaction()?;
-        let old = read(&tx, &self.scope, id)?;
-        if old.version != edit.version {
-            return Err(StoreError::Conflict);
-        }
+        let old = validate_edit(&tx, &self.scope, id, &edit)?;
         let hash = digest(text);
-        if digest(&old.text) != hash && is_retired(&tx, &self.scope, &hash)? {
-            return Err(StoreError::Conflict);
+        if old.text == text && old.state == edit.state && old.pinned == edit.pinned {
+            return Ok(old);
         }
-        if tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM memory_items WHERE scope_id=?1 AND digest=?2 AND id!=?3)",
-            params![self.scope, hash, id],
-            |r| r.get::<_, bool>(0),
-        )? {
-            return Err(StoreError::Conflict);
+        if old.identity()
+            != crate::facts::parse(text, &self.scope)
+                .map_or_else(|| normalize(text), |f| f.identity())
+        {
+            retire_fact(&tx, &self.scope, &old.text)?;
         }
         tx.execute("UPDATE memory_items SET text=?1,digest=?2,state=?3,pinned=?4,version=version+1,updated_at=?5 WHERE scope_id=?6 AND id=?7",params![text,hash,edit.state,edit.pinned,now(),self.scope,id])?;
         save_version(&tx, &self.scope, id)?;
@@ -290,24 +449,36 @@ impl Memory {
         Ok(item)
     }
     pub fn delete(&self, id: &str) -> Result<()> {
-        if self.store.db()?.execute(
+        let mut db = self.store.db()?;
+        let tx = db.transaction()?;
+        let item = read(&tx, &self.scope, id)?;
+        retire_fact(&tx, &self.scope, &item.text)?;
+        if tx.execute(
             "DELETE FROM memory_items WHERE scope_id=?1 AND id=?2",
             params![self.scope, id],
         )? == 0
         {
             return Err(StoreError::NotFound);
         }
+        tx.commit()?;
         Ok(())
     }
     pub fn delete_revision(&self, id: &str, version: i64) -> Result<()> {
-        let db = self.store.db()?;
-        if db.execute(
+        let mut db = self.store.db()?;
+        let tx = db.transaction()?;
+        let item = read(&tx, &self.scope, id)?;
+        if item.version != version {
+            return Err(StoreError::MemoryRevision);
+        }
+        retire_fact(&tx, &self.scope, &item.text)?;
+        if tx.execute(
             "DELETE FROM memory_items WHERE scope_id=?1 AND id=?2 AND version=?3",
             params![self.scope, id, version],
         )? != 1
         {
-            return Err(StoreError::Conflict);
+            return Err(StoreError::MemoryRevision);
         }
+        tx.commit()?;
         Ok(())
     }
     pub fn drain_candidates(&self) -> Result<usize> {
@@ -328,9 +499,9 @@ impl Memory {
         let count = jobs.len();
         for (conversation, message, text) in jobs {
             if let Some(candidate) = candidate_text(&text)
-                && !is_retired(&tx, &self.scope, &digest(candidate))?
+                && !retired_text(&tx, &self.scope, candidate)?
             {
-                let id = insert(&tx, &self.scope, candidate, "candidate")?;
+                let (id, _) = insert(&tx, &self.scope, candidate, "candidate")?;
                 tx.execute("INSERT OR IGNORE INTO memory_sources(scope_id,item_id,kind,conversation_id,message_id,created_at) VALUES (?1,?2,'message',?3,?4,?5)",params![self.scope,id,conversation,message,now()])?;
             }
             tx.execute(
@@ -417,6 +588,7 @@ impl Memory {
             return Err(StoreError::Invalid);
         }
         let age = age_query(query);
+        let structured_query = crate::facts::subject_for(query).zip(crate::facts::query_key(query));
         let words = if age {
             vec!["age", "years", "old", "edad", "años"]
                 .into_iter()
@@ -427,6 +599,20 @@ impl Memory {
         };
         let db = self.store.db()?;
         let mut scores = HashMap::<String, f32>::new();
+        if let Some((subject, key)) = &structured_query {
+            let mut statement = db
+                .prepare("SELECT id,text FROM memory_items WHERE scope_id=?1 AND state='active'")?;
+            for row in statement.query_map([&self.scope], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })? {
+                let (id, text) = row?;
+                if crate::facts::parse(&text, &self.scope)
+                    .is_some_and(|fact| fact.subject == *subject && fact.key == *key)
+                {
+                    scores.insert(id, 3.0);
+                }
+            }
+        }
         if !words.is_empty() {
             let expression = format!(
                 "scope_id : \"{}\" AND text : ({})",
@@ -446,7 +632,7 @@ impl Memory {
             for (id, text) in lexical {
                 let tokens = terms(&text);
                 let matched = words.iter().filter(|w| tokens.contains(*w)).count();
-                scores.insert(id, matched as f32 / words.len() as f32);
+                *scores.entry(id).or_default() += matched as f32 / words.len() as f32;
             }
         }
         if let Some(vector) = vector {
@@ -465,11 +651,26 @@ impl Memory {
         let mut ranked = scores.into_iter().collect::<Vec<_>>();
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let mut output = Vec::new();
+        let mut identities = HashSet::new();
         let mut remaining = budget;
         for (id, _) in ranked {
             let item = read(&db, &self.scope, &id)?;
             let cost = item.text.len() + 80;
-            if item.state == "active" && cost <= remaining && (!age || age_fact(&item.text)) {
+            let relevant = if let Some((subject, key)) = &structured_query {
+                item.personal_fact()
+                    .is_some_and(|fact| fact.subject == *subject && fact.key == *key)
+                    || age
+                        && matches!(item.scope_id.as_str(), "personal-assistant" | "global-user")
+                        && age_fact(&item.text)
+                        && *subject == crate::facts::Subject::User
+            } else {
+                !age || age_fact(&item.text)
+            };
+            if item.state == "active"
+                && cost <= remaining
+                && relevant
+                && identities.insert(item.identity())
+            {
                 remaining -= cost;
                 output.push(item);
                 if output.len() >= top_k.clamp(1, 8) {
@@ -606,7 +807,10 @@ pub(crate) fn queue_candidate(tx: &Transaction<'_>, turn: &Turn) -> Result<()> {
 }
 pub fn should_retrieve(query: &str) -> bool {
     let query = normalize(query);
-    (age_query(&query)
+    (crate::facts::question_subject(&query).is_some()
+        || crate::facts::query_key(&query).is_some()
+        || explicit_memory_write(&query)
+        || age_query(&query)
         || [
             "remember",
             "recall",
@@ -650,31 +854,59 @@ pub fn should_retrieve(query: &str) -> bool {
         .iter()
         .any(|prefix| query.starts_with(prefix))
 }
+pub fn explicit_memory_write(query: &str) -> bool {
+    if candidate_text(query).is_some() {
+        return true;
+    }
+    let tokens = crate::facts::words(query);
+    let action = tokens
+        .iter()
+        .find(|w| !matches!(w.as_str(), "please" | "por" | "favor"))
+        .is_some_and(|w| {
+            matches!(
+                w.as_str(),
+                "save"
+                    | "store"
+                    | "update"
+                    | "delete"
+                    | "remove"
+                    | "correct"
+                    | "guarda"
+                    | "guardar"
+                    | "actualiza"
+                    | "actualizar"
+                    | "borra"
+                    | "borrar"
+                    | "elimina"
+                    | "eliminar"
+                    | "corrige"
+            )
+        });
+    let memory = tokens.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "memory" | "memories" | "memoria" | "memorias" | "recuerdo" | "recuerdos"
+        )
+    });
+    action && memory
+}
 fn age_query(query: &str) -> bool {
-    let query = format!(
-        " {} ",
-        query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
-    [
-        "how old am i",
-        "my age",
-        "qué edad tengo",
-        "que edad tengo",
-        "cuántos años tengo",
-        "cuantos años tengo",
-        "mi edad",
-    ]
-    .iter()
-    .any(|phrase| query.contains(&format!(" {phrase} ")))
+    crate::facts::query_key(query) == Some("age")
+        && crate::facts::subject_for(query) == Some(crate::facts::Subject::User)
 }
 
-pub fn relevant_fact_for_query(query: &str, text: &str) -> bool {
-    !age_query(query) || age_fact(text)
+pub fn relevant_fact_for_query(query: &str, item: &Item) -> bool {
+    if let Some((subject, key)) =
+        crate::facts::subject_for(query).zip(crate::facts::query_key(query))
+    {
+        return item
+            .personal_fact()
+            .is_some_and(|fact| fact.subject == subject && fact.key == key)
+            || age_query(query)
+                && matches!(item.scope_id.as_str(), "personal-assistant" | "global-user")
+                && age_fact(&item.text);
+    }
+    true
 }
 
 fn age_fact(text: &str) -> bool {
@@ -780,6 +1012,46 @@ impl VectorSearch for ExactVector {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn migration_disables_only_equivalent_active_facts_and_preserves_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("duplicate.sqlite");
+        let store = Store::open(&path).unwrap();
+        let original = store.workspace_memory().create("My name is Nori").unwrap();
+        let duplicate = Uuid::new_v4().to_string();
+        let conflict = Uuid::new_v4().to_string();
+        {
+            let mut db = store.db().unwrap();
+            let tx = db.transaction().unwrap();
+            for (id, text) in [
+                (&duplicate, "user.name = Nori"),
+                (&conflict, "user.name = Riku"),
+            ] {
+                tx.execute("INSERT INTO memory_items(id,scope_id,digest,text,state,updated_at) VALUES(?1,?2,?3,?4,'active',1)",params![id,store.scope_id(),digest(text),text]).unwrap();
+                save_version(&tx, store.scope_id(), id).unwrap();
+                sync_chunk(&tx, store.scope_id(), id).unwrap();
+            }
+            tx.pragma_update(None, "user_version", 10).unwrap();
+            tx.commit().unwrap();
+        }
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        let memory = store.workspace_memory();
+        assert_eq!(memory.get(&original.id).unwrap().state, "active");
+        assert_eq!(memory.get(&duplicate).unwrap().state, "disabled");
+        assert_eq!(memory.versions(&duplicate).unwrap().len(), 2);
+        assert_eq!(memory.get(&conflict).unwrap().state, "active");
+        assert_eq!(memory.list().unwrap().len(), 3);
+        assert_eq!(
+            memory
+                .search("How do I know my name?", None, 5, 0.7, 2000)
+                .unwrap()
+                .iter()
+                .filter(|item| item.personal_fact().is_some())
+                .count(),
+            2
+        );
+    }
     use super::*;
     use crate::{
         embedding::{Embedder, EmbeddingConfig},
@@ -1079,4 +1351,88 @@ mod tests {
         );
         assert!(recall >= 16);
     }
+}
+#[test]
+fn structured_personal_facts_are_scoped_deduplicated_and_revision_safe() {
+    let store = Store::memory().unwrap();
+    let memory = store.workspace_memory();
+    let user = memory.create("My name is Nori.").unwrap();
+    let duplicate = memory.create("user.name = Nori").unwrap();
+    assert_eq!(user.id, duplicate.id);
+    assert_eq!(memory.list().unwrap().len(), 1);
+    assert_eq!(
+        user.personal_fact().unwrap().subject,
+        crate::facts::Subject::User
+    );
+    let assistant = memory.create("assistant.name = Lumi").unwrap();
+    let name = memory
+        .search("¿Cómo me llamo?", None, 5, 0.7, 2000)
+        .unwrap();
+    assert_eq!(name.len(), 1);
+    assert_eq!(name[0].id, user.id);
+    assert_eq!(name[0].evidence_text(), "user's name: Nori.");
+    assert_eq!(
+        memory
+            .search("¿Cómo te llamas?", None, 5, 0.7, 2000)
+            .unwrap()[0]
+            .id,
+        assistant.id
+    );
+    assert!(should_retrieve("¿Dónde vivo?"));
+    assert!(!should_retrieve("no me mientas"));
+    assert!(explicit_memory_write("Please update my memory"));
+    assert!(!explicit_memory_write("How do I delete a memory?"));
+    let updated = memory
+        .edit(
+            &user.id,
+            Edit {
+                text: "user.name = Riku".into(),
+                state: "active".into(),
+                pinned: false,
+                version: user.version,
+            },
+        )
+        .unwrap();
+    assert_eq!(updated.version, 2);
+    assert_eq!(memory.versions(&user.id).unwrap().len(), 2);
+    assert_eq!(
+        memory
+            .edit(
+                &user.id,
+                Edit {
+                    text: "user.name = Riku".into(),
+                    state: "active".into(),
+                    pinned: false,
+                    version: 2
+                }
+            )
+            .unwrap()
+            .version,
+        2
+    );
+    assert!(matches!(
+        memory.edit(
+            &user.id,
+            Edit {
+                text: "user.name = Mika".into(),
+                state: "active".into(),
+                pinned: false,
+                version: 1
+            }
+        ),
+        Err(StoreError::MemoryRevision)
+    ));
+    assert!(matches!(
+        memory.create("Mi nombre es Nori"),
+        Err(StoreError::MemoryRetired)
+    ));
+    let other = store.create_workspace("story", "Synthetic").unwrap();
+    let other = store.for_workspace(&other.id).unwrap().workspace_memory();
+    assert!(other.create("user.name = Nori").is_ok());
+    assert!(other.get(&user.id).is_err());
+    memory.delete_revision(&user.id, 2).unwrap();
+    assert!(matches!(
+        memory.create("My name is Riku"),
+        Err(StoreError::MemoryRetired)
+    ));
 }
