@@ -10,18 +10,21 @@ use uuid::Uuid;
 pub enum Scope {
     Client,
     Worker,
+    DeviceAgent,
 }
 impl Scope {
     fn as_str(self) -> &'static str {
         match self {
             Self::Client => "client",
             Self::Worker => "worker",
+            Self::DeviceAgent => "device_agent",
         }
     }
     fn parse(value: &str) -> rusqlite::Result<Self> {
         match value {
             "worker" => Ok(Self::Worker),
             "client" => Ok(Self::Client),
+            "device_agent" => Ok(Self::DeviceAgent),
             _ => Err(rusqlite::Error::InvalidQuery),
         }
     }

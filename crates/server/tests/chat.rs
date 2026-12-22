@@ -74,6 +74,134 @@ async fn stream(app: &Router, id: &str) -> String {
 }
 
 #[tokio::test]
+async fn provider_tools_round_trip_and_owner_approval() {
+    let fake=Router::new()
+        .route("/api/tags",get(||async{Json(json!({"models":[{"name":"fixture"}]}))}))
+        .route("/api/show",post(||async{Json(json!({"capabilities":["completion","tools"]}))}))
+        .route("/api/chat",post(|Json(body):Json<Value>|async move{
+            assert!(body["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="memory_create"));
+            let last=body["messages"].as_array().unwrap().last().unwrap();
+            let data=if last["role"]=="tool"{let result:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert_eq!(last["tool_name"],"memory_create");if result["error"].is_null(){assert_eq!(result["text"],"Synthetic blue fact");}else{assert_eq!(result["error"],"permission_denied_or_expired");}format!("{}\n{}\n",json!({"message":{"content":"Tool result received"},"done":false}),json!({"done":true,"eval_count":3,"prompt_eval_count":100}))}else{format!("{}\n{}\n",json!({"message":{"tool_calls":[{"function":{"name":"memory_create","arguments":{"text":"Synthetic blue fact"}}}]},"done":false}),json!({"done":true,"eval_count":12,"prompt_eval_count":100}))};
+            ([("content-type","application/x-ndjson")],data)
+        }))
+        .route("/v1/models",get(||async{Json(json!({"data":[{"id":"fixture","supports_tools":true}]}))}))
+        .route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
+            let last=body["messages"].as_array().unwrap().last().unwrap();
+            let events=if last["role"]=="tool"{assert_eq!(last["tool_call_id"],"fixture-call");let result:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert!(result.as_array().unwrap().iter().any(|m|m["text"]=="Synthetic blue fact"));vec![json!({"choices":[{"delta":{"content":"Memory retrieved"},"finish_reason":"stop"}]})]}else{vec![json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"fixture-call","function":{"name":"memory_","arguments":"{"}}]}}]}),json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"list","arguments":"}"}}]},"finish_reason":"tool_calls"}]})]};
+            ([("content-type","text/event-stream")],format!("{}data: [DONE]\n\n",events.iter().map(|event|format!("data: {event}\n\n")).collect::<String>()))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let profile = |id: &str, kind, endpoint: String| Profile {
+        id: id.into(),
+        label: id.into(),
+        kind,
+        model: "fixture".into(),
+        endpoint,
+        context_tokens: 16384,
+        max_output_tokens: 4096,
+        ..Profile::mock()
+    };
+    let store = Store::memory().unwrap();
+    let chat = Chat::new(
+        store.clone(),
+        vec![
+            profile("ollama", Kind::Ollama, endpoint.clone()),
+            profile("strata", Kind::Strata, format!("{endpoint}/v1")),
+        ],
+    )
+    .unwrap();
+    let app = router_with_chat(chat);
+    for approve in [false, true] {
+        let conversation = create(&app, "ollama").await;
+        let id = start_turn(&app, &conversation, "ollama", "Store synthetic fact", None).await;
+        let proposal = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let state =
+                    json_request(&app, "GET", &format!("/v1/turns/{id}"), Value::Null).await;
+                if let Some(pending) = state["activities"].as_array().and_then(|activities| {
+                    activities
+                        .iter()
+                        .find(|a| a["kind"] == "permission" && a["status"] == "pending")
+                }) {
+                    break pending["reference"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(store.workspace_memory().list().unwrap().is_empty());
+        let path = format!("/v1/tool-requests/{proposal}");
+        let view = json_request(&app, "GET", &path, Value::Null).await;
+        let decision = json!({"approve":approve,"digest":view["digest"],"nonce":view["nonce"]});
+        json_request(&app, "POST", &path, decision.clone()).await;
+        assert!(!request(&app, "POST", &path, decision).await.0.is_success());
+        let events = stream(&app, &id).await;
+        assert!(events.contains("Tool result received"), "{events}");
+        assert!(events.contains("turn.completed"));
+        assert_eq!(
+            store.workspace_memory().list().unwrap().len(),
+            usize::from(approve)
+        );
+    }
+    let conversation = create(&app, "strata").await;
+    let id = start_turn(&app, &conversation, "strata", "List memories", None).await;
+    let events = stream(&app, &id).await;
+    assert!(events.contains("Memory retrieved"), "{events}");
+    task.abort();
+}
+
+#[tokio::test]
+async fn mcp_http_metadata_is_scoped_and_allowlisted() {
+    let fake=Router::new().route("/mcp",post(|headers:axum::http::HeaderMap,Json(body):Json<Value>|async move{
+        match body["method"].as_str().unwrap(){
+            "initialize"=>([("mcp-session-id","synthetic-session"),("content-type","application/json")],json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}}).to_string()),
+            "notifications/initialized"=>{assert_eq!(headers["mcp-session-id"],"synthetic-session");assert_eq!(headers["mcp-protocol-version"],"2025-11-25");([("mcp-session-id","synthetic-session"),("content-type","application/json")],String::new())},
+            "tools/list"=>{assert_eq!(headers["mcp-session-id"],"synthetic-session");([("mcp-session-id","synthetic-session"),("content-type","text/event-stream")],format!("data: {}\n\n",json!({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"allowed","inputSchema":{"type":"object"}},{"name":"denied","inputSchema":{"type":"object"}}]}})))},
+            _=>panic!("Unexpected MCP method"),
+        }
+    }).delete(||async{StatusCode::NO_CONTENT}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let chat = Chat::new(Store::memory().unwrap(), vec![Profile::mock()]).unwrap();
+    let config = xanode_core::mcp::ServerConfig {
+        id: "fixture".into(),
+        workspace_id: "personal".into(),
+        endpoint,
+        tools: vec!["allowed".into()],
+    };
+    assert!(
+        !xanode_core::mcp::ServerConfig {
+            endpoint: "http://192.0.2.1:8080/mcp".into(),
+            ..config.clone()
+        }
+        .validate()
+    );
+    chat.configure_mcp(vec![config]).unwrap();
+    let app = router_with_chat(chat);
+    let result = json_request(&app, "POST", "/v1/mcp/fixture/discover", Value::Null).await;
+    assert_eq!(result["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(result["tools"][0]["name"], "allowed");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/mcp/fixture/discover")
+                .header("x-xanode-workspace", "global")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    task.abort();
+}
+
+#[tokio::test]
 async fn vision_payloads_scope_failure_and_delegate() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
@@ -467,7 +595,7 @@ async fn ollama_thinking_limits_empty_response_and_profile_settings() {
             .iter()
             .all(|m| m["model"] != "ignore:cloud")
     );
-    let update = |reasoning: bool| json!({"endpoint":endpoint,"context_tokens":8192,"max_output_tokens":64,"reasoning":reasoning});
+    let update = |reasoning: bool| json!({"endpoint":endpoint,"context_tokens":8192,"max_output_tokens":64,"reasoning":reasoning,"show_reasoning":reasoning});
     assert_eq!(
         request(
             &app,
@@ -484,7 +612,7 @@ async fn ollama_thinking_limits_empty_response_and_profile_settings() {
     let events = stream(&app, &turn_id).await;
     assert!(events.contains("output_token_limit"));
     assert!(events.contains("\"phase\":\"reasoning\""));
-    assert!(!events.contains("private reasoning"));
+    assert!(events.contains("private reasoning"));
     let history = json_request(
         &app,
         "GET",
@@ -493,6 +621,9 @@ async fn ollama_thinking_limits_empty_response_and_profile_settings() {
     )
     .await;
     assert_eq!(history["messages"][1]["error"], "output_token_limit");
+    assert!(!history.to_string().contains("private reasoning"));
+    let durable = json_request(&app, "GET", &format!("/v1/turns/{turn_id}"), Value::Null).await;
+    assert!(durable["reasoning"].is_null());
     assert_eq!(
         request(
             &app,
@@ -513,6 +644,7 @@ async fn ollama_thinking_limits_empty_response_and_profile_settings() {
         let turn_id = start_turn(&app, &conversation, &id, prompt, None).await;
         let events = stream(&app, &turn_id).await;
         assert!(events.contains(expected), "{events}");
+        assert!(!events.contains("private reasoning"));
     }
     drop(app);
     drop(store);

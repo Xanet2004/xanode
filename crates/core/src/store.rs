@@ -69,6 +69,10 @@ pub struct Turn {
     pub usage: Option<TokenUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inference_profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<crate::tools::Activity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -143,7 +147,7 @@ impl Store {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if integrity != "ok" || !(1..=9).contains(&version) {
+        if integrity != "ok" || !(1..=10).contains(&version) {
             return Err(StoreError::Database);
         }
         Ok(())
@@ -158,7 +162,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=9).contains(&version) {
+        } else if !(0..=10).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -209,8 +213,16 @@ impl Store {
             tx.pragma_update(None, "user_version", 9)?;
             tx.commit()?;
         }
+        if version < 10 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/010_tools.sql"))?;
+            crate::memory::seed_retired_digests(&tx)?;
+            tx.pragma_update(None, "user_version", 10)?;
+            tx.commit()?;
+        }
         // Interrupted attempts survive restart with their last durable partial content.
         let tx = db.transaction()?;
+        tx.execute("UPDATE tool_requests SET status=CASE WHEN status='executing' THEN 'unknown' ELSE 'cancelled' END,arguments=NULL,nonce='' WHERE status IN ('pending','approved','executing')",[])?;
         tx.execute("UPDATE messages SET status='failed' WHERE id IN (SELECT assistant_message_id FROM turns WHERE status='partial')", [])?;
         tx.execute(
             "UPDATE turns SET status='failed', error='interrupted' WHERE status='partial'",
@@ -401,6 +413,8 @@ impl Store {
             return Err(StoreError::Conflict);
         }
         tx.execute("UPDATE messages SET text=?1,status=?2 WHERE id=(SELECT assistant_message_id FROM turns WHERE id=?3)",params![text,status,id])?;
+        tx.execute("UPDATE tool_requests SET status='cancelled',arguments=NULL,nonce='' WHERE turn_id=?1 AND status IN ('pending','approved')",[id])?;
+        tx.execute("UPDATE tool_requests SET status='unknown',arguments=NULL,nonce='' WHERE turn_id=?1 AND status='executing'",[id])?;
         let turn = read_turn(&tx, id, self.workspace_id())?.ok_or(StoreError::Database)?;
         if status == "committed" {
             crate::memory::queue_candidate(&tx, &turn)?;
@@ -493,9 +507,13 @@ fn insert_message(
 }
 
 fn read_turn(db: &Connection, id: &str, workspace: &str) -> Result<Option<Turn>> {
-    Ok(db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error,t.usage_json,t.inference_profile_id FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN workspaces w ON w.id=c.workspace_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL AND w.archived=0",params![id,workspace],|r|{
+    let mut turn = db.query_row("SELECT t.id,t.conversation_id,t.user_message_id,t.assistant_message_id,t.profile_id,t.status,m.text,t.error,t.usage_json,t.inference_profile_id FROM turns t JOIN conversations c ON c.id=t.conversation_id JOIN workspaces w ON w.id=c.workspace_id JOIN messages m ON m.id=t.assistant_message_id WHERE t.id=?1 AND c.workspace_id=?2 AND c.deleted_at IS NULL AND w.archived=0",params![id,workspace],|r|{
         let status:String=r.get(5)?;let text:String=r.get(6)?;let phase=if status=="partial"{if text.is_empty(){"waiting_provider"}else{"streaming"}}else{status.as_str()}.to_owned();
-        Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase,usage:read_usage(r,8)?,inference_profile_id:r.get(9)?})}).optional()?)
+        Ok(Turn{id:r.get(0)?,conversation_id:r.get(1)?,user_message_id:r.get(2)?,assistant_message_id:r.get(3)?,profile_id:r.get(4)?,status,text,error:r.get(7)?,phase,usage:read_usage(r,8)?,inference_profile_id:r.get(9)?,activities:Vec::new(),reasoning:None})}).optional()?;
+    if let Some(turn) = &mut turn {
+        turn.activities = crate::tools::activity_rows(db, id)?;
+    }
+    Ok(turn)
 }
 
 #[cfg(test)]
@@ -606,7 +624,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            9
+            10
         );
         assert!(Store::open(&path).is_err());
         drop(store);

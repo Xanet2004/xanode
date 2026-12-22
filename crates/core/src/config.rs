@@ -38,6 +38,17 @@ pub struct Config {
     pub assistant_role: String,
     pub archive: Option<crate::postgres_archive::ArchiveConfig>,
     pub vision: crate::attachments::VisionConfig,
+    pub device_roots: Vec<crate::device_files::RootConfig>,
+    pub remote_device_roots: Vec<crate::device_files::RemoteRootGrant>,
+    pub mcp_servers: Vec<crate::mcp::ServerConfig>,
+    pub mcp_containers: Vec<crate::mcp::ContainerConfig>,
+    pub terminal: Option<TerminalConfig>,
+}
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalConfig {
+    pub docker_executable: PathBuf,
+    pub timeout_seconds: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -93,6 +104,11 @@ impl Default for Config {
             assistant_role: String::new(),
             archive: None,
             vision: Default::default(),
+            device_roots: Vec::new(),
+            remote_device_roots: Vec::new(),
+            mcp_servers: Vec::new(),
+            mcp_containers: Vec::new(),
+            terminal: None,
         }
     }
 }
@@ -116,7 +132,16 @@ impl Config {
         }
         crate::provider::validate_profiles(&config.profiles)
             .map_err(|_| ConfigError::InvalidFormat)?;
-        if !config.memory.validate() || !config.vision.validate() {
+        if !config.memory.validate()
+            || !config.vision.validate()
+            || config.mcp_servers.len() > 16
+            || config.mcp_servers.iter().any(|server| !server.validate())
+            || config.mcp_containers.len() > 16
+            || config
+                .mcp_containers
+                .iter()
+                .any(|server| !server.validate())
+        {
             return Err(ConfigError::InvalidFormat);
         }
         if config
@@ -140,6 +165,11 @@ impl Config {
             .is_some_and(|r| !r.validate() || r.bind == config.bind)
         {
             return Err(ConfigError::InvalidBindAddress);
+        }
+        if config.terminal.as_ref().is_some_and(|t| {
+            !t.docker_executable.is_absolute() || !(1..=30).contains(&t.timeout_seconds)
+        }) {
+            return Err(ConfigError::InvalidFormat);
         }
         Ok(config)
     }

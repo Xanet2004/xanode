@@ -40,6 +40,8 @@ pub struct Profile {
     pub worker_profile: Option<String>,
     #[serde(default)]
     pub reasoning: Option<Reasoning>,
+    #[serde(default)]
+    pub show_reasoning: bool,
     /// Explicit local Strata configuration when the engine omits capability metadata.
     #[serde(default)]
     pub vision_enabled: bool,
@@ -59,6 +61,7 @@ impl Profile {
             worker_id: None,
             worker_profile: None,
             reasoning: None,
+            show_reasoning: false,
             vision_enabled: false,
         }
     }
@@ -287,6 +290,8 @@ pub struct ModelInfo {
 pub enum GenerationEvent {
     Text(String),
     Reasoning,
+    ReasoningText(String),
+    ToolCalls(Vec<crate::tools::ToolCall>),
     Usage(TokenUsage),
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +313,18 @@ pub type TextStream = Pin<Box<dyn Stream<Item = Result<GenerationEvent, Provider
 pub trait Provider: Send + Sync {
     async fn probe(&self, p: &Profile) -> Result<Capabilities, ProviderError>;
     async fn stream(&self, p: &Profile, context: &[Message]) -> Result<TextStream, ProviderError>;
+    async fn stream_with_tools(
+        &self,
+        p: &Profile,
+        context: &[Message],
+        definitions: &[Value],
+        exchanges: &[crate::tools::ToolExchange],
+    ) -> Result<TextStream, ProviderError> {
+        if !definitions.is_empty() || !exchanges.is_empty() {
+            return Err(ProviderError::InvalidProfile);
+        }
+        self.stream(p, context).await
+    }
     async fn stream_with_images(
         &self,
         p: &Profile,
@@ -551,8 +568,32 @@ impl Provider for HttpProvider {
         message_id: &str,
         images: &[String],
     ) -> Result<TextStream, ProviderError> {
+        self.stream_request(p, context, message_id, images, &[], &[])
+            .await
+    }
+    async fn stream_with_tools(
+        &self,
+        p: &Profile,
+        context: &[Message],
+        definitions: &[Value],
+        exchanges: &[crate::tools::ToolExchange],
+    ) -> Result<TextStream, ProviderError> {
+        self.stream_request(p, context, "", &[], definitions, exchanges)
+            .await
+    }
+}
+impl HttpProvider {
+    async fn stream_request(
+        &self,
+        p: &Profile,
+        context: &[Message],
+        message_id: &str,
+        images: &[String],
+        definitions: &[Value],
+        exchanges: &[crate::tools::ToolExchange],
+    ) -> Result<TextStream, ProviderError> {
         let mut matched = false;
-        let messages: Vec<_> = context
+        let mut messages: Vec<_> = context
             .iter()
             .map(|m| {
                 if m.id!=message_id || images.is_empty() || m.role!="user" {return json!({"role":m.role,"content":m.text});}
@@ -569,6 +610,21 @@ impl Provider for HttpProvider {
                 }
             })
             .collect();
+        for exchange in exchanges {
+            let calls:Vec<_>=exchange.calls.iter().map(|call|match self.kind{
+                Kind::Ollama=>json!({"function":{"name":call.name,"arguments":call.arguments}}),
+                _=>json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.arguments.to_string()}}),
+            }).collect();
+            messages.push(json!({"role":"assistant","content":exchange.text,"tool_calls":calls}));
+            for (call, result) in exchange.calls.iter().zip(&exchange.results) {
+                messages.push(match self.kind {
+                    Kind::Ollama => {
+                        json!({"role":"tool","tool_name":call.name,"content":result.to_string()})
+                    }
+                    _ => json!({"role":"tool","tool_call_id":call.id,"content":result.to_string()}),
+                });
+            }
+        }
         if !images.is_empty() && !matched {
             return Err(ProviderError::ContextLimit);
         }
@@ -583,6 +639,9 @@ impl Provider for HttpProvider {
             ),
             Kind::Mock => return Err(ProviderError::InvalidProfile),
         };
+        if !definitions.is_empty() {
+            body["tools"] = json!(definitions);
+        }
         if self.kind == Kind::Ollama
             && let Some(reasoning) = &p.reasoning
         {
@@ -603,33 +662,48 @@ impl Provider for HttpProvider {
         let kind = self.kind;
         let context_limit = p.context_tokens as u64;
         let output_limit = p.max_output_tokens as u64;
+        let allow_tools = !definitions.is_empty();
+        let display_reasoning = p.show_reasoning;
         Ok(Box::pin(async_stream::try_stream! {
             let mut chunks=response.bytes_stream();
             let mut decoder=Decoder::new(kind);
             let mut terminal=false;
             let mut limited=false;
             let mut usage=None;
+            let mut calls=ToolAccumulator::default();
             while let Some(chunk)=chunks.next().await{
                 let chunk=chunk.map_err(stream_network)?;
                 for event in decoder.push(&chunk)?{
                     if event.reasoning{yield GenerationEvent::Reasoning;}
+                    if display_reasoning && let Some(text)=event.reasoning_text{yield GenerationEvent::ReasoningText(text);}
+                    calls.add(kind,event.tools,allow_tools)?;
                     if let Some(text)=event.text{yield GenerationEvent::Text(text);}
                     if let Some(value)=event.usage{usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                     limited |= event.limited;
                     terminal |= event.done;
-                    if event.end{if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}return;}
+                    if event.end{
+                        if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}
+                        if let Some(calls)=calls.finish()?{yield GenerationEvent::ToolCalls(calls);}
+                        return;
+                    }
                 }
             }
             for event in decoder.finish()?{
                 if event.reasoning{yield GenerationEvent::Reasoning;}
+                if display_reasoning && let Some(text)=event.reasoning_text{yield GenerationEvent::ReasoningText(text);}
+                calls.add(kind,event.tools,allow_tools)?;
                 if let Some(text)=event.text{yield GenerationEvent::Text(text);}
                 if let Some(value)=event.usage{usage=Some(value.clone());yield GenerationEvent::Usage(value);}
                 limited |= event.limited;
                 terminal |= event.done;
-                if event.end{if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}return;}
+                if event.end{
+                    if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}
+                    if let Some(calls)=calls.finish()?{yield GenerationEvent::ToolCalls(calls);}
+                    return;
+                }
             }
             if limited{Err(classify_length_limit(usage.as_ref(),context_limit,output_limit))?;}
-            if terminal{return;}
+            if terminal{if let Some(calls)=calls.finish()?{yield GenerationEvent::ToolCalls(calls);}return;}
             Err(ProviderError::Disconnected)?;
         }))
     }
@@ -666,9 +740,81 @@ struct Event {
     text: Option<String>,
     done: bool,
     reasoning: bool,
+    reasoning_text: Option<String>,
+    tools: Value,
     limited: bool,
     end: bool,
     usage: Option<TokenUsage>,
+}
+#[derive(Default)]
+struct ToolAccumulator {
+    calls: std::collections::BTreeMap<usize, (String, String, String)>,
+}
+impl ToolAccumulator {
+    fn add(&mut self, kind: Kind, value: Value, allowed: bool) -> Result<(), ProviderError> {
+        if value.is_null() {
+            return Ok(());
+        }
+        let calls = value.as_array().ok_or(ProviderError::InvalidResponse)?;
+        if !allowed && !calls.is_empty() {
+            return Err(ProviderError::InvalidResponse);
+        }
+        for call in calls {
+            let index = if kind == Kind::Ollama {
+                self.calls.len()
+            } else {
+                call["index"]
+                    .as_u64()
+                    .ok_or(ProviderError::InvalidResponse)? as usize
+            };
+            if index >= 8 {
+                return Err(ProviderError::InvalidResponse);
+            }
+            let entry = self.calls.entry(index).or_default();
+            if let Some(id) = call["id"].as_str() {
+                entry.0.push_str(id);
+            }
+            if let Some(name) = call["function"]["name"].as_str() {
+                entry.1.push_str(name);
+            }
+            let args = &call["function"]["arguments"];
+            if kind == Kind::Ollama && args.is_object() {
+                entry.2.push_str(&args.to_string());
+            } else if let Some(args) = args.as_str() {
+                entry.2.push_str(args);
+            } else if !args.is_null() {
+                return Err(ProviderError::InvalidResponse);
+            }
+            if entry.0.len() > 128 || entry.1.len() > 64 || entry.2.len() > 32768 {
+                return Err(ProviderError::InvalidResponse);
+            }
+        }
+        Ok(())
+    }
+    fn finish(&mut self) -> Result<Option<Vec<crate::tools::ToolCall>>, ProviderError> {
+        if self.calls.is_empty() {
+            return Ok(None);
+        }
+        let mut result = Vec::new();
+        for (index, (id, name, args)) in std::mem::take(&mut self.calls) {
+            let arguments =
+                serde_json::from_str::<Value>(&args).map_err(|_| ProviderError::InvalidResponse)?;
+            if name.is_empty() || !arguments.is_object() {
+                return Err(ProviderError::InvalidResponse);
+            }
+            let id = if id.is_empty() {
+                format!("call_{index}")
+            } else {
+                id
+            };
+            result.push(crate::tools::ToolCall {
+                id,
+                name,
+                arguments,
+            });
+        }
+        Ok(Some(result))
+    }
 }
 struct Decoder {
     kind: Kind,
@@ -726,6 +872,8 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             text: None,
             done: true,
             reasoning: false,
+            reasoning_text: None,
+            tools: Value::Null,
             limited: false,
             end: true,
             usage: None,
@@ -759,6 +907,11 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             text,
             done,
             reasoning,
+            reasoning_text: value["message"]["thinking"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            tools: value["message"]["tool_calls"].clone(),
             limited: done && value["done_reason"].as_str() == Some("length"),
             end: done,
             usage: done
@@ -792,6 +945,8 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
                 text: None,
                 done: false,
                 reasoning: false,
+                reasoning_text: None,
+                tools: Value::Null,
                 limited: false,
                 end: false,
                 usage,
@@ -809,6 +964,11 @@ fn decode(kind: Kind, raw: &str) -> Result<Event, ProviderError> {
             text,
             done,
             reasoning,
+            reasoning_text: choice["delta"]["reasoning_content"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            tools: choice["delta"]["tool_calls"].clone(),
             limited: choice["finish_reason"].as_str() == Some("length"),
             end: false,
             usage,

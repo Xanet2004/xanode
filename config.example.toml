@@ -39,6 +39,7 @@ max_output_tokens = 256
 # context_tokens = 16384  # Increase to 32768 if supported by model and hardware.
 # max_output_tokens = 4096  # Consider 8192 for thinking-enabled profiles.
 # reasoning = false  # Ollama only; omit to use the model default, or select a supported value.
+# show_reasoning = false  # Opt in to temporary display of actual direct-local provider reasoning.
 
 # Optional network archive. Keep passwords in the Core process environment.
 # [archive]
@@ -57,3 +58,37 @@ max_output_tokens = 256
 # delegate_profile = "local-vision-profile-id"
 # max_dimension = 1024
 # tokens_per_image = 1024
+
+# Optional local directory capability. Use a dedicated authorized workspace directory.
+# [[device_roots]]
+# id = "project-files"
+# workspace_id = "workspace-id"
+# path = "/absolute/local/project-directory"
+# writable = false
+
+# Core-side grant for a separately paired, read-only remote Device Agent.
+# [[remote_device_roots]]
+# device_id = "paired-device-uuid"
+# workspace_id = "workspace-id"
+# root_id = "remote-project-files"
+
+# Optional local Docker sandbox. Never expose the Docker daemon over the network.
+# [terminal]
+# docker_executable = "/usr/bin/docker"
+# timeout_seconds = 15
+
+# Optional explicitly approved local MCP metadata discovery.
+# [[mcp_servers]]
+# id = "metadata-fixture"
+# workspace_id = "workspace-id"
+# endpoint = "http://127.0.0.1:8085/mcp"
+# tools = ["lookup"]
+
+# Optional separate MCP stdio process inside the verified sandbox. Preinstall a trusted image by exact digest.
+# [[mcp_containers]]
+# id = "isolated-fixture"
+# workspace_id = "workspace-id"
+# image = "repository@sha256:64-hexadecimal-digits"
+# entrypoint = "/usr/local/bin/mcp-server"
+# args = []
+# tools = ["lookup"]

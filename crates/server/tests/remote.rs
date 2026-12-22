@@ -411,6 +411,9 @@ async fn verified_tls_remote_chat_smoke() {
     let store = Store::memory().unwrap();
     let device = store.issue_device("TLS fixture", Scope::Client).unwrap();
     let worker = store.issue_device("Worker fixture", Scope::Worker).unwrap();
+    let file_agent = store
+        .issue_device("File fixture", Scope::DeviceAgent)
+        .unwrap();
     let mut remote_profile = Profile::mock();
     remote_profile.id = "worker-mock".into();
     remote_profile.worker_id = Some(worker.device.id);
@@ -418,6 +421,13 @@ async fn verified_tls_remote_chat_smoke() {
     let chat = Chat::new(store.clone(), vec![Profile::mock(), remote_profile]).unwrap();
     let admin_token = random_token();
     let auth = Auth::new(store, Some(&admin_token)).unwrap();
+    auth.device_jobs()
+        .configure(vec![xanode_core::device_files::RemoteRootGrant {
+            device_id: file_agent.device.id.clone(),
+            workspace_id: "personal".into(),
+            root_id: "fixture-root".into(),
+        }])
+        .unwrap();
     let (_stop, shutdown) = tokio::sync::oneshot::channel::<()>();
     let origin = settings.origin.clone();
     let task = tokio::spawn(remote::serve(local, chat, auth, Some(settings), async {
@@ -594,6 +604,49 @@ async fn verified_tls_remote_chat_smoke() {
     assert!(response.contains("turn.completed"));
     assert!(response.contains("deterministic local mock response"));
     drop(_worker_process);
+    let file_root = dir.path().join("remote-files");
+    let agent_data = dir.path().join("agent-data");
+    std::fs::create_dir(&file_root).unwrap();
+    std::fs::write(file_root.join("fixture.txt"), "Synthetic remote file").unwrap();
+    let agent_config = dir.path().join("device.toml");
+    std::fs::write(&agent_config,format!("[[device_roots]]\nid=\"fixture-root\"\nworkspace_id=\"personal\"\npath={}\nwritable=false\n",json!(file_root))).unwrap();
+    let agent_process = Child(
+        std::process::Command::new(env!("CARGO_BIN_EXE_xanode-device"))
+            .env("XANODE_DEVICE_CONFIG", agent_config)
+            .env("XANODE_DEVICE_DATA_DIR", agent_data)
+            .env("XANODE_CORE_URL", &origin)
+            .env("XANODE_DEVICE_TOKEN", &file_agent.token)
+            .env("XANODE_CA_FILE", dir.path().join("cert.pem"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let job=client.post(format!("http://{local_address}/v1/device-jobs")).bearer_auth(&admin_token).json(&json!({"device_id":file_agent.device.id,"workspace_id":"personal","name":"file_read","arguments":{"root":"fixture-root","path":"fixture.txt"}})).send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    let job_id = job["id"].as_str().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let response = client
+                .get(format!("http://{local_address}/v1/device-jobs/{job_id}"))
+                .bearer_auth(&admin_token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            if response["status"] == "completed" {
+                break response;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(result["result"]["text"], "Synthetic remote file");
+    drop(agent_process);
     assert_eq!(
         client
             .post(format!("{origin}/v1/admin/shutdown"))

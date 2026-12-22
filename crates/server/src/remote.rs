@@ -18,6 +18,7 @@ pub fn router(chat: Chat, auth: Auth, config: &RemoteConfig) -> Router {
         .route("/v1/health", get(health))
         .merge(crate::chat::remote_routes(chat, auth.clone()))
         .merge(crate::worker::routes(workers, auth.clone()))
+        .merge(crate::device_agent::remote_routes(auth.clone()))
         .merge(crate::auth::pairing_routes(auth));
     if let Some(root) = &config.web_root {
         router = router
@@ -93,8 +94,9 @@ pub async fn serve(
         ));
     }
     let admin_shutdown = auth.shutdown_signal();
-    let mut local_router =
-        crate::router_with_chat(chat.clone()).merge(crate::auth::admin_routes(auth.clone()));
+    let mut local_router = crate::router_with_chat(chat.clone())
+        .merge(crate::auth::admin_routes(auth.clone()))
+        .merge(crate::device_agent::owner_routes(auth.clone()));
     if local.local_addr()?.port() == 3210
         && let Some(web) = std::env::current_exe()
             .ok()

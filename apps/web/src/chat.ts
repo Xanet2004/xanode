@@ -15,7 +15,9 @@ export interface TokenUsage { prompt_tokens?: number | null; output_tokens?: num
 export interface ImageAttachment { id: string; mime: string; width: number; height: number; bytes: number }
 export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null; error?: string | null; usage?: TokenUsage; attachments?: ImageAttachment[]; inference_profile_id?: string }
 export interface Model { id: string; label: string; model: string; kind: string; capabilities: { available: boolean; context_tokens: number; max_output_tokens?: number | null; streaming: boolean | null; tools: boolean | null; vision: boolean | null; reasoning_options?: (boolean|string)[] }; error: string | null }
-export interface Turn { id: string; conversation_id: string; user_message_id: string; assistant_message_id: string; profile_id: string; status: string; text: string; error: string | null; phase?: string; usage?: TokenUsage; inference_profile_id?: string }
+export interface Activity { id: number; kind: string; status: string; reference?: string; created_at: number }
+export interface ToolRequest { id: string; name: string; arguments: unknown; digest: string; nonce: string; status: string; expires_at: number }
+export interface Turn { id: string; conversation_id: string; user_message_id: string; assistant_message_id: string; profile_id: string; status: string; text: string; error: string | null; phase?: string; usage?: TokenUsage; inference_profile_id?: string; activities?: Activity[]; reasoning?: string }
 export function usageLabel(usage?: TokenUsage): string {
   return ([['Context limit',usage?.effective_context_tokens],['Output limit',usage?.effective_output_tokens],['Image reserve',usage?.reserved_image_tokens],['Prompt', usage?.prompt_tokens], ['Output total', usage?.output_tokens], ['Reasoning', usage?.reasoning_tokens], ['Response', usage?.response_tokens]] as const).filter(([, count]) => count != null).map(([label, count]) => `${label}: ${count}`).join(' · ');
 }
@@ -102,5 +104,5 @@ const errors: Record<string, string> = {
   storage_error: 'Local storage could not save the response.',
 };
 export const errorText = (code: string | null) => errors[code ?? ''] ?? 'The turn did not complete.';
-const generationLabels:Record<string,string> = {waiting_provider:'Waiting for provider',processing:'Processing request',reasoning:'Reasoning',streaming:'Streaming response',committed:'Completed',cancelled:'Cancelled',failed:'Failed'};
+const generationLabels:Record<string,string> = {waiting_provider:'Waiting for provider',processing:'Processing request',awaiting_permission:'Waiting for owner permission',reasoning:'Reasoning',streaming:'Streaming response',committed:'Completed',cancelled:'Cancelled',failed:'Failed'};
 export const generationLabel = (phase?: string) => generationLabels[phase ?? ''] ?? 'Waiting for response';

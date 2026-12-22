@@ -110,6 +110,17 @@ pub(crate) fn configured_origin() -> String {
 mod connection_tests {
     use super::*;
     #[test]
+    fn markdown_does_not_load_untrusted_images_or_local_links() {
+        let value = safe_markdown(
+            "# Heading\n![image](https://example.com/tracker.png)\n[local](file:///private.txt)\n[docs](https://example.com/docs)\n`code`",
+        );
+        assert!(value.contains("# Heading"));
+        assert!(value.contains("[docs](https://example.com/docs)"));
+        assert!(!value.contains("tracker.png"));
+        assert!(!value.contains("file:///"));
+        assert!(value.contains("`code`"));
+    }
+    #[test]
     fn send_shortcut_matches_only_selected_modifiers() {
         assert!(SendShortcut::Enter.matches(egui::Modifiers::NONE));
         assert!(!SendShortcut::Enter.matches(egui::Modifiers::SHIFT));
@@ -312,6 +323,17 @@ struct Turn {
     usage: Option<Value>,
     #[serde(default)]
     inference_profile_id: Option<String>,
+    #[serde(default)]
+    activities: Vec<Activity>,
+    #[serde(default)]
+    reasoning: Option<String>,
+}
+#[derive(Clone, Deserialize)]
+struct Activity {
+    id: i64,
+    kind: String,
+    status: String,
+    reference: Option<String>,
 }
 #[derive(Clone, Serialize, PartialEq, Eq)]
 struct Request {
@@ -399,6 +421,8 @@ enum Update {
     Memory(MemoryCatalog),
     Settings(ProviderSettings, String),
     Diagnostic(String, Option<Value>),
+    Activity(String, Turn),
+    Proposal(Value),
     Workspaces(Vec<Workspace>, Vec<String>, Value),
     Drafts(String, Vec<(ImageAttachment, egui::ColorImage)>),
     Preview(String, String, egui::ColorImage),
@@ -427,6 +451,8 @@ struct EditableProfile {
     context_tokens: usize,
     max_output_tokens: usize,
     reasoning: Option<Value>,
+    #[serde(default)]
+    show_reasoning: bool,
     worker: bool,
 }
 #[derive(Deserialize)]
@@ -494,6 +520,10 @@ pub struct ChatApp {
     sidebar_open: bool,
     diagnostics: HashMap<String, Option<Value>>,
     diagnostics_expanded: HashSet<String>,
+    activity_history: HashMap<String, Turn>,
+    activity_expanded: HashSet<String>,
+    proposal: Option<Value>,
+    markdown: egui_commonmark::CommonMarkCache,
     settings: Option<ProviderSettings>,
     settings_profile: String,
     settings_notice: String,
@@ -553,6 +583,9 @@ impl ChatApp {
         self.settings = None;
         self.settings_open = false;
         self.diagnostics.clear();
+        self.activity_history.clear();
+        self.activity_expanded.clear();
+        self.proposal = None;
         self.diagnostics_expanded.clear();
         self.settings_profile.clear();
         self.settings_notice.clear();
@@ -610,6 +643,10 @@ impl ChatApp {
             sidebar_open: true,
             diagnostics: HashMap::new(),
             diagnostics_expanded: HashSet::new(),
+            activity_history: HashMap::new(),
+            activity_expanded: HashSet::new(),
+            proposal: None,
+            markdown: egui_commonmark::CommonMarkCache::default(),
             settings: None,
             settings_profile: String::new(),
             settings_notice: String::new(),
@@ -699,6 +736,9 @@ impl ChatApp {
         self.error.clear();
         self.memory = MemoryPanel::default();
         self.diagnostics.clear();
+        self.activity_history.clear();
+        self.activity_expanded.clear();
+        self.proposal = None;
         self.diagnostics_expanded.clear();
         self.workspace_grants.clear();
         self.catalog(ctx);
@@ -862,6 +902,7 @@ impl ChatApp {
         self.images_ready = false;
         self.history_preview = None;
         self.live = None;
+        self.proposal = None;
         self.before = None;
         self.delete_pending = false;
         self.error.clear();
@@ -1104,6 +1145,12 @@ impl ChatApp {
                 Update::Diagnostic(id, value) => {
                     self.diagnostics.insert(id, value);
                 }
+                Update::Activity(id, turn) => {
+                    self.activity_history.insert(id, turn);
+                }
+                Update::Proposal(value) => {
+                    self.proposal = Some(value);
+                }
                 Update::Memory(catalog) => {
                     self.memory.catalog = Some(catalog);
                     self.busy = false;
@@ -1205,6 +1252,10 @@ impl ChatApp {
                         }
                         self.live = Some(turn);
                         if terminal {
+                            if let Some(turn) = &self.live {
+                                self.activity_history.insert(turn.id.clone(), turn.clone());
+                            }
+                            self.proposal = None;
                             self.stop_stream();
                             self.history(ctx, self.selected.clone(), None);
                         }
@@ -1473,13 +1524,19 @@ impl ChatApp {
                         }
                     });
             }
+            if !profile.worker && profile.kind != "mock" {
+                ui.checkbox(
+                    &mut profile.show_reasoning,
+                    "Show provider reasoning (temporary)",
+                );
+            }
             if ui
                 .add_enabled(enabled, egui::Button::new("Save profile"))
                 .clicked()
             {
                 action = Some((
                     format!("/settings/profiles/{}", profile.id),
-                    json!({"endpoint":profile.endpoint,"context_tokens":profile.context_tokens,"max_output_tokens":profile.max_output_tokens,"reasoning":profile.reasoning}),
+                    json!({"endpoint":profile.endpoint,"context_tokens":profile.context_tokens,"max_output_tokens":profile.max_output_tokens,"reasoning":profile.reasoning,"show_reasoning":profile.show_reasoning}),
                 ));
             }
         }
@@ -1796,6 +1853,9 @@ impl eframe::App for ChatApp {
                 }
             });
             let mut diagnostic_request = None;
+            let mut activity_request = None;
+            let mut proposal_request = None;
+            let mut permission_decision = None;
             let mut preview_request = None;
             let mut reuse_request = None;
             egui::ScrollArea::vertical()
@@ -1826,13 +1886,31 @@ impl eframe::App for ChatApp {
                                 .live
                                 .as_ref()
                                 .filter(|t| t.assistant_message_id == message.id);
-                            ui.add(
-                                egui::Label::new(
-                                    live.map(|t| t.text.as_str()).unwrap_or(&message.text),
-                                )
-                                .wrap()
-                                .selectable(true),
-                            );
+                            let text=live.map(|t| t.text.as_str()).unwrap_or(&message.text);
+                            if message.role=="assistant"{
+                                egui_commonmark::CommonMarkViewer::new().explicit_image_uri_scheme(true).show(ui,&mut self.markdown,&safe_markdown(text));
+                            }else{ui.add(egui::Label::new(text).wrap().selectable(true));}
+                            if message.role=="assistant" && let Some(id)=&message.turn_id {
+                                let activity_turn=live.or_else(||self.activity_history.get(id));
+                                let pending=activity_turn.filter(|t|t.status=="partial").and_then(|t|t.activities.iter().find(|a|a.kind=="permission"&&a.status=="pending"&&!t.activities.iter().any(|b|b.id>a.id&&b.kind=="permission"&&b.reference==a.reference)));
+                                if ui.button(if pending.is_some(){"Core activity · permission required"}else{"Core activity"}).clicked() && !self.activity_expanded.remove(id){
+                                    self.activity_expanded.insert(id.clone());
+                                    if activity_turn.is_none(){activity_request=Some(id.clone());}
+                                }
+                                if self.activity_expanded.contains(id){
+                                    if let Some(t)=activity_turn{for a in &t.activities{ui.label(format!("{} · {}",a.kind,a.status));}}
+                                    else{ui.label("Activity unavailable or loading");if ui.button("Load activity").clicked(){activity_request=Some(id.clone());}}
+                                    if let Some(reference)=pending.and_then(|a|a.reference.as_ref()){
+                                        if !self.client.token.is_empty(){ui.label("Review permission on the Core device.");}
+                                        else if let Some(proposal)=&self.proposal && proposal["id"].as_str()==Some(reference){
+                                            ui.label(proposal["name"].as_str().unwrap_or("Tool request"));
+                                            ui.monospace(serde_json::to_string_pretty(&proposal["arguments"]).unwrap_or_default());
+                                            ui.horizontal(|ui|{for (label,approve) in [("Approve once",true),("Deny",false)]{if ui.button(label).clicked(){permission_decision=Some((reference.clone(),json!({"approve":approve,"digest":proposal["digest"],"nonce":proposal["nonce"]})));}}});
+                                        }else if ui.button("Review permission").clicked(){proposal_request=Some(reference.clone());}
+                                    }
+                                }
+                                if let Some(reasoning)=activity_turn.and_then(|t|t.reasoning.as_ref()){ui.collapsing("Provider reasoning",|ui|{ui.label(reasoning);});}
+                            }
                             for attachment in &message.attachments {
                                 ui.horizontal(|ui| {
                                     ui.small(format!(
@@ -1945,6 +2023,9 @@ impl eframe::App for ChatApp {
                         });
                     }
                 });
+            if let Some(id)=activity_request{self.spawn(&ctx,move|client|Ok(Update::Activity(id.clone(),client.api("GET",&format!("/turns/{id}"),None)?)));}
+            if let Some(id)=proposal_request{self.spawn(&ctx,move|client|Ok(Update::Proposal(client.api("GET",&format!("/tool-requests/{id}"),None)?)));}
+            if let Some((id,decision))=permission_decision{self.proposal=None;self.spawn(&ctx,move|client|{client.api::<Value>("POST",&format!("/tool-requests/{id}"),Some(decision))?;Ok(Update::Done)});}
             if let Some(id) = diagnostic_request {
                 self.diagnostics.insert(id.clone(), None);
                 self.spawn(&ctx, move |client| {
@@ -2170,10 +2251,38 @@ fn generation_label(phase: &str) -> &'static str {
         "waiting_provider" => "Waiting for provider",
         "processing" => "Processing request",
         "reasoning" => "Reasoning",
+        "awaiting_permission" => "Waiting for owner permission",
         "streaming" => "Streaming response",
         "committed" => "Completed",
         "cancelled" => "Cancelled",
         "failed" => "Failed",
         _ => "Waiting for response",
     }
+}
+
+fn safe_markdown(text: &str) -> String {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let mut blocked = Vec::new();
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        if matches!(
+            &event,
+            Event::Start(Tag::Image { .. }) | Event::Html(_) | Event::InlineHtml(_)
+        ) || matches!(&event,Event::Start(Tag::Link{dest_url,..}) if !dest_url.starts_with("https://") && !dest_url.starts_with("http://"))
+        {
+            blocked.push(range);
+        }
+    }
+    blocked.sort_by_key(|r| r.start);
+    let mut output = String::new();
+    let mut end = 0;
+    for range in blocked {
+        if range.start < end {
+            continue;
+        }
+        output.push_str(&text[end..range.start]);
+        output.push_str("[Content omitted]");
+        end = range.end;
+    }
+    output.push_str(&text[end..]);
+    output
 }

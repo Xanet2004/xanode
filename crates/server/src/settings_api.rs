@@ -15,11 +15,12 @@ struct EditProfile {
     context_tokens: usize,
     max_output_tokens: usize,
     reasoning: Option<Reasoning>,
+    show_reasoning: Option<bool>,
 }
 async fn settings(State(chat): State<Chat>) -> Result<Json<Value>, ApiError> {
     let profiles = chat.profiles()?;
     Ok(Json(
-        json!({"discovery":chat.store().discovery_settings()?,"profiles":profiles.iter().map(|p|json!({"id":p.id,"kind":p.kind,"model":p.model,"label":p.label,"endpoint":p.endpoint,"context_tokens":p.context_tokens,"max_output_tokens":p.max_output_tokens,"reasoning":p.reasoning,"worker":p.worker_id.is_some()})).collect::<Vec<_>>()}),
+        json!({"discovery":chat.store().discovery_settings()?,"profiles":profiles.iter().map(|p|json!({"id":p.id,"kind":p.kind,"model":p.model,"label":p.label,"endpoint":p.endpoint,"context_tokens":p.context_tokens,"max_output_tokens":p.max_output_tokens,"reasoning":p.reasoning,"show_reasoning":p.show_reasoning,"worker":p.worker_id.is_some()})).collect::<Vec<_>>()}),
     ))
 }
 async fn discovery(
@@ -42,6 +43,9 @@ async fn update(
     profile.context_tokens = settings.context_tokens;
     profile.max_output_tokens = settings.max_output_tokens;
     profile.reasoning = settings.reasoning;
+    if let Some(show) = settings.show_reasoning {
+        profile.show_reasoning = show;
+    }
     chat.store().edit_profile(&profile).map_err(|error|if error==xanode_core::store::StoreError::Invalid{ApiError(axum::http::StatusCode::BAD_REQUEST,"invalid_profile","Use a valid loopback endpoint and context/output limits, with compatible reasoning settings.")}else{error.into()})?;
     Ok(Json(json!({"id":profile.id})))
 }

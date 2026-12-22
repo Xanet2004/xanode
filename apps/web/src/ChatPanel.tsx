@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn, type ImageAttachment } from './chat';
 import ModelSettings from './ModelSettings';
+import { ChatMarkdown, TurnActivity } from './ChatResponse';
 
 type MemoryDiagnostic = { decision: string; hits: number; references?: { id: string; version: number }[] };
 type DraftImage = ImageAttachment & { preview: string };
@@ -109,7 +110,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
       setStreamId('');
       void api<Page>(`/conversations/${conversation}/messages`).then(page => {
         if (current.current === conversation) {
-          setMessages(page.messages); setBefore(page.next_before); setLive(null);
+          setMessages(page.messages); setBefore(page.next_before);
         }
       }).catch(report);
     };
@@ -237,7 +238,8 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
           <div className="chat-history" ref={scroll} aria-label="Conversation history">
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
-              <p>{live?.assistant_message_id === m.id ? live.text : m.text}</p>
+              {m.role === 'assistant' ? <ChatMarkdown text={live?.assistant_message_id === m.id ? live.text : m.text}/> : <p>{m.text}</p>}
+              {m.role === 'assistant' && m.turn_id && <TurnActivity key={`${connection.workspace ?? 'personal'}:${m.turn_id}`} id={m.turn_id} live={live?.assistant_message_id === m.id ? live : undefined} connection={connection}/>}
               {m.attachments?.map(attachment=><div key={attachment.id}><small>{attachment.mime} · {attachment.width} × {attachment.height}</small> <button type="button" onClick={()=>void viewImage(attachment.id)}>View image</button><button type="button" disabled={!online||busy||!!partial||!imagesReady} onClick={()=>void reuseImage(attachment.id)}>Reanalyze image</button>{historyImage?.id===attachment.id&&<img className="attachment-preview" alt="Conversation attachment" src={`data:image/png;base64,${historyImage.data}`}/>}</div>)}
               {(live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id)&&<small>Vision profile · {live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id}</small>}
               {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage) && <small>Tokens · {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage)}</small>}

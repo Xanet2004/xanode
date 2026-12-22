@@ -3,6 +3,8 @@ import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
 import fixture from '../../../tests/fixtures/health.json' with { type: 'json' };
 
@@ -81,6 +83,8 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await page.getByRole('button', { name: 'First synthetic conversation', exact: true }).click();
     await expect(page.getByText('First synthetic message', { exact: true })).toBeVisible();
     await expect(page.getByText('This is a deterministic local mock response.', { exact: true })).toBeVisible();
+    await page.getByText('Core activity', {exact:true}).click();
+    await expect(page.getByText('turn · committed',{exact:true})).toBeVisible();
     await page.getByRole('button', { name: 'Second synthetic conversation', exact: true }).click();
     await expect(page.getByText('Second synthetic message', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Load memories' }).click();
@@ -154,4 +158,50 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await stopServer(server);
     await rm(data, { recursive: true, force: true });
   }
+});
+
+test('real Core presents a one-use tool approval and renders the actual provider answer', async ({page})=>{
+  test.setTimeout(60_000);
+  test.skip(!binary,'Set XANODE_SERVER_BIN to the built server executable.');
+  if(!binary)return;
+  const provider=createServer(async(req,res)=>{
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/tags'){res.end(JSON.stringify({models:[{name:'tool-fixture'}]}));return;}
+    if(req.url==='/api/show'){res.end(JSON.stringify({capabilities:['completion','tools']}));return;}
+    if(req.url==='/api/chat'){
+      const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));
+      const body=JSON.parse(Buffer.concat(chunks).toString()) as {messages:{role:string;content:string}[]};
+      const last=body.messages.at(-1);
+      res.setHeader('content-type','application/x-ndjson');
+      if(last?.role==='tool'){
+        const result=JSON.parse(last.content) as {text?:string};
+        res.write(JSON.stringify({message:{content:result.text==='Synthetic approved fact'?'# Tool completed\n\n```text\napproved\n```':'Tool failed'},done:false})+'\n');
+      }else res.write(JSON.stringify({message:{tool_calls:[{function:{name:'memory_create',arguments:{text:'Synthetic approved fact'}}}]},done:false})+'\n');
+      res.end(JSON.stringify({done:true,eval_count:10,prompt_eval_count:100})+'\n');return;
+    }
+    res.statusCode=404;res.end('{}');
+  });
+  provider.listen(0,'127.0.0.1');await once(provider,'listening');
+  const endpoint=`http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
+  const data=await mkdtemp(join(tmpdir(),'xanode-e2e-tools-'));const config=join(data,'core.toml');
+  await writeFile(config,`bind = "127.0.0.1:${port}"\n[[profiles]]\nid="tool-fixture"\nlabel="Tool fixture"\nkind="ollama"\nmodel="tool-fixture"\nendpoint="${endpoint}"\ncontext_tokens=16384\nmax_output_tokens=4096\n`);
+  const server=spawn(binary,[],{env:{...process.env,XANODE_CONFIG:config,XANODE_DATA_DIR:data},stdio:'ignore',windowsHide:true});
+  try{
+    await page.addInitScript(value=>localStorage.setItem('xanode.server',value),origin);
+    await page.goto('/');
+    await expect.poll(async()=>{try{return (await fetch(healthEndpoint)).ok;}catch{return false;}},{timeout:10000}).toBe(true);
+    await page.getByRole('button',{name:'Refresh status'}).click();await expect(page.getByRole('status')).toContainText('Online');
+    await page.getByRole('textbox',{name:'Conversation title'}).fill('Tool approval fixture');
+    await page.getByRole('button',{name:'New conversation',exact:true}).click();
+    await page.getByRole('textbox',{name:'Message',exact:true}).fill('Store a synthetic fact');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
+    await page.getByRole('button',{name:'Review permission'}).click();
+    await expect(page.getByText('memory_create',{exact:true})).toBeVisible();
+    await expect(page.getByText('Synthetic approved fact',{exact:false})).toBeVisible();
+    await page.getByRole('button',{name:'Approve once'}).click();
+    await expect(page.getByRole('heading',{name:'Tool completed'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Copy code'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Copy code'})).toBeEnabled();
+    await expect(page.getByRole('button',{name:'Approve once'})).toHaveCount(0);
+  }finally{await stopServer(server);provider.closeAllConnections();await new Promise<void>(resolve=>provider.close(()=>resolve()));await rm(data,{recursive:true,force:true});}
 });

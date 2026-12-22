@@ -26,6 +26,7 @@ struct Inner {
     admin: Option<[u8; 32]>,
     pairing: Mutex<Pairing>,
     shutdown: tokio_util::sync::CancellationToken,
+    device_jobs: crate::device_agent::Broker,
 }
 #[derive(Default)]
 struct Pairing {
@@ -80,6 +81,7 @@ impl Auth {
             admin: admin.map(digest),
             pairing: Mutex::new(Pairing::default()),
             shutdown: tokio_util::sync::CancellationToken::new(),
+            device_jobs: crate::device_agent::Broker::default(),
         })))
     }
     pub fn store(&self) -> &Store {
@@ -87,6 +89,9 @@ impl Auth {
     }
     pub fn shutdown_signal(&self) -> tokio_util::sync::CancellationToken {
         self.0.shutdown.clone()
+    }
+    pub fn device_jobs(&self) -> &crate::device_agent::Broker {
+        &self.0.device_jobs
     }
 }
 #[derive(Clone, Copy)]
@@ -123,7 +128,7 @@ fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
         .filter(|s| !s.is_empty() && s.len() <= 256)
 }
-async fn admin(
+pub(crate) async fn admin(
     State(auth): State<Auth>,
     request: Request<axum::body::Body>,
     next: Next,
@@ -175,6 +180,13 @@ pub async fn worker(
     next: Next,
 ) -> Response {
     authorize(auth, Scope::Worker, request, next).await
+}
+pub async fn device_agent(
+    State(auth): State<Auth>,
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    authorize(auth, Scope::DeviceAgent, request, next).await
 }
 
 fn clear_expired(pairing: &mut Pairing) {

@@ -110,6 +110,32 @@ async fn main() -> ExitCode {
         tracing::error!("Invalid vision configuration");
         return ExitCode::FAILURE;
     }
+    if chat
+        .configure_device_files(config.device_roots, &data_dir)
+        .is_err()
+    {
+        tracing::error!("Invalid device root configuration");
+        return ExitCode::FAILURE;
+    }
+    if chat.configure_mcp(config.mcp_servers).is_err() {
+        tracing::error!("Invalid MCP configuration");
+        return ExitCode::FAILURE;
+    }
+    if chat
+        .configure_mcp_containers(config.mcp_containers)
+        .is_err()
+    {
+        tracing::error!("Invalid isolated MCP configuration");
+        return ExitCode::FAILURE;
+    }
+    if let Some(terminal) = config.terminal
+        && let Err(code) = chat.configure_terminal(terminal).await
+    {
+        tracing::warn!(
+            error_code = code,
+            "Terminal isolation unavailable; terminal disabled"
+        );
+    }
     let admin_token = env::var("XANODE_ADMIN_TOKEN").ok();
     if config.remote.is_some() && admin_token.is_none() {
         tracing::error!("Remote access requires an admin token");
@@ -122,6 +148,14 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if auth
+        .device_jobs()
+        .configure(config.remote_device_roots)
+        .is_err()
+    {
+        tracing::error!("Invalid remote device root configuration");
+        return ExitCode::FAILURE;
+    }
     tracing::info!("Core started");
     if xanode_server::remote::serve(listener, chat, auth, config.remote, shutdown_signal())
         .await

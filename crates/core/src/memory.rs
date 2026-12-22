@@ -97,6 +97,28 @@ fn digest(text: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
+pub(crate) fn seed_retired_digests(tx: &Transaction<'_>) -> Result<()> {
+    let rows = {
+        let mut query=tx.prepare("SELECT v.scope_id,v.text FROM memory_versions v JOIN memory_items m ON m.scope_id=v.scope_id AND m.id=v.item_id WHERE v.text<>m.text")?;
+        query
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (scope, text) in rows {
+        tx.execute(
+            "INSERT OR IGNORE INTO memory_retired_digests VALUES(?1,?2)",
+            params![scope, digest(&text)],
+        )?;
+    }
+    Ok(())
+}
+fn is_retired(db: &Connection, scope: &str, hash: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memory_retired_digests WHERE scope_id=?1 AND digest=?2)",
+        params![scope, hash],
+        |r| r.get(0),
+    )?)
+}
 fn validate(text: &str) -> Result<&str> {
     let text = text.trim();
     if text.is_empty() || text.len() > MAX_TEXT {
@@ -167,6 +189,9 @@ fn insert(tx: &Transaction<'_>, scope: &str, text: &str, state: &str) -> Result<
         [scope],
         |r| r.get(0),
     )?;
+    if is_retired(tx, scope, &hash)? {
+        return Err(StoreError::Conflict);
+    }
     if count >= MAX_ITEMS as i64 {
         return Err(StoreError::Conflict);
     }
@@ -203,16 +228,30 @@ impl Memory {
         }
         Ok(items)
     }
+    pub fn get(&self, id: &str) -> Result<Item> {
+        let db = self.store.db()?;
+        read(&db, &self.scope, id)
+    }
     pub fn create(&self, text: &str) -> Result<Item> {
+        self.create_with_source(text, None)
+    }
+    pub fn create_with_source(&self, text: &str, turn: Option<&str>) -> Result<Item> {
         let mut db = self.store.db()?;
         let tx = db.transaction()?;
         let id = insert(&tx, &self.scope, text, "active")?;
-        tx.execute("INSERT INTO memory_sources(scope_id,item_id,kind,created_at) SELECT ?1,?2,'manual',?3 WHERE NOT EXISTS(SELECT 1 FROM memory_sources WHERE scope_id=?1 AND item_id=?2 AND kind='manual')",params![self.scope,id,now()])?;
+        if let Some(turn) = turn {
+            record_tool_source(&tx, &self.store, &self.scope, &id, turn)?;
+        } else {
+            tx.execute("INSERT INTO memory_sources(scope_id,item_id,kind,created_at) SELECT ?1,?2,'manual',?3 WHERE NOT EXISTS(SELECT 1 FROM memory_sources WHERE scope_id=?1 AND item_id=?2 AND kind='manual')",params![self.scope,id,now()])?;
+        }
         let item = read(&tx, &self.scope, &id)?;
         tx.commit()?;
         Ok(item)
     }
     pub fn edit(&self, id: &str, edit: Edit) -> Result<Item> {
+        self.edit_with_source(id, edit, None)
+    }
+    pub fn edit_with_source(&self, id: &str, edit: Edit, turn: Option<&str>) -> Result<Item> {
         let text = validate(&edit.text)?;
         if !valid_state(&edit.state) {
             return Err(StoreError::Invalid);
@@ -224,6 +263,9 @@ impl Memory {
             return Err(StoreError::Conflict);
         }
         let hash = digest(text);
+        if digest(&old.text) != hash && is_retired(&tx, &self.scope, &hash)? {
+            return Err(StoreError::Conflict);
+        }
         if tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM memory_items WHERE scope_id=?1 AND digest=?2 AND id!=?3)",
             params![self.scope, hash, id],
@@ -234,7 +276,11 @@ impl Memory {
         tx.execute("UPDATE memory_items SET text=?1,digest=?2,state=?3,pinned=?4,version=version+1,updated_at=?5 WHERE scope_id=?6 AND id=?7",params![text,hash,edit.state,edit.pinned,now(),self.scope,id])?;
         save_version(&tx, &self.scope, id)?;
         if old.text != text {
-            tx.execute("INSERT INTO memory_sources(scope_id,item_id,kind,created_at) VALUES (?1,?2,'manual',?3)",params![self.scope,id,now()])?;
+            if let Some(turn) = turn {
+                record_tool_source(&tx, &self.store, &self.scope, id, turn)?;
+            } else {
+                tx.execute("INSERT INTO memory_sources(scope_id,item_id,kind,created_at) VALUES (?1,?2,'manual',?3)",params![self.scope,id,now()])?;
+            }
         }
         if old.text != text || old.state != edit.state {
             sync_chunk(&tx, &self.scope, id)?;
@@ -250,6 +296,17 @@ impl Memory {
         )? == 0
         {
             return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+    pub fn delete_revision(&self, id: &str, version: i64) -> Result<()> {
+        let db = self.store.db()?;
+        if db.execute(
+            "DELETE FROM memory_items WHERE scope_id=?1 AND id=?2 AND version=?3",
+            params![self.scope, id, version],
+        )? != 1
+        {
+            return Err(StoreError::Conflict);
         }
         Ok(())
     }
@@ -270,7 +327,9 @@ impl Memory {
         };
         let count = jobs.len();
         for (conversation, message, text) in jobs {
-            if let Some(candidate) = candidate_text(&text) {
+            if let Some(candidate) = candidate_text(&text)
+                && !is_retired(&tx, &self.scope, &digest(candidate))?
+            {
                 let id = insert(&tx, &self.scope, candidate, "candidate")?;
                 tx.execute("INSERT OR IGNORE INTO memory_sources(scope_id,item_id,kind,conversation_id,message_id,created_at) VALUES (?1,?2,'message',?3,?4,?5)",params![self.scope,id,conversation,message,now()])?;
             }
@@ -477,6 +536,18 @@ impl Memory {
         db.execute("INSERT OR IGNORE INTO context_summaries(scope_id,conversation_id,through_sequence,text,source_ids) VALUES (?1,?2,?3,?4,?5)",params![self.scope,conversation,through,text,serde_json::to_string(&ids).map_err(|_|StoreError::Database)?])?;
         Ok(Some(context_message(text)))
     }
+}
+
+fn record_tool_source(
+    tx: &Transaction<'_>,
+    store: &Store,
+    scope: &str,
+    id: &str,
+    turn: &str,
+) -> Result<()> {
+    let (conversation,message):(String,String)=tx.query_row("SELECT t.conversation_id,t.user_message_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?1 AND c.workspace_id=?2 AND t.status='partial' AND c.deleted_at IS NULL",params![turn,store.workspace_id()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(StoreError::Conflict)?;
+    tx.execute("INSERT OR IGNORE INTO memory_sources(scope_id,item_id,kind,conversation_id,message_id,created_at) VALUES (?1,?2,'message',?3,?4,?5)",params![scope,id,conversation,message,now()])?;
+    Ok(())
 }
 
 pub fn context_message(text: String) -> Message {

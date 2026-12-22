@@ -98,6 +98,10 @@ impl Core {
                         }
                         continue;
                     }
+                    xanode_core::provider::GenerationEvent::ReasoningText(_) => continue,
+                    xanode_core::provider::GenerationEvent::ToolCalls(_) => {
+                        return Err(xanode_core::provider::ProviderError::InvalidResponse);
+                    }
                 };
                 if text.is_empty() {
                     continue;
