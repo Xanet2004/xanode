@@ -1,26 +1,26 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-21 · Phase v0.5.0 (vision and attachments), local verification.
+Last reviewed: 2026-12-21 · Phase v0.5.0 (vision and attachments), published.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
-| Last released version | [v0.4.0](https://github.com/Xanet2004/xanode/releases/tag/v0.4.0) |
-| Released commit | `4723b082ea7e60339dbec8a59489b01be3fbb0fc` (annotated tag) |
-| Last locally implemented milestone | F05-01–F05-05 — scoped image attachments, local vision, preprocessing and portable handoff |
-| Milestone implementation | v0.4.0 published and closed. v0.5.0 candidate locally implemented; issues and milestone remain open |
-| Release gate | v0.4.0 Windows/MSVC, Ubuntu and repository-quality CI passed. Hosted v0.5.0 CI and physical acceptance remain pending |
-| Next step | Owner approval for v0.5.0 publication and remaining manual platform acceptance; deploy and validate the NAS only when accessible |
+| Last released version | [v0.5.0](https://github.com/Xanet2004/xanode/releases/tag/v0.5.0) |
+| Released commit | `d1da0bc3841bf29ae892728aefa8d31775862bcb` (annotated tag) |
+| Last locally implemented milestone | F05-01–F05-06 — scoped image attachments, local vision, preprocessing and portable handoff |
+| Milestone implementation | v0.5.0 published and closed |
+| Release gate | v0.5.0 Windows/MSVC, Ubuntu and repository-quality CI passed; physical acceptance remains pending |
+| Next step | v0.6.0 tools and permissions; deploy and validate the NAS only when accessible |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, generation diagnostics, remote worker bridge, egui and React clients; Tauri fallback retained |
 | Application tests | 50 Rust release tests plus one targeted v0.4 migration regression passed, including real PostgreSQL image synchronization; ten web unit and four preflight tests, two Edge browser tests and native portable UI smoke passed |
-| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.4.0 Windows/MSVC and Linux passed; v0.5.0 hosted CI, Linux GUI, physical LAN/VPN and Android runtime pending |
+| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.5.0 Windows/MSVC and Linux passed; Linux GUI, physical LAN/VPN and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text and vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
 
-## v0.5.0 — vision and image attachments (local development)
+## v0.5.0 — vision and image attachments (published)
 
 Owner corrective pass F05-06 ([#45](https://github.com/Xanet2004/xanode/issues/45)): the installed Qwen3.5 9B Abliterated profile reported a configured/effective context of 10,240 with 8,192 output tokens. After the 1,024 image reserve and 64 framing allowance only 960 conservative text-budget units remained, which could exclude the complete mandatory system and current message before inference. Image preprocessing also enlarged small images to the configured upper bound. The correction avoids upscaling, accounts for reported encoder geometry with a configurable reserve, preserves complete mandatory context by bounding the effective generation ceiling, records effective limits alongside actual provider counts, and supports explicit historical reanalysis and configurable send shortcuts. Existing profile settings and original attachments are retained. The provider language-model context metadata reports a 262,144-token architectural maximum. A real isolated 500×500 synthetic fixture with the installed Abliterated model, thinking disabled and original profile limits, committed `red X7`. The persisted usage reported 509 prompt tokens, five output tokens, 10,240 effective context, 7,830 effective output and 1,024 reserved image tokens; the local runner log showed `n_ctx=10240`. No model was downloaded or production conversation read. Initial hosted CI passed Rust and repository security but its browser fixture attempted file input before the composer was ready; the regression now waits for the enabled control.
 
-Milestone [v0.5.0](https://github.com/Xanet2004/xanode/milestone/6) remains open pending publication approval.
+Milestone [v0.5.0](https://github.com/Xanet2004/xanode/milestone/6) is closed. The exact candidate `d1da0bc3841bf29ae892728aefa8d31775862bcb` passed [CI run 51120192421](https://github.com/Xanet2004/xanode/actions/runs/51120192421) on Windows/MSVC, Ubuntu and repository-quality, including browser/Core smoke tests and secret scanning. The annotated tag and [GitHub release](https://github.com/Xanet2004/xanode/releases/tag/v0.5.0) are published.
 
 | Ticket | Issue | Implementation and evidence |
 |---|---|---|
@@ -36,7 +36,7 @@ Verification: Windows GNU optimized Rust suite passed 50 tests (25 Core includin
 
 Real model acceptance: `scripts/vision-smoke.ps1` passed with the installed Qwen3.5 9B Ollama profile, 4096 context, 128 maximum output tokens, thinking disabled, 512 maximum image dimension and 1024 reserved tokens per image. The direct answer to a synthetic red rectangle with printed code was `red X7`. The text-only Qwen3 4B profile delegated the blurred-image question to the same vision profile and returned `UNKNOWN` with an explanation that no code was legible. The script verified the actual inference profile and persisted attachment IDs for both turns. The test used the extracted portable Core, isolated data, an available local vision model and no new model downloads. The actual Strata image adapter remains an HTTP fixture verification only.
 
-New direct libraries reuse `image` 0.25.10 and `base64` 0.23.1 (MIT/Apache-2.0) from the existing dependency graph and add `rfd` 0.18.0 (MIT) for native file selection. The portable Windows GNU ZIP was created and SHA-256 verified, including deployment/configuration files and the synthetic vision test script. No production data was used. Hosted Windows/MSVC and Linux CI, Linux GUI/Wayland, Tauri v0.5.0 native fallback build, Android, physical Synology/LAN/OpenVPN, actual Strata vision with its installed encoder and all previously deferred physical acceptance remain pending. No v0.5.0 push or release is authorized.
+New direct libraries reuse `image` 0.25.10 and `base64` 0.23.1 (MIT/Apache-2.0) from the existing dependency graph and add `rfd` 0.18.0 (MIT) for native file selection. The portable Windows GNU ZIP was created and SHA-256 verified, including deployment/configuration files and the synthetic vision test script. No production data was used. Hosted Windows/MSVC and Linux CI passed. Linux GUI/Wayland, Android, physical Synology/LAN/OpenVPN, actual Strata vision with its installed encoder and previously deferred physical acceptance remain pending.
 
 ## v0.4.0 — workspaces and network archive
 
