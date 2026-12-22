@@ -15,14 +15,14 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 $windows = $Platform.StartsWith('windows-')
 $suffix = if ($windows) { '.exe' } else { '' }
 try {
-    foreach ($name in @('xanode-server','xanode-desktop','xanode-worker')) {
+    foreach ($name in @('xanode-server','xanode-desktop','xanode-worker','xanode-device')) {
         Copy-Item -LiteralPath (Join-Path $binary ($name + $suffix)) -Destination $stage
     }
     $launcher = if ($windows) { 'launch-xanode.cmd' } else { 'launch-xanode.sh' }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $launcher) -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repo 'docs/installation.md') -Destination (Join-Path $stage 'INSTALL.md')
     Copy-Item -LiteralPath (Join-Path $repo 'config.example.toml') -Destination $stage
-    foreach ($document in @('remote-development.md','memory-development.md','synology-storage.md','vision-development.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
+    foreach ($document in @('remote-development.md','memory-development.md','synology-storage.md','vision-development.md','tools-development.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
     $deployment = Join-Path $stage 'synology'
     New-Item -ItemType Directory -Path $deployment | Out-Null
     foreach ($file in @('compose.yaml','.env.example','start.sh','init.sh','001-schema.sql','backup.sh','restore.sh','validate.ps1','validate.sh')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'deploy/synology') $file) -Destination $deployment }
@@ -40,7 +40,7 @@ try {
     } else {
         $archive = Join-Path $output "$name.tar.gz"
         if (Test-Path -LiteralPath $archive) { throw 'Archive already exists.' }
-        foreach ($file in @('xanode-server','xanode-desktop','xanode-worker',$launcher)) { & chmod +x (Join-Path $stage $file); if ($LASTEXITCODE -ne 0) { throw 'Unable to set executable mode.' } }
+        foreach ($file in @('xanode-server','xanode-desktop','xanode-worker','xanode-device',$launcher)) { & chmod +x (Join-Path $stage $file); if ($LASTEXITCODE -ne 0) { throw 'Unable to set executable mode.' } }
         & tar -czf $archive -C $stage .
         if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed.' }
     }

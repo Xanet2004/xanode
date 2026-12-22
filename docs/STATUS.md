@@ -1,20 +1,44 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-21 · Phase v0.5.0 (vision and attachments), published.
+Last reviewed: 2026-12-22 · Phase v0.6.0 (tools, permissions and activity), local candidate.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.5.0](https://github.com/Xanet2004/xanode/releases/tag/v0.5.0) |
 | Released commit | `d1da0bc3841bf29ae892728aefa8d31775862bcb` (annotated tag) |
-| Last locally implemented milestone | F05-01–F05-06 — scoped image attachments, local vision, preprocessing and portable handoff |
-| Milestone implementation | v0.5.0 published and closed |
-| Release gate | v0.5.0 Windows/MSVC, Ubuntu and repository-quality CI passed; physical acceptance remains pending |
-| Next step | v0.6.0 tools and permissions; deploy and validate the NAS only when accessible |
-| Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, generation diagnostics, remote worker bridge, egui and React clients; Tauri fallback retained |
-| Application tests | 50 Rust release tests plus one targeted v0.4 migration regression passed, including real PostgreSQL image synchronization; ten web unit and four preflight tests, two Edge browser tests and native portable UI smoke passed |
-| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL. Hosted v0.5.0 Windows/MSVC and Linux passed; Linux GUI, physical LAN/VPN and Android runtime pending |
-| Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text and vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0 synthetic retrieval) |
+| Last locally implemented milestone | v0.6.0 tools, permissions and activity, locally verified candidate |
+| Milestone implementation | v0.5.0 published and closed; v0.6.0 local implementation and portable handoff verified, milestone open pending hosted checks and publication approval |
+| Release gate | v0.5.0 Windows/MSVC, Ubuntu and repository-quality CI passed; v0.6.0 hosted checks are pending |
+| Next step | Owner-approved v0.6.0 publication and hosted Windows/MSVC and Linux verification; deferred physical acceptance |
+| Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, egui and React; Tauri fallback retained |
+| Application tests | 61 Rust release tests (including actual TLS PostgreSQL, Docker sandbox/MCP and loopback TLS Device Agent), eleven web unit tests, four preflight tests, three Edge browser smoke tests and native UI smoke passed; final file and native regressions rerun |
+| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.5.0 Windows/MSVC and Linux passed; v0.6.0 hosted checks, physical LAN/VPN, Linux GUI and Android runtime pending |
+| Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0) |
+
+## v0.6.0 — tools, permissions and activity (locally verified candidate)
+
+The [v0.6.0 milestone](https://github.com/Xanet2004/xanode/milestone/7) remains open. Implementation commit `5e7467d` remains in the local branch. See [ADR-028](09-decisiones-riesgos.md) and [tools development](tools-development.md).
+
+| Ticket | Issue | Implementation |
+|---|---|---|
+| F06-01 | [#46](https://github.com/Xanet2004/xanode/issues/46) | Core function schemas, deny-by-default dispatch, scoped pending requests, exact digest/nonce/expiry, atomic claim, durable status and bounded factual audit; restart and replay gates |
+| F06-02 | [#47](https://github.com/Xanet2004/xanode/issues/47) | Per-workspace local root capabilities and separate authenticated read-only Device Agent job transport, root/device/workspace grants and one-use leases |
+| F06-03 | [#48](https://github.com/Xanet2004/xanode/issues/48) | Exact file preview and checksum, owner approval, local before image, guarded atomic replacement/no-clobber creation, confirmed deletion and separately approved rollback |
+| F06-04 | [#49](https://github.com/Xanet2004/xanode/issues/49) | Optional verified Docker isolation for tightly allowlisted input-only text commands, non-root/no host volumes/no network, bounded output and timeout; no arbitrary shell |
+| F06-05 | [#50](https://github.com/Xanet2004/xanode/issues/50) | Ollama NDJSON and Strata SSE tool rounds with actual results, cancellation, local approval controls and context/output bounds |
+| F06-06 | [#51](https://github.com/Xanet2004/xanode/issues/51) | Optional OS GUI consent prototype remains pending (roadmap priority S); no GUI control advertised |
+| F06-07 | [#52](https://github.com/Xanet2004/xanode/issues/52) | Scoped memory search/list/get, confirmed create/update/delete, revision and provenance retention, exact normalized retired digests and existing archive outbox |
+| F06-08 | [#53](https://github.com/Xanet2004/xanode/issues/53) | Allowlisted loopback MCP metadata, isolated stdio MCP list/call, read-only Agent Skills standard metadata and instructions; unrestricted Hermes/skill script execution gated |
+| F06-09 | [#54](https://github.com/Xanet2004/xanode/issues/54) | Shared structured activity, explicit temporary provider reasoning display, local approvals, basic Markdown, code-block copy and existing image attachments |
+
+Migration 010 preserves old SQLite data, device tokens, approved memory scope and existing archive behavior. No physical NAS has been contacted. The remote Device Agent currently supports manual owner-initiated read/list/search; remote writes, unrestricted command execution and private vault functionality remain unavailable. Linux GUI, Android, actual Strata tools/vision, DS925+, OpenVPN, physical-device and prior manual acceptance remain pending. The local Docker sandbox fixture exercises a narrowly scoped terminal and synthetic MCP server; production external images and skill scripts are not automatically installed or launched.
+
+Verification on Windows GNU: 61 Rust release tests (29 Core, 8 native and 24 server), including isolated PostgreSQL/pgvector with TLS, scope/revision/tombstone denial, hard-link and junction denial, file diff/rollback, approval expiry and replay, Ollama and Strata tool HTTP fixtures, scoped MCP HTTP metadata, actual Docker terminal timeout and isolated stdio MCP list/call, and the actual Device Agent binary over verified loopback TLS. Strict Clippy, release builds, web typecheck/lint, 11 web and four preflight tests, production web build, three Edge browser smoke tests including real Core approval and Markdown, actionlint, Gitleaks directory scan and frontend audit passed. The PostgreSQL fixture and Docker Desktop started for testing were stopped afterwards.
+
+Final focused regressions passed for confirmed file deletion and restoration, native Markdown and shortcuts. The native Windows UI smoke passed against the final optimized executables, including the accessible activity button, actual recorded completion, chat, memory, image removal and unsupported-model handling, restart persistence and Core independence. The smoke fixture's empty REST array handling was corrected for PowerShell. A Windows GNU portable ZIP was generated, extracted and SHA-256 verified against all four final native binaries. Archive SHA-256: `6dfe557c798977501a2fa4875c089dbeaa1b9a07f4ba87e2ac92a794cc63a00c`. Hosted Windows/MSVC and Linux CI, Linux Docker native-host execution and Tauri fallback verification for v0.6.0 remain pending publication approval. The optional GUI control prototype (F06-06, priority S) remains pending under the documented exit rule; no unrestricted GUI control is advertised.
+
+Real model acceptance: `qwen3:4b-instruct`, configured context 16,384, output 512 and thinking disabled, ran through an isolated Ollama listener and isolated Core database. The question requested `memory_list` and the automatic recall diagnostic was `not_requested`. Core recorded the actual tool execution as completed and returned its result; the model committed `R7-ORANGE`, the synthetic stored code. The final request reported 864 prompt tokens, six generated tokens and an effective remaining output ceiling of 496. No personal memory, model download, or external provider was used. Strata tool handling is verified against the mock SSE fixture only.
 
 ## v0.5.0 — vision and image attachments (published)
 

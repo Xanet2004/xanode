@@ -121,6 +121,9 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F06-04] Terminal approved argv/cwd, timeout, output truncado, entorno limitado, sin admin; allowlist y sandbox por plataforma; herramienta no implementada no se anuncia.
 - [F06-05] Provider tools/JSON testado o modo confirmación manual; máximo rondas, cancelación, tool output no confiable; UI approvals y deny.
 - [F06-06] Prototipo de control GUI autorizado en Windows y Linux (Wayland portals; fallback no disponible). Solo acciones con consentimiento visible; no garantizar control global si SO lo impide.
+- [F06-07] Core memory tools with scoped search/get/list, revision-bound create/update/delete proposals, actual provider results and retired-memory protection.
+- [F06-08] Explicit MCP discovery and isolated execution, allowlisted Agent Skills metadata and instructions, no unrestricted Hermes or external tool runtime.
+- [F06-09] Shared factual activity events, opt-in transient provider reasoning, basic Markdown and code-block copy in egui and React.
 
 **Salida:** patch fixture solo tras aprobación, rechazo mantiene bytes, permisos expiran y no se reutilizan con cambios, log sin secretos, lectura fuera bloqueada, comando permitido termina/timeout. GUI es S y puede quedar pendiente con nota. Ninguna acción destructiva sobre datos reales.
 
@@ -135,6 +138,8 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F07-04] Evaluar OpenCode como adapter aislado (probar con modelo local que siga tools); si no permite policy gate, mantener herramientas propias, agente externo solo en sandbox/fixture. Comparar OpenHands solo si aporta valor.
 - [F07-05] Eval en repo sintético: bug, archivo no relevante, test fails/passes, cambio usuario concurrente, repos distintos/metadatos, proyecto recordado tras reinicio.
 - [F07-06] UI tarea/panel diff/test output/recordar decisiones; grant opcional de disponibilidad personal (no vault).
+- [F07-07] Generic scoped file attachments through file selection, supported clipboard formats and drag-and-drop. Preserve originals and provide explicit unsupported-format errors.
+- [F07-08] Expandable, scrollable project navigation with optional icons and colors; open authorized project directories in the native file manager. Improve code syntax highlighting without changing Core authorization.
 
 **Salida:** una tarea de código realista sobre fixture, diff revisado, test ejecutado y resultado verdadero, proyecto recuperable tras reinicio y no acceso a otro repo. No publicar/push automático.
 
@@ -177,6 +182,7 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F10-05] Borrador de workflow nuevo con nodos permitidos, validación y prueba pequeña, no instalar/download automático.
 - [F10-06] Test con conversación → generar → recuperar chat, error OOM/timeouts, GPU ocupada, cancel, caída worker, duplicado y NAS inconexo. Validar RTX 5050 y opcional GTX 1660; vídeo únicamente si workflow cabe, no descargar modelos nuevos sin autorización.
 - [F10-07] UI cola/nodos/VRAM, selección worker, progreso, pausa/cancel, prioridad llamada y configuración de fallback.
+- [F10-08] Render generated images directly in the originating conversation with provenance and scoped attachment access.
 
 **Salida:** una imagen local con workflow existente aprobado, progreso y resultado archivado, sin co-residencia peligrosa, regreso a conversación, recuperación fallo. Vídeo muestra compatibilidad/limitación y no promete generación si hardware insuficiente.
 
@@ -235,6 +241,7 @@ ADR-025 acceptance for F11-02/03/06 additionally covers multiple conversations p
 - [F14-04] Instaladores/arranque, actualización, migraciones y downgrade policy; AB/fixtures anteriores, guía administración/dispositivo, troubleshooting, registro licencias y versiones.
 - [F14-05] Revisión externa o independiente de scopes, tool permissions, log/no secretos, OSS/licenses, accesibilidad, pruebas E2E y matriz Windows/Linux/Android.
 - [F14-06] Changelog, tag v1.0.0 solo tras gate, release privado si autorizado, plan mantenimiento y extensión.
+- [F14-07] Dedicated interface design and accessibility refinement after the functional milestones, including keyboard, screen reader, contrast, responsive layout and platform acceptance.
 
 **Salida:** checklist README/producto muestra tests reales para requisitos M; restore y migración demostrados, aislamiento verificado y ningún blocker sin resolver. Si alguna plataforma o requisito M sigue sin prueba, publicar prerelease/notas de limitación, no certificar 1.0.
 
