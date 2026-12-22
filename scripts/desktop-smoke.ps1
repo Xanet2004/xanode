@@ -115,6 +115,17 @@ try {
     Set-Message 'Synthetic native chat message'
     Invoke-Button 'Send'
     $null = Wait-Element 'This is a deterministic local mock response.'
+    Invoke-Button 'Core activity'
+    $activityClock = [Diagnostics.Stopwatch]::StartNew()
+    $activityRequested = $false
+    while ($null -eq (Find-Element 'turn · committed') -and $activityClock.Elapsed.TotalSeconds -lt 12) {
+        if (-not $activityRequested -and $null -ne (Find-Element 'Load activity')) {
+            Invoke-Button 'Load activity'
+            $activityRequested = $true
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    $null = Wait-Element 'turn · committed'
     Invoke-Button 'Memory retrieval (Core)'
     $null = Wait-Element 'not_requested · 0 references'
     Invoke-Button 'Hide conversations'
@@ -160,8 +171,10 @@ try {
     $null = Wait-Element 'Remove image'
     Invoke-Button 'Remove image'
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    while ((Invoke-RestMethod $attachmentPath).Count -ne 0 -and $clock.Elapsed.TotalSeconds -lt 12) { Start-Sleep -Milliseconds 100 }
-    if ((Invoke-RestMethod $attachmentPath).Count -ne 0) { throw 'Native draft removal failed.' }
+    # Explicit JSON array handling also works with PowerShell versions that wrap an empty REST array.
+    function Get-DraftCount { @((Invoke-WebRequest -Uri $attachmentPath).Content | ConvertFrom-Json).Count }
+    while ((Get-DraftCount) -ne 0 -and $clock.Elapsed.TotalSeconds -lt 12) { Start-Sleep -Milliseconds 100 }
+    if ((Get-DraftCount) -ne 0) { throw 'Native draft removal failed.' }
     $null = Invoke-RestMethod $attachmentPath -Method Post -ContentType 'application/json' -Body $imageBody
     Invoke-Button 'Reload attachments'
     $null = Wait-Element 'Remove image'
