@@ -118,6 +118,7 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     const png=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=32;canvas.height=16;const context=canvas.getContext('2d')!;context.fillStyle='#ff0000';context.fillRect(0,0,32,16);return canvas.toDataURL('image/png').split(',')[1];});
     const input=page.getByLabel('Attach images');
     const file={name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
+    await expect(input).toBeEnabled();
     await input.setInputFiles(file);
     await expect(page.getByAltText('Draft image')).toBeVisible();
     await page.getByRole('button',{name:'Remove image',exact:true}).click();
