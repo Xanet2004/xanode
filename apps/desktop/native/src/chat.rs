@@ -1602,6 +1602,211 @@ impl eframe::App for ChatApp {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let theme = self.health.theme;
+        let partial = self.partial();
+        if !self.selected.is_empty() {
+            let composer = egui::Area::new(egui::Id::unique("chat-composer"))
+                .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(0., -4.))
+                .order(egui::Order::Foreground)
+                .movable(false)
+                .show(&ctx, |ui| {
+                    ui.set_width((ctx.content_rect().width() - 12.).max(40.));
+                    egui::Frame::new()
+                        .fill(theme.background())
+                        .inner_margin(6)
+                        .show(ui, |ui| {
+                            let image_enabled =
+                                self.online && !self.busy && partial.is_none() && self.images_ready;
+                            let mut selected_files = Vec::new();
+                            let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+                            if !dropped.is_empty() {
+                                if !image_enabled {
+                                    self.error =
+                                    "Wait until the conversation is ready before attaching images."
+                                        .into();
+                                } else if dropped.len() > 4 {
+                                    selected_files.push(Err(
+                                        "Attach at most four images per message.".into(),
+                                    ));
+                                } else {
+                                    for file in dropped {
+                                        selected_files.push(read_image_file(file.path()));
+                                    }
+                                }
+                            }
+                            let mut remove_image = None;
+                            if !self.draft_images.is_empty() {
+                                egui::ScrollArea::horizontal()
+                                    .id_salt("draft-image-strip")
+                                    .max_height(100.)
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            for (attachment, texture) in &self.draft_images {
+                                                ui.vertical(|ui| {
+                                                    let scale = (56.
+                                                        / texture.size_vec2().max_elem())
+                                                    .min(1.);
+                                                    ui.image((
+                                                        texture.id(),
+                                                        texture.size_vec2() * scale,
+                                                    ));
+                                                    ui.small(format!(
+                                                        "{} × {}",
+                                                        attachment.width, attachment.height
+                                                    ));
+                                                    if ui
+                                                        .add_enabled(
+                                                            image_enabled,
+                                                            egui::Button::new("Remove image"),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        remove_image = Some(attachment.id.clone());
+                                                    }
+                                                });
+                                            }
+                                        });
+                                    });
+                            }
+                            if let Some(id) = remove_image {
+                                self.remove_image(&ctx, id);
+                            }
+                            let old_shortcut = self.send_shortcut;
+                            let message_label = ui
+                                .horizontal_wrapped(|ui| {
+                                    let label = ui.label("Message").id;
+                                    egui::ComboBox::from_id_salt("send-shortcut")
+                                        .selected_text(self.send_shortcut.label())
+                                        .show_ui(ui, |ui| {
+                                            for shortcut in [
+                                                SendShortcut::Enter,
+                                                SendShortcut::ShiftEnter,
+                                                SendShortcut::CtrlEnter,
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut self.send_shortcut,
+                                                    shortcut,
+                                                    shortcut.label(),
+                                                );
+                                            }
+                                        });
+                                    if ui
+                                        .add_enabled(
+                                            self.online && !self.busy && partial.is_none(),
+                                            egui::Button::new("Reload attachments"),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.load_drafts(&ctx);
+                                    }
+                                    if let Some(model) =
+                                        self.models.iter().find(|m| m.id == self.profile)
+                                    {
+                                        ui.small(match model.capabilities.vision {
+                                            Some(true) => "Vision supported",
+                                            Some(false) => "Text model; vision delegate required",
+                                            None => "Vision capability unknown",
+                                        });
+                                    }
+                                    label
+                                })
+                                .inner;
+                            if old_shortcut != self.send_shortcut {
+                                self.send_shortcut.save();
+                            }
+                            let editor_response = ui
+                                .horizontal(|ui| {
+                                    if ui
+                                        .add_enabled(image_enabled, egui::Button::new("+"))
+                                        .on_hover_text("Attach image")
+                                        .clicked()
+                                        && let Some(path) = rfd::FileDialog::new()
+                                            .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                                            .pick_file()
+                                    {
+                                        selected_files.push(read_image_file(&path));
+                                    }
+                                    let enabled = self.online
+                                        && !self.busy
+                                        && partial.is_none()
+                                        && self.models.iter().any(|m| {
+                                            m.id == self.profile && m.capabilities.available
+                                        });
+                                    let editor_id = ui.make_persistent_id("message-composer");
+                                    let mut send_key = false;
+                                    if ui.memory(|m| m.has_focus(editor_id)) {
+                                        ctx.input_mut(|input| {
+                                            if !input
+                                                .events
+                                                .iter()
+                                                .any(|e| matches!(e, egui::Event::Ime(_)))
+                                            {
+                                                input.events.retain(|e| {
+                                                    if let egui::Event::Key {
+                                                        key: egui::Key::Enter,
+                                                        pressed: true,
+                                                        modifiers,
+                                                        ..
+                                                    } = e
+                                                        && self.send_shortcut.matches(*modifiers)
+                                                    {
+                                                        send_key = true;
+                                                        false
+                                                    } else {
+                                                        true
+                                                    }
+                                                });
+                                            }
+                                        });
+                                    }
+                                    let editor = ui.add_sized(
+                                        [(ui.available_width() - 76.).max(40.), 50.],
+                                        egui::TextEdit::multiline(&mut self.draft)
+                                            .id(editor_id)
+                                            .hint_text("Message Xanode")
+                                            .char_limit(16000),
+                                    );
+                                    if editor.has_focus() && image_enabled {
+                                        for event in ctx.input(|input| input.events.clone()) {
+                                            if let egui::Event::PasteImage(image) = event {
+                                                selected_files.push(clipboard_png(&image));
+                                            }
+                                        }
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            enabled
+                                                && self.images_ready
+                                                && (!self.draft.trim().is_empty()
+                                                    || !self.draft_images.is_empty()),
+                                            egui::Button::new("Send"),
+                                        )
+                                        .clicked()
+                                        || (send_key
+                                            && enabled
+                                            && self.images_ready
+                                            && (!self.draft.trim().is_empty()
+                                                || !self.draft_images.is_empty()))
+                                    {
+                                        self.send(&ctx, None);
+                                    }
+                                    editor
+                                })
+                                .inner;
+                            let _ = editor_response.labelled_by(message_label);
+                            if !selected_files.is_empty() {
+                                match selected_files.into_iter().collect::<Result<Vec<_>>>() {
+                                    Ok(images) => self.upload_images(&ctx, images),
+                                    Err(error) => self.error = error,
+                                }
+                            }
+                        });
+                });
+            egui::Panel::bottom("chat-composer-reserve")
+                .resizable(false)
+                .exact_size(composer.response.rect.height() + 8.)
+                .frame(egui::Frame::NONE)
+                .show(ui, |_| {});
+        }
         egui::Frame::new().inner_margin(12).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new("Xanode").color(theme.accent()));
@@ -1823,7 +2028,6 @@ impl eframe::App for ChatApp {
                 ui.label("Select or create a conversation.");
                 return;
             }
-            let partial = self.partial();
             if partial.is_some() {
                 ui.label(generation_label(
                     self.live
@@ -1851,6 +2055,14 @@ impl eframe::App for ChatApp {
                         Ok(Update::Done)
                     });
                 }
+                if partial.is_none()
+                    && let Some(last) = self.messages.last()
+                    && matches!(last.status.as_str(), "failed" | "cancelled")
+                    && let Some(id) = last.turn_id.clone()
+                    && ui.button("Retry last turn").clicked()
+                {
+                    self.send(&ctx, Some(id));
+                }
             });
             let mut diagnostic_request = None;
             let mut activity_request = None;
@@ -1861,15 +2073,8 @@ impl eframe::App for ChatApp {
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .id_salt("messages")
-                .max_height(
-                    (ui.available_height()
-                        - if self.draft_images.is_empty() {
-                            140.
-                        } else {
-                            260.
-                        })
-                    .max(40.),
-                )
+                .max_height(ui.available_height().max(0.))
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for message in &self.messages {
                         theme.card().show(ui, |ui| {
@@ -2054,164 +2259,6 @@ impl eframe::App for ChatApp {
                     )?;
                     fetch_drafts(&client, &conversation)
                 });
-            }
-            if partial.is_none()
-                && let Some(last) = self.messages.last()
-                && matches!(last.status.as_str(), "failed" | "cancelled")
-                && let Some(id) = last.turn_id.clone()
-                && ui.button("Retry last turn").clicked()
-            {
-                self.send(&ctx, Some(id));
-            }
-            let image_enabled = self.online && !self.busy && partial.is_none() && self.images_ready;
-            let mut selected_files = Vec::new();
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(image_enabled, egui::Button::new("Attach image"))
-                    .clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
-                        .pick_file()
-                {
-                    selected_files.push(read_image_file(&path));
-                }
-                if ui
-                    .add_enabled(
-                        self.online && !self.busy && partial.is_none(),
-                        egui::Button::new("Reload attachments"),
-                    )
-                    .clicked()
-                {
-                    self.load_drafts(&ctx);
-                }
-                if let Some(model) = self.models.iter().find(|m| m.id == self.profile) {
-                    ui.small(match model.capabilities.vision {
-                        Some(true) => "Vision supported",
-                        Some(false) => "Text model; vision delegate required",
-                        None => "Vision capability unknown",
-                    });
-                }
-            });
-            let dropped = ctx.input(|input| input.raw.dropped_files.clone());
-            if !dropped.is_empty() {
-                if !image_enabled {
-                    self.error =
-                        "Wait until the conversation is ready before attaching images.".into();
-                } else if dropped.len() > 4 {
-                    selected_files.push(Err("Attach at most four images per message.".into()));
-                } else {
-                    for file in dropped {
-                        selected_files.push(read_image_file(file.path()));
-                    }
-                }
-            }
-            let mut remove_image = None;
-            ui.horizontal_wrapped(|ui| {
-                for (attachment, texture) in &self.draft_images {
-                    ui.vertical(|ui| {
-                        let scale = (96. / texture.size_vec2().max_elem()).min(1.);
-                        ui.image((texture.id(), texture.size_vec2() * scale));
-                        ui.small(format!("{} × {}", attachment.width, attachment.height));
-                        if ui
-                            .add_enabled(image_enabled, egui::Button::new("Remove image"))
-                            .clicked()
-                        {
-                            remove_image = Some(attachment.id.clone());
-                        }
-                    });
-                }
-            });
-            if let Some(id) = remove_image {
-                self.remove_image(&ctx, id);
-            }
-            let message_label = ui.label("Message").id;
-            let old_shortcut = self.send_shortcut;
-            egui::ComboBox::from_id_salt("send-shortcut")
-                .selected_text(self.send_shortcut.label())
-                .show_ui(ui, |ui| {
-                    for shortcut in [
-                        SendShortcut::Enter,
-                        SendShortcut::ShiftEnter,
-                        SendShortcut::CtrlEnter,
-                    ] {
-                        ui.selectable_value(&mut self.send_shortcut, shortcut, shortcut.label());
-                    }
-                });
-            if old_shortcut != self.send_shortcut {
-                self.send_shortcut.save();
-            }
-            ui.horizontal(|ui| {
-                let enabled = self.online
-                    && !self.busy
-                    && partial.is_none()
-                    && self
-                        .models
-                        .iter()
-                        .any(|m| m.id == self.profile && m.capabilities.available);
-                let editor_id = ui.make_persistent_id("message-composer");
-                let mut send_key = false;
-                if ui.memory(|m| m.has_focus(editor_id)) {
-                    ctx.input_mut(|input| {
-                        if !input
-                            .events
-                            .iter()
-                            .any(|e| matches!(e, egui::Event::Ime(_)))
-                        {
-                            input.events.retain(|e| {
-                                if let egui::Event::Key {
-                                    key: egui::Key::Enter,
-                                    pressed: true,
-                                    modifiers,
-                                    ..
-                                } = e
-                                    && self.send_shortcut.matches(*modifiers)
-                                {
-                                    send_key = true;
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
-                        }
-                    });
-                }
-                let editor = ui
-                    .add_sized(
-                        [(ui.available_width() - 90.).max(70.), 50.],
-                        egui::TextEdit::multiline(&mut self.draft)
-                            .id(editor_id)
-                            .hint_text("Message Xanode")
-                            .char_limit(16000),
-                    )
-                    .labelled_by(message_label);
-                if editor.has_focus() && image_enabled {
-                    for event in ctx.input(|input| input.events.clone()) {
-                        if let egui::Event::PasteImage(image) = event {
-                            selected_files.push(clipboard_png(&image));
-                        }
-                    }
-                }
-                if ui
-                    .add_enabled(
-                        enabled
-                            && self.images_ready
-                            && (!self.draft.trim().is_empty() || !self.draft_images.is_empty()),
-                        egui::Button::new("Send"),
-                    )
-                    .clicked()
-                    || (send_key
-                        && enabled
-                        && self.images_ready
-                        && (!self.draft.trim().is_empty() || !self.draft_images.is_empty()))
-                {
-                    self.send(&ctx, None);
-                }
-            });
-            if !selected_files.is_empty() {
-                match selected_files.into_iter().collect::<Result<Vec<_>>>() {
-                    Ok(images) => self.upload_images(&ctx, images),
-                    Err(error) => self.error = error,
-                }
             }
         });
     }

@@ -54,6 +54,18 @@ function Wait-Element([string]$Name) {
     throw "Accessible element not found: $Name"
 }
 
+function Assert-ComposerVisible {
+    $window = [Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+    $condition = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Message'),
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
+    $editor = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($null -eq $editor) { throw 'Message composer could not be located.' }
+    $bounds = $editor.Current.BoundingRectangle
+    $windowBounds = $window.Current.BoundingRectangle
+    if ($editor.Current.IsOffscreen -or $bounds.IsEmpty -or $bounds.Bottom -gt $windowBounds.Bottom) { throw "Message composer outside visible window: editor=$bounds; window=$windowBounds; offscreen=$($editor.Current.IsOffscreen)." }
+}
+
 function Invoke-Button([string]$Name) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -126,6 +138,7 @@ try {
         Start-Sleep -Milliseconds 100
     }
     $null = Wait-Element 'turn · committed'
+    Assert-ComposerVisible
     Invoke-Button 'Memory retrieval (Core)'
     $null = Wait-Element 'not_requested · 0 references'
     Invoke-Button 'Hide conversations'
@@ -165,16 +178,20 @@ try {
     $conversation = @(Invoke-RestMethod "$origin/v1/conversations")[0].id
     $attachmentPath = "$origin/v1/conversations/$conversation/attachments"
     $imageBody = @{mime='image/png';data=$imageData} | ConvertTo-Json -Compress
-    $null = Wait-Element 'Attach image'
+    $null = Wait-Element '+'
+    $null = Invoke-RestMethod $attachmentPath -Method Post -ContentType 'application/json' -Body $imageBody
     $null = Invoke-RestMethod $attachmentPath -Method Post -ContentType 'application/json' -Body $imageBody
     Invoke-Button 'Reload attachments'
     $null = Wait-Element 'Remove image'
-    Invoke-Button 'Remove image'
-    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Assert-ComposerVisible
     # Explicit JSON array handling also works with PowerShell versions that wrap an empty REST array.
     function Get-DraftCount { @((Invoke-WebRequest -Uri $attachmentPath).Content | ConvertFrom-Json).Count }
-    while ((Get-DraftCount) -ne 0 -and $clock.Elapsed.TotalSeconds -lt 12) { Start-Sleep -Milliseconds 100 }
-    if ((Get-DraftCount) -ne 0) { throw 'Native draft removal failed.' }
+    foreach ($remaining in @(1, 0)) {
+        Invoke-Button 'Remove image'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ((Get-DraftCount) -ne $remaining -and $clock.Elapsed.TotalSeconds -lt 12) { Start-Sleep -Milliseconds 100 }
+        if ((Get-DraftCount) -ne $remaining) { throw 'Native draft removal failed.' }
+    }
     $null = Invoke-RestMethod $attachmentPath -Method Post -ContentType 'application/json' -Body $imageBody
     Invoke-Button 'Reload attachments'
     $null = Wait-Element 'Remove image'
