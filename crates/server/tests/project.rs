@@ -24,8 +24,10 @@ async fn project_workflow_executes_real_isolated_test_when_configured() {
     };
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("repo");
+    let other_root = fixture.path().join("other-repo");
     let data = fixture.path().join("data");
     std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&other_root).unwrap();
     std::fs::create_dir(&data).unwrap();
     std::fs::write(root.join("value.txt"), "broken\n").unwrap();
     std::fs::write(
@@ -34,6 +36,12 @@ async fn project_workflow_executes_real_isolated_test_when_configured() {
     )
     .unwrap();
     std::fs::write(root.join("unrelated.txt"), "Preserve this file.\n").unwrap();
+    std::fs::write(
+        other_root.join("AGENTS.md"),
+        "Other project instructions.\n",
+    )
+    .unwrap();
+    std::fs::write(other_root.join("other.txt"), "Unrelated workspace.\n").unwrap();
     let store = Store::open(&data.join("test.sqlite")).unwrap();
     let workspace = store
         .create_workspace("project", "Fixture project")
@@ -46,9 +54,15 @@ async fn project_workflow_executes_real_isolated_test_when_configured() {
         path: root.clone(),
         writable: true,
     };
-    let files = DeviceFiles::new(vec![root_config.clone()], &data).unwrap();
+    let other_config = RootConfig {
+        id: "other-repo".into(),
+        workspace_id: other.id.clone(),
+        path: other_root.clone(),
+        writable: false,
+    };
+    let files = DeviceFiles::new(vec![root_config.clone(), other_config.clone()], &data).unwrap();
     let chat = Chat::new(store.clone(), vec![Profile::mock()]).unwrap();
-    chat.configure_device_files(vec![root_config], &data)
+    chat.configure_device_files(vec![root_config, other_config], &data)
         .unwrap();
     chat.configure_terminal(TerminalConfig {
         docker_executable: docker.into(),
@@ -66,6 +80,25 @@ async fn project_workflow_executes_real_isolated_test_when_configured() {
     }])
     .unwrap();
     let app = router_with_chat(chat);
+    let (_, own_root) = request(&app, &workspace.id, "GET", "/v1/project", Value::Null).await;
+    let (_, separate_root) = request(&app, &other.id, "GET", "/v1/project", Value::Null).await;
+    assert_eq!(own_root["roots"][0]["id"], "repo");
+    assert_eq!(
+        separate_root["roots"][0]["instructions"],
+        "Other project instructions.\n"
+    );
+    assert_eq!(
+        request(
+            &app,
+            &workspace.id,
+            "POST",
+            "/v1/project/source",
+            json!({"root":"other-repo","query":{"action":"tree"}})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
     let (status, task) = request(
         &app,
         &workspace.id,
@@ -141,6 +174,30 @@ async fn project_workflow_executes_real_isolated_test_when_configured() {
         )
         .unwrap();
     scoped.claim_tool(&approval.id).unwrap();
+    std::fs::write(root.join("value.txt"), "concurrent edit\n").unwrap();
+    assert!(files.apply(&scoped, &approval.id, &patch).is_err());
+    scoped
+        .finish_tool(&approval.id, "failed", "file_operation_failed")
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("value.txt")).unwrap(),
+        "concurrent edit\n"
+    );
+    let patch=files.preview(&scoped,"file_write",&json!({"root":"repo","path":"value.txt","expected":checksum("concurrent edit\n"),"text":"fixed\n"})).unwrap();
+    let approval = scoped
+        .propose_tool(&turn, "file_write", &json!(patch))
+        .unwrap();
+    scoped
+        .decide_tool(
+            &approval.id,
+            &Decision {
+                approve: true,
+                digest: approval.digest,
+                nonce: approval.nonce,
+            },
+        )
+        .unwrap();
+    scoped.claim_tool(&approval.id).unwrap();
     files.apply(&scoped, &approval.id, &patch).unwrap();
     scoped
         .finish_tool(&approval.id, "completed", "completed")
@@ -181,6 +238,10 @@ async fn project_workflow_executes_real_isolated_test_when_configured() {
         "Preserve this file.\n"
     );
     assert_eq!(scoped.project_runs().unwrap().len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(other_root.join("other.txt")).unwrap(),
+        "Unrelated workspace.\n"
+    );
     assert!(
         store
             .for_workspace(&other.id)
