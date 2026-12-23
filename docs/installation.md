@@ -10,7 +10,7 @@ Rust, Cargo, pnpm and Visual Studio Build Tools are not required to run an MSVC 
 
 ## Linux x86_64
 
-Verify `sha256sum -c <archive.tar.gz.sha256>`, extract with `tar -xzf <archive.tar.gz>` and run `./launch-xanode.sh`. The hosted build targets Ubuntu 24.04 x86_64 (glibc 2.39 or compatible newer distribution). Install the distribution's OpenGL/EGL, X11/Wayland, xkbcommon, OpenSSL and system font runtime libraries if required. On Ubuntu 24.04 these are normally available through `libgl1`, `libegl1`, `libx11-6`, `libwayland-client0`, `libxkbcommon0`, `libssl3t64` and `libfontconfig1`. No development toolchain is required. Linux native GUI and other distribution runtime compatibility still require actual acceptance.
+Verify `sha256sum -c <archive.tar.gz.sha256>`, extract with `tar -xzf <archive.tar.gz>` and run `./launch-xanode.sh`. The hosted build targets Ubuntu 24.04 x86_64 (glibc 2.39 or compatible newer distribution). Install the distribution's OpenGL/EGL, X11/Wayland, xkbcommon, OpenSSL and system font runtime libraries if required. On Ubuntu 24.04 these are normally available through `libgl1`, `libegl1`, `libx11-6`, `libwayland-client0`, `libxkbcommon0`, `libssl3t64`, `libfontconfig1` and `libasound2t64`. No development toolchain is required. Linux native GUI and other distribution runtime compatibility still require actual acceptance.
 
 ## Core lifecycle and configuration
 
@@ -22,10 +22,12 @@ For v0.4.0, stop any older Core and create a verified SQLite snapshot before sta
 
 v0.5.0 adds local image attachments and vision. Follow the [vision guide](vision-development.md) to select a compatible model and configure an optional delegate. On Linux, native file selection requires a supported XDG desktop portal backend and libdbus or Zenity, depending on the desktop environment. Windows uses the native file dialog.
 
-For v0.7.0 upgrades, stop the older Core first and make a verified SQLite snapshot before launching the new executable. If the previous Core is still listening on port 3210, the desktop will connect to that instance and show its older version. The optional tools, Device Agent, terminal and MCP configuration is documented in [tools-development.md](tools-development.md).
+For v0.8.0 upgrades, stop the older Core first and make a verified SQLite snapshot before launching the new executable. If the previous Core is still listening on port 3210, the desktop will connect to that instance and show its older version. The optional tools, Device Agent, terminal and MCP configuration is documented in [tools-development.md](tools-development.md).
 
 ## Packaging workflow
 
 The repository CI builds optimized native Core, worker and desktop executables on Windows/MSVC and Linux x86_64. A manual workflow dispatch additionally generates platform archives and SHA-256 files through `scripts/package-release.ps1` and uploads them as workflow artifacts after the mandatory checks. Download those artifacts for acceptance before attaching the verified archive and checksum to an approved GitHub release. Public binary redistribution remains subject to project licensing and third-party notice review (ADR-021). The GNU platform option is for local packaging tests only. No release is published automatically.
 
 Projects, reviewed coding tasks and text attachments are described in [project development](project-development.md). When launching the portable package, use its own "launch-xanode.cmd" after closing the previous Core and desktop.
+
+Optional voice calls are disabled until configured. Install the pinned speech dependencies and authorized local model files in an isolated Python environment outside synchronized storage, then enable `[voice]` and set `[voice.worker]` paths in the existing Core configuration. See [local voice development](voice-development.md). The package includes the optional worker and requirements; it does not redistribute speech libraries, model/voice weights or personal config. Use Voice settings to select/preview a voice, then Start call and explicitly grant microphone access. Leave Save voice transcript off for ephemeral calls. Use Hang up or Interrupt voice to stop audio. Text chat remains usable when speech assets or devices are unavailable.

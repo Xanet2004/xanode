@@ -86,6 +86,8 @@ jobs:
           pnpm lint
           pnpm test
           pnpm build
+      - name: Optional voice worker syntax
+        run: python -m py_compile scripts/voice-worker.py scripts/voice-smoke.py
       - name: Rust checks and native build
         run: |
           cargo fmt --all -- --check

@@ -1,0 +1,45 @@
+{
+  "hardware": {
+    "os": "Windows 11 Pro build 26300",
+    "cpu": "Intel Core 7 240H",
+    "logical_processors": 16,
+    "ram_gib": 15.6,
+    "speech_threads": 2
+  },
+  "method": "Synthetic PCM, optimized Windows GNU Core, software playback acknowledgements; timings from input submission",
+  "core_mock": {
+    "final_stt_seconds": [1.528, 0.414, 0.380, 0.390, 0.392, 0.394, 0.398, 0.388, 0.392, 0.394],
+    "first_audio_seconds": [5.634, 2.432, 2.304, 2.316, 2.308, 2.323, 2.315, 2.290, 2.336, 2.362],
+    "completion_or_interrupt_seconds": [5.635, 2.433, 2.305, 2.316, 2.308, 2.324, 2.316, 2.290, 2.336, 2.366],
+    "warm_first_audio_p50_seconds": 2.316,
+    "warm_first_audio_p95_seconds": 2.432,
+    "interrupt_acknowledgement_seconds": 0.004576,
+    "completed_turns": 9,
+    "interrupted_turns": 1
+  },
+  "core_ollama_qwen3_4b": {
+    "automatic_vad": true,
+    "transcript_retention": false,
+    "final_stt_seconds": 1.424,
+    "first_audio_seconds": 18.995,
+    "completion_seconds": 22.883
+  },
+  "backend_speech": {
+    "voices": ["af_heart", "ef_dora", "am_adam", "em_alex"],
+    "tts_seconds": [10.807, 5.052, 5.331, 5.357, 5.061, 5.096, 5.350, 3.248, 1.499, 1.438],
+    "stt_seconds": [1.921, 1.225, 1.132, 1.159, 1.136, 1.279, 1.165, 0.481, 0.404, 0.393],
+    "turn_seconds": [13.299, 6.307, 6.482, 6.538, 6.222, 6.400, 6.533, 3.737, 1.911, 1.840],
+    "warm_p50_seconds": 6.307,
+    "warm_p95_seconds": 6.538,
+    "recognition_and_silence_tests": "passed"
+  },
+  "resource_sample_two_separate_turns": {
+    "rss_mib": [391.83, 397.39],
+    "peak_rss_mib": [507.69, 513.59],
+    "private_mib": [1612.87, 1617.98],
+    "cpu_single_core_percent": [141.27, 210.85],
+    "measurement": "Actual Python interpreter, excluding virtual-environment launcher; does not include Core, Ollama or client"
+  },
+  "physical_audio_verified": false,
+  "aspirational_latency_target_met": false
+}

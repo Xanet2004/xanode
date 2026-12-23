@@ -11,6 +11,7 @@ pub struct VoiceConfig {
     pub enabled: bool,
     pub max_turn_seconds: usize,
     pub silence_ms: usize,
+    pub partial_interval_seconds: usize,
     pub max_reply_tokens: usize,
     pub max_reply_seconds: u64,
     pub worker: Option<VoiceWorkerConfig>,
@@ -23,6 +24,7 @@ impl Default for VoiceConfig {
             enabled: false,
             max_turn_seconds: 30,
             silence_ms: 700,
+            partial_interval_seconds: 5,
             max_reply_tokens: 256,
             max_reply_seconds: 120,
             worker: None,
@@ -35,6 +37,7 @@ impl VoiceConfig {
     pub fn validate(&self) -> bool {
         (2..=60).contains(&self.max_turn_seconds)
             && (300..=3000).contains(&self.silence_ms)
+            && (2..=10).contains(&self.partial_interval_seconds)
             && (32..=2048).contains(&self.max_reply_tokens)
             && (10..=300).contains(&self.max_reply_seconds)
             && self.worker.as_ref().is_none_or(VoiceWorkerConfig::validate)

@@ -228,7 +228,7 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
                             &mut output,
                             &language,
                             automatic,
-                            config.silence_ms,
+                            &config,
                             &shutdown,
                         )
                         .await?
@@ -602,7 +602,7 @@ impl Listening {
         socket: &mut S,
         language: &str,
         automatic: bool,
-        threshold: usize,
+        config: &VoiceConfig,
         cancel: &CancellationToken,
     ) -> Result<bool, &'static str> {
         let size = self.audio.len();
@@ -620,11 +620,13 @@ impl Listening {
                 self.reset();
                 return Ok(false);
             }
-            if automatic && self.heard_speech && self.silence_ms >= threshold {
+            if automatic && self.heard_speech && self.silence_ms >= config.silence_ms {
                 return Ok(true);
             }
         }
-        if self.heard_speech && size - self.partial_at >= SAMPLE_RATE * 2 * 3 {
+        if self.heard_speech
+            && size - self.partial_at >= SAMPLE_RATE * 2 * config.partial_interval_seconds
+        {
             self.partial_at = size;
             let start = size.saturating_sub(SAMPLE_RATE * 2 * 8);
             let text = worker

@@ -106,6 +106,7 @@ max_output_tokens = 256
 enabled = false
 max_turn_seconds = 30
 silence_ms = 700
+partial_interval_seconds = 5
 max_reply_tokens = 256
 max_reply_seconds = 120
 # Configure only installed local speech assets; the Core never downloads them.

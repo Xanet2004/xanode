@@ -167,17 +167,38 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
         socket: &mut Socket,
         fixture: &[u8],
         interrupt: bool,
+        automatic: bool,
     ) -> (String, String, f64) {
         let started = Instant::now();
-        utterance(socket, fixture).await;
+        if automatic {
+            for frame in fixture.chunks(3200) {
+                socket
+                    .send(Message::Binary(frame.to_vec().into()))
+                    .await
+                    .unwrap();
+            }
+            // Supply a synthetic trailing pause; the Core must end the turn itself.
+            for _ in 0..20 {
+                socket
+                    .send(Message::Binary(vec![0; 3200].into()))
+                    .await
+                    .unwrap();
+            }
+        } else {
+            utterance(socket, fixture).await;
+        }
         let mut transcript = String::new();
         let mut response = String::new();
         let mut first_audio = None;
+        let mut final_transcript_at = None;
+        let mut interruption_at = None;
+        let mut interruption_seconds = None;
         loop {
             let event = receive(socket).await;
             match event["type"].as_str().unwrap() {
                 "transcript" if event["final"] == true => {
-                    transcript = event["text"].as_str().unwrap().to_owned()
+                    transcript = event["text"].as_str().unwrap().to_owned();
+                    final_transcript_at = Some(started.elapsed().as_secs_f64());
                 }
                 "audio" => {
                     assert_eq!(event["sample_rate"], 24_000);
@@ -190,6 +211,7 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
                     );
                     first_audio.get_or_insert(started.elapsed().as_secs_f64());
                     if interrupt {
+                        interruption_at.get_or_insert(Instant::now());
                         command(socket, json!({"type":"interrupt"})).await;
                     } else {
                         response.push_str(event["text"].as_str().unwrap());
@@ -202,6 +224,7 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
                 }
                 "interrupted" => {
                     assert!(interrupt);
+                    interruption_seconds = interruption_at.map(|time| time.elapsed().as_secs_f64());
                     command(
                         socket,
                         json!({"type":"played","turn":event["turn"],"sequence":1}),
@@ -218,6 +241,13 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
             "Unexpected synthetic transcript: {transcript}"
         );
         assert!(first_audio.is_some());
+        println!(
+            "Voice timing: final STT {:.3}s; first audio {:.3}s; completion {:.3}s; interrupt acknowledgement {:?}",
+            final_transcript_at.expect("Final transcript before audio"),
+            first_audio.unwrap(),
+            started.elapsed().as_secs_f64(),
+            interruption_seconds
+        );
         loop {
             let event = receive(socket).await;
             if event["type"] == "status" && event["status"] == "listening" {
@@ -261,7 +291,7 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
     );
     for index in 0..turns {
         let interrupt = index + 1 == turns;
-        let (_, response, latency) = run_turn(&mut socket, &fixture, interrupt).await;
+        let (_, response, latency) = run_turn(&mut socket, &fixture, interrupt, false).await;
         println!(
             "Synthetic Core voice turn {} first audio {:.3}s interrupted={interrupt}",
             index + 1,
@@ -286,9 +316,9 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
     } else {
         "mock"
     };
-    command(&mut socket,json!({"type":"start","workspace":"personal","conversation":private.id,"profile":profile,"microphone":true,"retain_transcript":false,"voice":"english-female","language":"en","automatic":false})).await;
+    command(&mut socket,json!({"type":"start","workspace":"personal","conversation":private.id,"profile":profile,"microphone":true,"retain_transcript":false,"voice":"english-female","language":"en","automatic":true})).await;
     assert_eq!(receive(&mut socket).await["type"], "ready");
-    let (_, response, latency) = run_turn(&mut socket, &fixture, false).await;
+    let (_, response, latency) = run_turn(&mut socket, &fixture, false, true).await;
     assert!(!response.trim().is_empty());
     println!("Ephemeral voice reply via {profile}, first audio {latency:.3}s");
     command(&mut socket, json!({"type":"hangup"})).await;

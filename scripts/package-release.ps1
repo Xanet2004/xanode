@@ -22,13 +22,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $launcher) -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repo 'docs/installation.md') -Destination (Join-Path $stage 'INSTALL.md')
     Copy-Item -LiteralPath (Join-Path $repo 'config.example.toml') -Destination $stage
-    foreach ($document in @('remote-development.md','memory-development.md','synology-storage.md','vision-development.md','tools-development.md','project-development.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
+    foreach ($document in @('remote-development.md','memory-development.md','synology-storage.md','vision-development.md','tools-development.md','project-development.md','voice-development.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
     $deployment = Join-Path $stage 'synology'
     New-Item -ItemType Directory -Path $deployment | Out-Null
     foreach ($file in @('compose.yaml','.env.example','start.sh','init.sh','001-schema.sql','backup.sh','restore.sh','validate.ps1','validate.sh')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'deploy/synology') $file) -Destination $deployment }
     $optionalScripts = Join-Path $stage 'scripts'
     New-Item -ItemType Directory -Path $optionalScripts | Out-Null
-    foreach ($file in @('e5-embed.py','requirements-memory.txt','register-core-task.ps1','xanode-core.service.example','vision-smoke.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $optionalScripts }
+    foreach ($file in @('e5-embed.py','requirements-memory.txt','register-core-task.ps1','xanode-core.service.example','vision-smoke.ps1','voice-worker.py','requirements-voice.txt','voice-smoke.py')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $optionalScripts }
     $web = Join-Path $repo 'apps/web/dist'
     if (-not (Test-Path -LiteralPath (Join-Path $web 'index.html'))) { throw 'Production web build is missing.' }
     Copy-Item -LiteralPath $web -Destination (Join-Path $stage 'web') -Recurse
