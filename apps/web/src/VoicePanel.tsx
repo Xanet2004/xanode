@@ -45,9 +45,10 @@ export default function VoicePanel({connection,conversation,profile,enabled}:{co
       };
       socket.onopen=()=>socket?.send(JSON.stringify({type:'start',workspace:connection.workspace||'personal',conversation,profile,microphone:true,retain_transcript:retain,voice:''}));
       socket.onmessage=event=>{
-        const message=JSON.parse(String(event.data)) as {type:string;code?:string;samples?:number};
+        const message=JSON.parse(String(event.data)) as {type:string;code?:string;samples?:number;text?:string};
         if(message.type==='ready'){call.ready=true;setStatus('Listening');}
         else if(message.type==='captured')setStatus(`Captured ${message.samples||0} samples`);
+        else if(message.type==='transcript')setStatus(message.text||'No speech detected.');
         else if(message.type==='interrupted')setStatus('Interrupted');
         else if(message.type==='error')setStatus(`Voice error: ${message.code||'unavailable'}`);
       };

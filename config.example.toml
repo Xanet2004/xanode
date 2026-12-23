@@ -107,3 +107,11 @@ enabled = false
 max_turn_seconds = 30
 silence_ms = 700
 max_reply_tokens = 256
+# Configure only installed local speech assets; the Core never downloads them.
+# [voice.worker]
+# python = "C:/local/voice-venv/Scripts/python.exe"
+# script = "C:/local/xanode/scripts/voice-worker.py"
+# stt_model = "C:/local/voice-models/whisper-tiny"
+# tts_model = "C:/local/voice-models/kokoro-v1.0.int8.onnx"
+# tts_voices = "C:/local/voice-models/voices-v1.0.bin"
+# threads = 2

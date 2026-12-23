@@ -11,6 +11,7 @@ mod memory_api;
 mod project_api;
 pub mod remote;
 mod settings_api;
+mod speech_worker;
 pub mod terminal;
 mod voice_api;
 pub mod worker;

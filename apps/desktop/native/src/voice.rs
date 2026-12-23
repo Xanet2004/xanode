@@ -245,6 +245,11 @@ fn run(
                     serde_json::from_str(&text).map_err(|_| "Invalid voice response.")?;
                 report(match value["type"].as_str() {
                     Some("captured") => format!("Captured {} samples", value["samples"]),
+                    Some("transcript") => value["text"]
+                        .as_str()
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or("No speech detected.")
+                        .to_owned(),
                     Some("interrupted") => "Interrupted".into(),
                     Some("error") => return Err(format!("Voice error: {}", value["code"])),
                     _ => "Listening".into(),

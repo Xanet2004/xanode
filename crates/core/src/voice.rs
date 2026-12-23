@@ -1,5 +1,6 @@
 //! Bounded local voice session settings and the wire audio format.
 use serde::Deserialize;
+use std::path::PathBuf;
 
 pub const SAMPLE_RATE: usize = 16_000;
 pub const MAX_FRAME_BYTES: usize = 6_400;
@@ -11,6 +12,7 @@ pub struct VoiceConfig {
     pub max_turn_seconds: usize,
     pub silence_ms: usize,
     pub max_reply_tokens: usize,
+    pub worker: Option<VoiceWorkerConfig>,
 }
 
 impl Default for VoiceConfig {
@@ -20,6 +22,7 @@ impl Default for VoiceConfig {
             max_turn_seconds: 30,
             silence_ms: 700,
             max_reply_tokens: 256,
+            worker: None,
         }
     }
 }
@@ -29,9 +32,42 @@ impl VoiceConfig {
         (2..=60).contains(&self.max_turn_seconds)
             && (300..=3000).contains(&self.silence_ms)
             && (32..=2048).contains(&self.max_reply_tokens)
+            && self.worker.as_ref().is_none_or(VoiceWorkerConfig::validate)
     }
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceWorkerConfig {
+    pub python: PathBuf,
+    pub script: PathBuf,
+    pub stt_model: PathBuf,
+    pub tts_model: Option<PathBuf>,
+    pub tts_voices: Option<PathBuf>,
+    pub threads: usize,
+}
+
+impl VoiceWorkerConfig {
+    pub fn validate(&self) -> bool {
+        self.python.is_absolute()
+            && self.script.is_absolute()
+            && [&self.stt_model]
+                .into_iter()
+                .chain(self.tts_model.iter())
+                .chain(self.tts_voices.iter())
+                .all(|path| {
+                    path.is_absolute()
+                        && !path.to_string_lossy().starts_with("\\\\")
+                        && !path.components().any(|part| {
+                            part.as_os_str()
+                                .to_string_lossy()
+                                .eq_ignore_ascii_case("SynologyDrive")
+                        })
+                })
+            && (1..=8).contains(&self.threads)
+            && self.tts_model.is_some() == self.tts_voices.is_some()
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub enum FrameError {
     Invalid,
@@ -60,6 +96,10 @@ impl TurnAudio {
         }
         self.bytes.extend_from_slice(frame);
         Ok(())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
     }
 
     pub fn take(&mut self) -> Vec<u8> {

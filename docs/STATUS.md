@@ -21,9 +21,12 @@ Last reviewed: 2026-12-23 · Phase v0.8.0 (voice), local development.
 The owner approved ADR-030–032 and requirements F-35–41. The roadmap retains its version order, adds shared durable agent plans at F10-09, checkpointed execution at F11-07, proactive shared workflows at F12-07 and long-running acceptance at F14-08. Narrative, media, notifications and accessible UI extensions remain in their designated phases. The existing storage and Core authorization decisions remain binding. SillyTavern, Character Card V2 and RisuAI were reviewed as design/interoperability references without copying source or schemas.
 
 Created seven future milestones and 48 issues (#64–111) in GitHub, with no duplicates. No implementation past v0.8.0 is authorized. Current local voice tickets are [#64–69](https://github.com/Xanet2004/xanode/milestone/9). Existing v0.8.0 acceptance and physical limitations remain in the roadmap.
+
 | Ticket | Issue | Local status |
 |---|---|---|
 | F08-01 | [#64](https://github.com/Xanet2004/xanode/issues/64) | Bounded local PCM WebSocket fallback, scoped single-call lease and explicit microphone permission, CPAL native capture and browser AudioWorklet. Two focused Rust unit tests, real loopback WebSocket scope/consent test, strict release Clippy, TypeScript, lint and web build passed on Windows GNU. Physical microphone, Linux audio and WebRTC/Opus remain unverified. |
+| F08-02 | [#65](https://github.com/Xanet2004/xanode/issues/65) | Optional local Faster Whisper Tiny CPU INT8 and Silero VAD worker, bounded JSON/PCM, partial windows, automatic trailing-silence boundaries and explicit End speech. Actual synthesized English/Spanish phrases were recognized with expected keywords, silence and low noise produced no transcript; no device recording or raw audio file. Strict Clippy and real WebSocket regression passed. Smart Turn and physical audio remain unverified. |
+
 ## v0.7.0 — project and coding mode (published)
 
 | Ticket | Issue | Status |
