@@ -673,4 +673,93 @@ mod tests {
         assert_eq!(history[0].text, "Synthetic transcript");
         assert!(history.iter().all(|message| message.attachments.is_empty()));
     }
+
+    #[test]
+    fn retained_voice_transcript_reopens_and_archives_only_scoped_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice.sqlite");
+        let store = Store::open(&path).unwrap();
+        let project = store
+            .create_workspace("project", "Voice privacy fixture")
+            .unwrap();
+        let scoped = store.for_workspace(&project.id).unwrap();
+        let conversation = scoped.create_conversation("Scoped voice", "mock").unwrap();
+        {
+            let mut record =
+                RetainedTurn::begin(&scoped, &conversation.id, "mock", "Synthetic spoken input")
+                    .unwrap();
+            record.heard = "Synthetic acknowledged reply".into();
+            record.finish("committed", None).unwrap();
+        }
+        drop(scoped);
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert!(store.messages(&conversation.id, i64::MAX, 10).is_err());
+        let scoped = store.for_workspace(&project.id).unwrap();
+        let history = scoped.messages(&conversation.id, i64::MAX, 10).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].text, "Synthetic spoken input");
+        assert_eq!(history[1].text, "Synthetic acknowledged reply");
+        assert!(history.iter().all(|message| message.attachments.is_empty()));
+        let mut archived = 0;
+        while let Some(transfer) = store.stage_archive().unwrap() {
+            if transfer.key.kind == "message" {
+                assert_eq!(transfer.key.workspace_id, project.id);
+                let value: Value = serde_json::from_str(&transfer.payload).unwrap();
+                assert!(matches!(
+                    value["text"].as_str(),
+                    Some("Synthetic spoken input" | "Synthetic acknowledged reply")
+                ));
+                assert!(value.get("audio").is_none());
+                assert!(value.get("attachments").is_none());
+                archived += 1;
+            }
+            // Acknowledge only this isolated synthetic outbox fixture to inspect each payload.
+            store.acknowledge_archive(&transfer).unwrap();
+        }
+        assert_eq!(archived, 2);
+        assert!(std::fs::read_dir(dir.path()).unwrap().all(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("voice.sqlite")
+        }));
+    }
+
+    #[tokio::test]
+    async fn private_tls_router_does_not_expose_local_voice() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+        let store = Store::memory().unwrap();
+        let chat = Chat::new(store.clone(), vec![xanode_core::provider::Profile::mock()]).unwrap();
+        chat.configure_voice(VoiceConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let auth = crate::auth::Auth::new(store, None).unwrap();
+        let config = xanode_core::config::RemoteConfig {
+            bind: "127.0.0.1:4321".parse().unwrap(),
+            origin: "https://localhost:4321".into(),
+            cert_file: Default::default(),
+            key_file: Default::default(),
+            web_root: None,
+        };
+        let router = crate::remote::router(chat, auth, &config);
+        for path in ["/v1/voice", "/v1/voice/call", "/v1/voice/preview"] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("host", "localhost:4321")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+    }
 }

@@ -29,7 +29,7 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
   await writeFile(config, `bind = "127.0.0.1:${port}"\n`);
   await page.addInitScript(value => localStorage.setItem('xanode.server', value), origin);
   await page.goto('/');
-  await expect(page.getByRole('status')).toContainText('Offline', { timeout: 8000 });
+  await expect(page.locator('.connection').getByRole('status')).toContainText('Offline', { timeout: 8000 });
   const start = () => spawn(binary, [], {
     env: { ...process.env, XANODE_CONFIG: config, XANODE_DATA_DIR: data },
     stdio: 'ignore',
@@ -50,10 +50,14 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await once(server, 'spawn');
     await ready();
     await page.getByRole('button', { name: 'Refresh status' }).click();
-    await expect(page.getByRole('status')).toContainText('Online');
+    await expect(page.locator('.connection').getByRole('status')).toContainText('Online');
     await expect(page.getByText(fixture.version, { exact: true })).toBeVisible();
     await page.getByRole('textbox', { name: 'Conversation title' }).fill('First synthetic conversation');
     await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    const voicePanel=page.getByRole('region',{name:'Voice call'});
+    await expect(voicePanel.getByRole('checkbox',{name:'Save voice transcript'})).not.toBeChecked();
+    await voicePanel.getByRole('button',{name:'Start call'}).click();
+    await expect(voicePanel.getByText('Local voice is not configured on this Core.')).toBeVisible();
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('First synthetic message');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByText('This is a deterministic local mock response.', { exact: true })).toBeVisible();
@@ -68,18 +72,25 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await expect(page.getByText('Profile saved.')).toBeVisible();
     await page.getByRole('button', { name: 'Pin', exact: true }).click();
     await expect(page.getByText('active · revision 2 · pinned')).toBeVisible();
+    await page.route('**/v1/voice', route=>route.fulfill({json:{enabled:true,speech_configured:true,tts_configured:true,voices:[{id:'english-female',label:'English fixture',language:'en-us'}]},headers:{'Access-Control-Allow-Origin':'*'}}));
+    await page.evaluate(()=>Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:()=>Promise.reject(new DOMException('Synthetic permission denial','NotAllowedError'))}));
     await page.getByRole('textbox', { name: 'Conversation title' }).fill('Second synthetic conversation');
     await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await expect(voicePanel.getByRole('option',{name:'English fixture'})).toHaveCount(1);
+    await voicePanel.getByRole('button',{name:'Start call'}).click();
+    await expect(voicePanel.getByText('Microphone permission denied.')).toBeVisible();
+    await page.unroute('**/v1/voice');
+    await page.evaluate(()=>Reflect.deleteProperty(navigator.mediaDevices,'getUserMedia'));
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Second synthetic message');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByText('This is a deterministic local mock response.', { exact: true })).toBeVisible();
     await stopServer(server);
-    await expect(page.getByRole('status')).toContainText('Offline', { timeout: 9000 });
+    await expect(page.locator('.connection').getByRole('status')).toContainText('Offline', { timeout: 9000 });
     server = start();
     await once(server, 'spawn');
     await ready();
     await page.getByRole('button', { name: 'Refresh status' }).click();
-    await expect(page.getByRole('status')).toContainText('Online');
+    await expect(page.locator('.connection').getByRole('status')).toContainText('Online');
     await page.getByRole('button', { name: 'First synthetic conversation', exact: true }).click();
     await expect(page.getByText('First synthetic message', { exact: true })).toBeVisible();
     await expect(page.getByText('This is a deterministic local mock response.', { exact: true })).toBeVisible();
@@ -224,7 +235,7 @@ test('real Core presents a one-use tool approval and renders the actual provider
     await page.addInitScript(value=>localStorage.setItem('xanode.server',value),origin);
     await page.goto('/');
     await expect.poll(async()=>{try{return (await fetch(healthEndpoint)).ok;}catch{return false;}},{timeout:10000}).toBe(true);
-    await page.getByRole('button',{name:'Refresh status'}).click();await expect(page.getByRole('status')).toContainText('Online');
+    await page.getByRole('button',{name:'Refresh status'}).click();await expect(page.locator('.connection').getByRole('status')).toContainText('Online');
     await page.getByRole('textbox',{name:'Conversation title'}).fill('Tool approval fixture');
     await page.getByRole('button',{name:'New conversation',exact:true}).click();
     await page.getByRole('textbox',{name:'Message',exact:true}).fill('Store a synthetic fact');

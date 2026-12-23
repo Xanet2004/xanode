@@ -125,6 +125,9 @@ try {
     $null = Wait-Element ((Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package.json') -Raw | ConvertFrom-Json).version)
     Set-Message 'Synthetic native conversation' 'Title'
     Invoke-Button 'New conversation'
+    Invoke-Button 'Start call'
+    $null = Wait-Element 'Voice is disabled or unavailable on this Core.'
+    Invoke-Button 'Close call'
     Set-Message 'Synthetic native chat message'
     Invoke-Button 'Send'
     $null = Wait-Element 'This is a deterministic local mock response.'
@@ -225,7 +228,7 @@ try {
     if ($messages.messages.Count -ne 4 -or $messages.messages[1].status -ne 'committed' -or $messages.messages[2].attachments.Count -ne 1 -or $messages.messages[3].error -ne 'vision_unavailable') { throw 'Native chat and image history were not restored.' }
     $memory = Invoke-RestMethod "$origin/v1/memory"
     if ($memory.items.Count -ne 1 -or $memory.items[0].text -ne 'Synthetic native memory') { throw 'Native memory was not restored.' }
-    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, project navigation, memory, image preview/removal and unsupported model error, restart persistence, offline/reconnect, Core independence.'
+    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, disabled voice fallback, project navigation, memory, image preview/removal and unsupported model error, restart persistence, offline/reconnect, Core independence.'
 } finally {
     foreach ($process in @($desktop, $server)) {
         if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }

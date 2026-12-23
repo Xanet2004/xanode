@@ -197,4 +197,14 @@ mod tests {
         assert_eq!(bytes[MAX_FRAME_BYTES * 4], 4);
         assert!(audio.is_empty());
     }
+    #[test]
+    fn voice_defaults_disabled_and_rejects_ambiguous_profiles() {
+        let mut config = VoiceConfig::default();
+        assert!(!config.enabled && config.worker.is_none() && config.validate());
+        config.voices.push(config.voices[0].clone());
+        assert!(!config.validate());
+        config.voices.pop();
+        config.max_reply_seconds = 0;
+        assert!(!config.validate());
+    }
 }
