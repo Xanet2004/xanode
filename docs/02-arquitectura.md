@@ -55,6 +55,13 @@ flowchart TD
 - Observabilidad: métricas agregadas y logs estructurados redactados; trazas por request/job; nunca prompts por defecto.
 - Module registry: módulos compilados/integraciones explícitas en v1; cargar plugins arbitrarios es posterior y requeriría sandbox/signatura.
 
+### Planned shared state and execution (ADR-030 to ADR-032)
+
+- Extend the existing project tasks and job ledger into a scoped task/plan service with stable IDs, parent/dependency links, revisioned state, checkpoints and an ordered factual event stream. Application modules use the same service; workers propose changes and return evidence through the broker. The Core checks authorization, limits, dependency completion, cancellation and restart reconciliation.
+- Context reconstruction selects authorized source versions, recent messages, task checkpoints and relevant evidence within the effective provider budget. Compact derivative output while retaining original records and verified receipts. Preserve progress and blockers across provider switches; Git checkpoints require explicit policy authorization.
+- A voice session uses a client-owned microphone and audio playback, Core-owned authentication/session/cancellation and replaceable local STT/VAD/TTS workers. Voice profile IDs can later be referenced by narrative characters. Audio is ephemeral unless an explicit transcript retention option is selected.
+- Narrative modules use scoped event history and validated per-character knowledge projections; the story director proposes events and the Core records approved canonical changes. The media scheduler uses the same durable job/attempt infrastructure and scoped asset references, with manual/on-demand generation first and resource coordination across providers.
+- The assistant scheduler consumes permitted connector events and confirmed tasks, with bounded retries, dedupe and outbox delivery; it shares execution and progress contracts with coding and narrative. Client views display actual status, source evidence and authorized actions, with no GUI-specific authority.
 ## Topologías
 
 | Topología | Core | Inferencia | Cliente | Persistencia |

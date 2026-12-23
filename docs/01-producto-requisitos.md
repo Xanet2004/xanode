@@ -69,6 +69,19 @@ Prioridad M = imprescindible en su fase; S = debería; O = opcional. La versión
 | F-33 | M | Usuario puede desactivar voz, micrófono, ambient, iniciativa, búsqueda, herramientas, automatizaciones y generación por workspace | incremental |
 | F-34 | M | Exportación, corrección y borrado coherente de datos propios, incluido índice y copias conforme a retención | 0.4–1.0 |
 
+### Approved product extensions
+
+| ID | Priority | Requirement | Phase |
+|---|---|---|---|
+| F-35 | M | Shared Core-owned persistent plans and hierarchical tasks for substantial multi-step work; dependencies, replanning, actual progress, blockers, verified completion and one task/event API across agents. No mandatory planning for trivial chat/search. | 0.10–0.12 |
+| F-36 | M | Checkpointed agent execution with bounded context reconstruction, selective evidence, tool-result compaction, pause/resume/cancel, restart reconciliation, limits and loop/stall detection. Preserve original sources and transcripts; support narrow local context profiles and measured failure reporting. | 0.11–1.0 |
+| F-37 | S | Opt-in media workflows for portraits, consistent references, historical scene images, albums, backgrounds, expressions, outfits and other approved assets. Inline scoped media with provenance and reusable parameters; non-blocking generation and configurable cache. | 0.10–0.11 |
+| F-38 | M | Persistent isolated narrative universes, conversation-level and story-level memory, extensible character profiles, scene/chronological state, actor-specific beliefs and disclosure, editable relationships and evidence-linked reversible changes. | 0.11 |
+| F-39 | S | Narrative routines, optional director, branching/save points/retcons, export, albums, diaries, optional suggested responses and model switching without loss of state. Optional distributed multi-model orchestration follows the single-Core implementation. | 0.11; later extension |
+| F-40 | M | Permission-based proactive assistant with provenance-bearing tasks, deadline/agenda/conflict review, verified travel estimates when available, actionable notification decisions, quiet hours, deduplication and offline synchronized reminders. | 0.12–0.13 |
+| F-41 | M | Consolidated design/accessibility refinement, scoped permission controls, settings, fixed composer, real activity and task progress, contextual project/story panels, keyboard, screen reader, multilingual and responsive behavior. | 1.0 |
+
+F-14/15 also require reusable voice profiles for future characters, explicit microphone consent and optional transcripts. F-16/17 remain conditional, configurable and off by default. These extensions preserve the existing requirements, phase sequence and acceptance gates.
 ## Requisitos no funcionales y métricas
 
 Los objetivos numéricos son **presupuestos iniciales de diseño**, no benchmarks medidos; medir y ajustar mediante ADR. Separar tiempos de red, cola, prefill, generación, STT/TTS y carga de modelo. No cambiar una meta para ocultar una regresión.

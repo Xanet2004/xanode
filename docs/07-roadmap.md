@@ -144,6 +144,19 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 
 **Salida:** una tarea de código realista sobre fixture, diff revisado, test ejecutado y resultado verdadero, proyecto recuperable tras reinicio y no acceso a otro repo. No publicar/push automático.
 
+### Future milestone issue planning
+
+| Version | Milestone | Tickets |
+|---|---|---|
+| v0.8.0 | [9](https://github.com/Xanet2004/xanode/milestone/9) | F08-01–06 (#64–69) |
+| v0.9.0 | [10](https://github.com/Xanet2004/xanode/milestone/10) | F09-01–05 (#70–74) |
+| v0.10.0 | [11](https://github.com/Xanet2004/xanode/milestone/11) | F10-01–09 (#75–83) |
+| v0.11.0 | [12](https://github.com/Xanet2004/xanode/milestone/12) | F11-01–07 (#84–90) |
+| v0.12.0 | [13](https://github.com/Xanet2004/xanode/milestone/13) | F12-01–07 (#91–97) |
+| v0.13.0 | [14](https://github.com/Xanet2004/xanode/milestone/14) | F13-01–06 (#98–103) |
+| v1.0.0 | [15](https://github.com/Xanet2004/xanode/milestone/15) | F14-01–08 (#104–111) |
+
+Planning these issues does not authorize implementation or publication ahead of their existing phase gates.
 ## v0.8.0 · Llamada y voces
 
 **Resultado:** conversación hablada streaming con interrupción y voces elegibles sin API de pago obligatoria.
@@ -155,6 +168,8 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F08-04] Barge-in: stop reproductor, cancelar upstream, drop old frames, reconciliar historial, eco. UI mute/hangup y estado listening/thinking/speaking.
 - [F08-05] Integrar scopes y persistencia de transcripción opt-config, ausencia de audio bruto por defecto; desconexión y cierre sesión liberan mic.
 - [F08-06] Benchmark caliente/frío en hardware (primer audio, turn end, p50/p95, CPU, RSS, interrupción), test 10+ turnos y pausas, registrar fallos y alternativas.
+
+Voice profile IDs are reusable in future stories. Keep the existing local voice acceptance, privacy, optional transcript and explicit microphone gates.
 
 **Salida:** llamada breve real con voz local, interrupción funcional, permiso denegado manejado, sin grabaciones residuales, métrica publicada. Objetivo 0.5–2 s aspiracional; si no se alcanza, registrar bottleneck/perfil y decisión antes de declarar calidad. No ambient automático aún.
 
@@ -168,6 +183,8 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F09-03] Policy iniciativa por workspace: off, context-only, proactive; cooldown, budget, quiet/mute y prioridad a habla; test tormenta de clicks.
 - [F09-04] UI ajustes y diagnóstico agregados sin audio bruto; evaluar clips grabados con consentimiento, falsa detección y latencia coexistiendo con STT.
 - [F09-05] Confirmar comportamiento sin modelo disponible, cancel y sin acceso privado cruzado.
+
+Shared voice profiles and environmental events remain workspace-configurable; initiative is opt-in and bounded.
 
 **Salida:** reconocer clases seleccionadas con incertidumbre y pruebas, contexto relevante llega al turno, no comentarios repetidos en ráfaga, desactivado se detiene. No afirmar emociones/identidad por sonido.
 
@@ -183,7 +200,8 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F10-05] Borrador de workflow nuevo con nodos permitidos, validación y prueba pequeña, no instalar/download automático.
 - [F10-06] Test con conversación → generar → recuperar chat, error OOM/timeouts, GPU ocupada, cancel, caída worker, duplicado y NAS inconexo. Validar RTX 5050 y opcional GTX 1660; vídeo únicamente si workflow cabe, no descargar modelos nuevos sin autorización.
 - [F10-07] UI cola/nodos/VRAM, selección worker, progreso, pausa/cancel, prioridad llamada y configuración de fallback.
-- [F10-08] Render generated images directly in the originating conversation with provenance and scoped attachment access.
+- [F10-08] Render generated images directly in the originating conversation with provenance and scoped attachment access. Include approved reusable workflows for portraits/references, historical scene illustrations, albums, backgrounds, expressions, outfits and optional image/video assets; on-demand first and non-blocking background generation/cache only when enabled.
+- [F10-09] Build the shared Core task/plan and event contract on durable job attempts and project tasks: hierarchical dependencies, revisioned replanning, factual progress/errors, verified completion and limits. Defer checkpointed agent context to F11-07; trivial requests bypass planning.
 
 **Salida:** una imagen local con workflow existente aprobado, progreso y resultado archivado, sin co-residencia peligrosa, regreso a conversación, recuperación fallo. Vídeo muestra compatibilidad/limitación y no promete generación si hardware insuficiente.
 
@@ -198,8 +216,9 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 - [F11-04] Voz por personaje/perfil, adjuntar imagen, render escena opcional (programación y presupuesto), archivo privado y prioridad de llamada.
 - [F11-05] UI acceso discreto/PIN, no modo en historial general, desactivar voz/ambient/iniciativa/media, salida rápida a pantalla normal sin prometer ocultación perfecta.
 - [F11-06] Test historia continúa tras restart y retcon, personaje B desconoce secreto A, ningún índice/push/búsqueda fuera filtra actividad, prohibición conectores externos por default.
+- [F11-07] Implement shared agent checkpoints, pause/resume/cancel, restart recovery, loop/stall detection and bounded context reconstruction from original scoped evidence. Reuse plans and job receipts; review pinned Hermes/OpenCode before implementation. Apply to narrative and extend coding workflows without separate runtimes.
 
-ADR-025 acceptance for F11-02/03/06 additionally covers multiple conversations per story/universe, character-specific knowledge and relationships, branching/duplication with immutable original history, chronological events, neutral export and verified archive/caching through the existing storage module. No cross-scope roleplay access is enabled by default.
+ADR-025 and ADR-031 acceptance for F11-02/03/06 additionally covers multiple conversations per story/universe, story and conversation-specific memory, original history, lorebooks/pinned memories, context budget visibility, editable structured profile fields and templates, per-character knowledge/beliefs/rumors/secrets, player/protagonist separation, disclosure modes, active-character retrieval, scene/location cards, in-world clock/date and elapsed time, routines/consequences, reversible source-linked events and temporary state, an interactive labeled directional relationship graph, optional narrative director, branching/save points/retcons and model switching with immutable lineage. Optional export, diaries, illustrations, backgrounds, albums and suggested replies reuse existing scoped storage and media; distributed multi-model orchestration is a later extension. No cross-scope roleplay access is enabled by default.
 
 **Salida:** historia persistente coherente, prueba aislamiento/lock/backup, toggles, voz y media según workers. Si vault no supera seguridad, la fase no se publica.
 
@@ -214,6 +233,7 @@ ADR-025 acceptance for F11-02/03/06 additionally covers multiple conversations p
 - [F12-04] Fuente web/RSS/API permitida con fecha/URL, cuotas, intervalos y dedupe; summarization solo ante novedad/perfil; no almacenar todo Internet. Permitir consulta manual.
 - [F12-05] Automatizaciones de ejemplo (evento próximo, email importante, tarea de interés, resumen diario); no acciones externas sin aprobación. Test horario/Doze futuro, cambios de hora y apagado/reinicio.
 - [F12-06] Diseño/piloto de importación Timeline si datos exportables disponibles; de no serlo, registrar limitación; sin seguimiento de ubicación sin opt-in. No depender de WhatsApp/Telegram.
+- [F12-07] Reuse the shared task/event contract for confirmed obligations, optional follow-ups and daily agenda preparation, verified travel estimates, actionable reminders and offline synchronization; preserve source provenance and read-only connector defaults.
 
 **Salida:** recordatorio sobrevive restart y no se duplica, evento próximo visible, conector read-only autorizado y revocable demostrado (mocks siempre, prueba real solo autorizada), sin alertas privadas ni correo enviado sin permiso. Apagado Core explícitamente limita novedades.
 
@@ -229,6 +249,8 @@ ADR-025 acceptance for F11-02/03/06 additionally covers multiple conversations p
 - [F13-05] Revocar dispositivo + cache purge/bloqueo, prueba WiFi/4G/VPN caída, app en background/locked, notificación genérica, Core apagado, expiración token.
 - [F13-06] Empaquetar APK de prueba firmado con clave privada fuera de Git, manual instalación/actualización y rollback.
 
+Android notifications include synchronized Done, Snooze and Dismiss/Will not do actions and honest offline limitations.
+
 **Salida:** prueba en teléfono Android real, chat remoto y llamada autorizada, aviso llega con pantalla bloqueada según sistema, evento ya sincronizado offline probado, revocación bloquea. Si FCM no activado, mostrar alternativa in-app y limitación; no asegurar avisos en cada dispositivo sin prueba.
 
 ## v1.0.0 · Estabilización y migración
@@ -242,7 +264,8 @@ ADR-025 acceptance for F11-02/03/06 additionally covers multiple conversations p
 - [F14-04] Instaladores/arranque, actualización, migraciones y downgrade policy; AB/fixtures anteriores, guía administración/dispositivo, troubleshooting, registro licencias y versiones.
 - [F14-05] Revisión externa o independiente de scopes, tool permissions, log/no secretos, OSS/licenses, accesibilidad, pruebas E2E y matriz Windows/Linux/Android.
 - [F14-06] Changelog, tag v1.0.0 solo tras gate, release privado si autorizado, plan mantenimiento y extensión.
-- [F14-07] Dedicated interface design and accessibility refinement after the functional milestones, including keyboard, screen reader, contrast, responsive layout and platform acceptance. Include non-intrusive permission dialogs with scoped approval options, centralized application and keyboard shortcut settings, and improved project navigation and attachment management.
+- [F14-07] Dedicated interface design and accessibility refinement after the functional milestones, including keyboard, screen reader, contrast, responsive layout and platform acceptance. Include non-intrusive scoped permission popups and per-chat/per-session grants with revocation, centralized settings and send shortcuts, fixed composer and compact attachment controls, native paste/drop, collapsible actual activity, Markdown/copy, project and task-tree navigation with factual progress, roleplay cards/scene timeline/relationship graph, optional multimedia controls and multilingual usability.
+- [F14-08] Verify long-running shared agent sessions and coding recovery at 8K–16K context, pause/restart, selective context reconstruction and factual completion. Test the large offloaded 35B only when available and measure actual limits. No infinite-session guarantee.
 
 **Salida:** checklist README/producto muestra tests reales para requisitos M; restore y migración demostrados, aislamiento verificado y ningún blocker sin resolver. Si alguna plataforma o requisito M sigue sin prueba, publicar prerelease/notas de limitación, no certificar 1.0.
 

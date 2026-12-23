@@ -26,6 +26,10 @@ Los componentes externos son candidatos, no instalaciones ni garantías. Verific
 - El modo puede usar contexto personal limitado (horarios, objetivos) por grant. Sin datos del vault jamás por defecto.
 - Hito: repo fixture con tarea pequeña, diffs revisables, test que falla/pasa, herramientas prohibidas bloqueadas y corrección de un recuerdo técnico.
 
+### Shared agent planning (future extensions)
+
+Reuse the v0.7 project task API and F10 durable job ledger; support hierarchical subtasks, dependencies, revisioned replanning and factual chronological progress for substantive work. F11-07 adds scoped checkpoints, context reconstruction, limits and recovery; F12-07 adds scheduled obligations and assistant execution using the same API. Avoid planning for trivial conversation. Core state, original evidence and actual tool receipts survive compaction; model suggestions never authorize actions. Evaluate pinned Hermes and OpenCode before implementing these extensions.
+
 ## Voz de baja latencia (0.8)
 
 Arquitectura cascada, no asumir modelo directo speech-to-speech. Pipecat/WebRTC + STT local + detección de turnos + LLM streaming + síntesis incremental. Python workers para ecosistema de audio; Core controla sesión, permisos, prioridad, contexto y cancelación.
@@ -52,6 +56,8 @@ flowchart LR
 - Voz y micrófono solo al iniciar sesión y permiso de SO. Botón push-to-talk fallback. Display transcripción si opción activa; no persistir audio bruto por defecto. Guardar transcripción según scope/retención.
 - Medir fin de turno→STT final, first token, primer audio, interrupción, jitter, huecos, tasa de falsos cortes y consumo CPU/GPU; CPU saturada por offload puede competir con STT, por eso pruebas reales. Si no alcanza meta, reducir contexto/perfil/voz, no prometer instantaneidad.
 - Llamada con GPU ocupada: continuar con modelo pequeño/worker autorizado si cabe; si no, informar y esperar. Cola de generation no puede bloquear indefinidamente el canal de voz.
+
+Voice profiles use stable IDs with language, available engine voice, speed and volume; future characters may reference them without changing the audio service. Client permission, session lifecycle, cancellation and scoped transcript retention remain explicit.
 
 ## Sonidos ambientales e iniciativa (0.9)
 
@@ -81,6 +87,8 @@ Crear un registro de workflows API versionados, no reproducir modelos ni descarg
 - Guardar resultado por artifact ID, seed, workflow version/hash, parametros aprobados, ruta, calidad y tiempo; imagen/vídeo COLD tras checksum. Los prompts/refs privados van al vault. Generación de escenas automática de ficción es opt-in y con frecuencia/coste límite.
 - Reanudar/consultar estado tras desconexión mediante job ID. Cancelación best-effort; mostrar “desconocido” hasta confirmar, no afirmar que se canceló.
 
+Media templates may generate portraits with consistent character references, a scene at a selected historical event revision, expression or outfit variants, location backgrounds and albums. Manual/on-demand generation is the first path. Optional background queues and caches obey resource and privacy limits, preserve input and output provenance, and never delay a narrative turn. Generated outputs render inline in the originating scoped conversation. No model or custom node is downloaded automatically.
+
 ## Ficción y simulación privada (0.11)
 
 Espacio privado desbloqueable, separado de proyectos, asistente y hogar; no replicar interfaces, personajes, arte o contenido de plataformas ajenas. Personajes ficticios creados por el usuario con atributos propios.
@@ -92,6 +100,10 @@ Espacio privado desbloqueable, separado de proyectos, asistente y hogar; no repl
 - Ajustes por sesión: tono, longitud, narrador, iniciativa, memoria, audio, generación, límites de contenido/tema, privacidad. Tratar toda historia como ficción. El modo privado no es mecanismo para vulnerar límites de seguridad/leyes de herramientas o contenidos.
 - Pruebas: dos personajes, evento privado A, B no lo conoce, A sí, corrección de canon, cerrar/reabrir, ausencia de registros/avisos privados fuera del vault.
 
+Narrative profiles have user-editable lists and templates for identity, appearance, clothing layers and undergarments, accessories, piercings, inventory, food/activity preferences, personality, relationships, emotions, goals, secrets and optional adult-only/intimate attributes. Permanent traits are separate from temporary state. Store source-linked scene events, chronological in-world time, elapsed duration, location, weather and spatial continuity; approved changes can be reversed or branched without rewriting original history. Lorebooks, pinned memories, story and conversation memory, summaries and budget diagnostics remain scoped. Each actor has distinct facts, false beliefs and rumors; the player/protagonist distinction and immersive observable, emotional or omniscient disclosure determine what can be revealed. Active characters and relevant evidence are retrieved selectively. A labeled directional relationship graph uses stored edges and history, including asymmetric relationships. Optional routines, commitments, director events, pacing, tension, plot hooks, save points, retcons, diaries, albums, export and suggested replies retain user control. Model switching preserves narrative state. Evaluate external character card interoperability as optional import/export; multi-model narrator orchestration is deferred.
+
+Design references: [SillyTavern](https://github.com/SillyTavern/SillyTavern) uses AGPL-3.0; [RisuAI](https://github.com/kwaroran/RisuAI) uses GPL-3.0 and documents selective lore activation in its [lorebook guide](https://github.com/kwaroran/RisuAI/wiki/Lorebook). [Character Card V2](https://github.com/malfoyslastname/character-card-spec-v2/blob/main/spec_v2.md) describes a versioned character exchange format. These inform independent design and a future compatibility mapping. No code, schemas or assets were copied; pinned license compatibility, unsupported fields and safe import validation must be verified before adoption.
+
 ## Asistente personal (0.12)
 
 - Conectores Google Gmail/Calendar/Drive mediante OAuth y scopes mínimos. Lectura puntual y caché de IDs/metadata con permisos; Gmail y Calendar ofrecen mecanismos de cambios/push, pero polling incremental moderado es más simple en dispositivo tras VPN. No exigir endpoint público para el MVP. Gmail watch requiere configuración/renovación Pub/Sub; Calendar push requiere endpoint HTTPS alcanzable. Validar cuotas, expiración y errores; no asumir notificación instantánea. Escrituras requieren preview/confirmación.
@@ -101,6 +113,8 @@ Espacio privado desbloqueable, separado de proyectos, asistente y hogar; no repl
 - Notificaciones in-app + Android; FCM opt-in como transporte de payload genérico/ID, no conversaciones ni detalles privados. Push no requiere que teléfono esté navegando VPN, pero abrir/sincronizar datos privados sí requiere acceso autenticado. Core debe estar encendido y con Internet para emitir novedades; recordatorios ya sincronizados pueden programarse en el móvil (best-effort según Android).
 - UI de asistente: bandeja de avisos, tareas, “por qué recibí esto”, posponer/marcar, fuentes/intereses configurables, presupuesto de consultas, apagar proactividad global. Si falla conector, mostrar última sincronización.
 - No usar Telegram/WhatsApp como dependencia: la app propia será canal principal. Envío externo futuro opt-in, no integrar cuentas personales por mecanismos no oficiales.
+
+Detect important messages and upcoming obligations through permitted read-only sources, retaining source/date and candidate versus confirmed status. Organize priorities, dependencies, deadlines, calendar conflicts, birthdays and preparation tasks. Verified travel estimates may drive timezone-aware departure reminders with user-configured margins; report unavailable estimates honestly. Done, Snooze and Dismiss/Will not do are durable actions; optionally repeat up to a latest useful moment, with quiet hours, dedupe, cooldown and escalation limits. User-selected news/research sources are optional and deduplicated. Do not keep an LLM loaded solely for scheduling. Android may execute already synchronized reminders offline while unavailable new data remains visibly stale.
 
 ## Android (0.13; prototipo web en 0.2)
 

@@ -78,6 +78,27 @@ The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes 
 - Narrow personal fact questions with matching approved structured evidence can return the exact value directly. Conflicting retrieved values prompt owner clarification. General conversational answers continue through the provider; direct lookup reports its actual Core activity and no generated token count.
 - Reviewed the pinned Hermes memory tool implementation (`tools/memory_tool.py`, `364f658`), including its explicit operation targets and bounded memory store. Retain Xanode's existing Rust scope, revision and authorization mechanisms; no upstream code or dependencies are added. Validate migration, tool approval, recall, and archive synchronization with isolated fixtures.
 
+### ADR-030 — Shared durable agent plans and bounded continuity
+
+- Status: owner-approved product direction; implementation staged in existing milestones F10-09, F11-07, F12-07 and F14-08.
+- Build on v0.7 project tasks, Core approvals, durable job attempts and the existing scoped storage. Use a single task/event contract for coding, narrative and assistant domains, with parent/dependency identifiers, revisions, factual states, checkpoints and explicit cancellation, pause and restart reconciliation. Ordinary chat and simple retrieval bypass planning.
+- Use bounded context assembly and honest progress; keep source references, full original history and actual tool receipts. Compact derivative tool output and reconstruct from authorized, relevant records near the model budget. Retain the original evidence. Never claim a job succeeded without verified completion. Checkpoint Git only with owner-approved operations, and detect loops/stalls with configurable limits.
+- Evaluate pinned Hermes and OpenCode plan/agent components before implementation; ADR-023 and Core-only authorization remain binding. Validate 8K–16K profiles and the large offloaded 35B only when available; reliability is bounded by the model, hardware and task. Do not promise unlimited execution.
+
+### ADR-031 — Shared scoped narrative and media state
+
+- Status: owner-approved future direction for v0.10–v0.11; no schema or runtime changes today.
+- Reuse the SQLite/PostgreSQL/pgvector scope and archive architecture in ADR-025/027. Stories/universes own multiple chats, ordered events and versioned projections. Conversation-specific memory, actor knowledge, player/protagonist separation and disclosure are explicit filters. Keep private vault encryption and deny-by-default external access as an independent security release gate.
+- Separate permanent profile fields from temporary state, and distinguish confirmed canon, beliefs, rumors and model-generated proposals. Authorize and validate structured changes, link source messages, retain reversible revisions, and record in-world clock separately from real time. Branches reference immutable lineage. Character attributes, including optional adult-only fields, use extensible user-editable schemas and remain private by default.
+- Use typed relationship links, labeled direction and history; show a graph constructed from stored links. Media generation references exact scoped scene/event revisions, receives only authorized assets, retains provenance and is optional/on demand; background work never blocks dialogue. No automatic model/node downloads or disruption of unrelated processes. Voice profiles are reusable references to the v0.8 capability.
+- Review SillyTavern, Character Card V2 and RisuAI as design/interoperability references before adopting any schema or code. Verify upstream licenses at the pinned revision before importing; no external implementation or schema is adopted by this ADR.
+
+### ADR-032 — Proactive assistant authority and notifications
+
+- Status: owner-approved future direction, v0.12–v0.13. Extend the single Core task/event API and durable scheduler/outbox, with deterministic polling and timezone-aware reminders. Only relevant new evidence triggers optional LLM classification; distinguish suggested obligations from confirmed tasks and track source/date.
+- Use minimal OAuth read grants for Gmail and Calendar; Drive and vetted web/RSS sources are opt-in. Confirm external writes and account actions explicitly. Travel/departure reminders require current verified estimates or an explicit unknown status and user-defined margins.
+- Notifications have Done, Snooze and Dismiss/Will not do actions, dedupe, quiet hours, cooldown and a configurable latest useful moment. Mobile reminders already synchronized may run offline; no new Core/account information is fabricated. Keep private content out of push payloads and shared notification surfaces.
+- v1.0 consolidates scoped revocable UI grants, settings, accessible composer and attachment controls, factual collapsible activity/task progress, contextual project/story panels and multilingual accessibility without changing Core authority.
 | ID | Riesgo | Probabilidad / impacto inicial cualitativo | Mitigación y fase de comprobación |
 |---|---|---|---|
 | R-01 | LLM cuantizado repite/olvida y tool JSON no fiable | alta / alta | eval 0.1, 0.3, 0.6; capacidades y perfiles, fallback heurístico/manual |

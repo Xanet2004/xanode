@@ -1,6 +1,6 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), published.
+Last reviewed: 2026-12-23 · Phase v0.8.0 (voice), local development.
 
 | Field | Status |
 |---|---|
@@ -16,6 +16,11 @@ Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), published.
 | Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.7.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0) |
 
+## Approved product planning and v0.8.0 (local development)
+
+The owner approved ADR-030–032 and requirements F-35–41. The roadmap retains its version order, adds shared durable agent plans at F10-09, checkpointed execution at F11-07, proactive shared workflows at F12-07 and long-running acceptance at F14-08. Narrative, media, notifications and accessible UI extensions remain in their designated phases. The existing storage and Core authorization decisions remain binding. SillyTavern, Character Card V2 and RisuAI were reviewed as design/interoperability references without copying source or schemas.
+
+Created seven future milestones and 48 issues (#64–111) in GitHub, with no duplicates. No implementation past v0.8.0 is authorized. Current local voice tickets are [#64–69](https://github.com/Xanet2004/xanode/milestone/9). Existing v0.8.0 acceptance and physical limitations remain in the roadmap.
 ## v0.7.0 — project and coding mode (published)
 
 | Ticket | Issue | Status |
