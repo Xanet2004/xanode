@@ -1,5 +1,5 @@
 //! Bounded local voice session settings and the wire audio format.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const SAMPLE_RATE: usize = 16_000;
@@ -12,7 +12,9 @@ pub struct VoiceConfig {
     pub max_turn_seconds: usize,
     pub silence_ms: usize,
     pub max_reply_tokens: usize,
+    pub max_reply_seconds: u64,
     pub worker: Option<VoiceWorkerConfig>,
+    pub voices: Vec<VoiceProfile>,
 }
 
 impl Default for VoiceConfig {
@@ -22,7 +24,9 @@ impl Default for VoiceConfig {
             max_turn_seconds: 30,
             silence_ms: 700,
             max_reply_tokens: 256,
+            max_reply_seconds: 120,
             worker: None,
+            voices: default_voices(),
         }
     }
 }
@@ -32,10 +36,66 @@ impl VoiceConfig {
         (2..=60).contains(&self.max_turn_seconds)
             && (300..=3000).contains(&self.silence_ms)
             && (32..=2048).contains(&self.max_reply_tokens)
+            && (10..=300).contains(&self.max_reply_seconds)
             && self.worker.as_ref().is_none_or(VoiceWorkerConfig::validate)
+            && !self.voices.is_empty()
+            && self.voices.len() <= 16
+            && self.voices.iter().all(VoiceProfile::validate)
+            && self
+                .voices
+                .iter()
+                .map(|voice| &voice.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == self.voices.len()
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceProfile {
+    pub id: String,
+    pub label: String,
+    pub voice: String,
+    pub language: String,
+}
+
+impl VoiceProfile {
+    fn validate(&self) -> bool {
+        [&self.id, &self.voice].into_iter().all(|value| {
+            !value.is_empty()
+                && value.len() <= 64
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        }) && !self.label.trim().is_empty()
+            && self.label.len() <= 100
+            && !self.label.chars().any(char::is_control)
+            && matches!(self.language.as_str(), "en-us" | "en-gb" | "es")
+    }
+}
+
+fn default_voices() -> Vec<VoiceProfile> {
+    [
+        (
+            "english-female",
+            "English · Female (Heart)",
+            "af_heart",
+            "en-us",
+        ),
+        ("english-male", "English · Male (Adam)", "am_adam", "en-us"),
+        ("spanish-female", "Spanish · Female (Dora)", "ef_dora", "es"),
+        ("spanish-male", "Spanish · Male (Alex)", "em_alex", "es"),
+    ]
+    .into_iter()
+    .map(|(id, label, voice, language)| VoiceProfile {
+        id: id.into(),
+        label: label.into(),
+        voice: voice.into(),
+        language: language.into(),
+    })
+    .collect()
+}
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VoiceWorkerConfig {

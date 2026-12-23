@@ -31,6 +31,7 @@ export default function ChatPanel({ online, connection, workspaces, setWorkspace
   const [before, setBefore] = useState<number | null>(null);
   const [live, setLive] = useState<Turn | null>(null);
   const [busy, setBusy] = useState(false);
+  const [voiceActive,setVoiceActive]=useState(false);
   const [error, setError] = useState('');
   const [streamId, setStreamId] = useState('');
   const [diagnostics, setDiagnostics] = useState<Record<string, MemoryDiagnostic | null>>({});
@@ -177,7 +178,7 @@ export default function ChatPanel({ online, connection, workspaces, setWorkspace
   }
 
   async function send(retryOf?: string) {
-    if (busy || !selected || !profile || (!retryOf && (!attachmentsReady || (!draft.trim() && !attachments.length)))) return;
+    if (busy || voiceActive || !selected || !profile || (!retryOf && (!attachmentsReady || (!draft.trim() && !attachments.length)))) return;
     const conversation = selected;
     let input = request.current?.input;
     const attachmentIds=retryOf?[]:attachments.map(image=>image.id);
@@ -236,7 +237,7 @@ export default function ChatPanel({ online, connection, workspaces, setWorkspace
       </div>
       <div className="chat-main">
         <div className="chat-toolbar">
-          <label>Model profile <select aria-label="Model profile" value={profile} disabled={busy || !!partial} onChange={e => setProfile(e.target.value)}>
+          <label>Model profile <select aria-label="Model profile" value={profile} disabled={busy || !!partial || voiceActive} onChange={e => setProfile(e.target.value)}>
             {!models.length && <option value="">No profiles</option>}
             {models.map(m => <option key={m.id} value={m.id}>{m.label} · {m.model}{m.capabilities.available ? '' : ` (${m.error === 'provider_offline' ? 'provider offline' : 'model unavailable'})`}</option>)}
           </select></label>
@@ -247,7 +248,7 @@ export default function ChatPanel({ online, connection, workspaces, setWorkspace
         {error && <p className="chat-error" role="alert">{error}</p>}
         {!selected && <p>Select or create a conversation.</p>}
         {selected && <>
-          {!connection.token && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(connection.origin) && <VoicePanel key={`${selected}:${profile}`} connection={connection} conversation={selected} profile={profile} enabled={online&&!busy&&!partial&&!!profile}/>}
+          {!connection.token && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(connection.origin) && <VoicePanel key={`${selected}:${profile}`} connection={connection} conversation={selected} profile={profile} enabled={online&&!busy&&!partial&&!!profile} onActiveChange={setVoiceActive} onHistoryChanged={()=>void history(selected).catch(report)}/>}
           <div className="chat-history" ref={scroll} aria-label="Conversation history">
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
@@ -268,7 +269,7 @@ export default function ChatPanel({ online, connection, workspaces, setWorkspace
               {m.status !== 'committed' && <small>{live?.assistant_message_id === m.id ? generationLabel(live.phase ?? live.status) : m.status === 'partial' ? generationLabel() : m.error ? errorText(m.error) : m.status}</small>}
             </article>)}
           </div>
-          {last?.turn_id && (last.status === 'failed' || last.status === 'cancelled') && !partial && <button disabled={!online || busy} onClick={() => void send(last.turn_id ?? undefined)}>Retry last turn</button>}
+          {last?.turn_id && (last.status === 'failed' || last.status === 'cancelled') && !partial && <button disabled={!online || busy || voiceActive} onClick={() => void send(last.turn_id ?? undefined)}>Retry last turn</button>}
           <div className="chat-toolbar">
             <button disabled={!online || busy} onClick={() => void history(selected).catch(report)}>Refresh conversation</button>
             {partial && <button disabled={!online} onClick={() => void api<Turn>(`/turns/${partial}/cancel`, 'POST', {}).catch(report)}>Stop</button>}
@@ -280,7 +281,7 @@ export default function ChatPanel({ online, connection, workspaces, setWorkspace
             {attachments.map(image=><div key={image.id} className="attachment-draft">{image.filename?<small>{image.filename} · {image.bytes} bytes</small>:<><img className="attachment-preview" alt="Draft image" src={`data:image/png;base64,${image.preview}`}/><small>{image.width} × {image.height}</small></>}<button type="button" disabled={busy||!!partial} onClick={()=>void removeAttachment(image.id)}>{image.filename?'Remove file':'Remove image'}</button></div>)}
             <label>Send shortcut <select value={sendShortcut} onChange={e=>{setSendShortcut(e.target.value);try{localStorage.setItem('xanode.sendShortcut',e.target.value);}catch{/* preference stays in memory */}}}><option value="enter">Enter</option><option value="shift-enter">Shift+Enter</option><option value="ctrl-enter">Ctrl+Enter</option></select></label>
             <textarea aria-label="Message" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!e.altKey&&!e.metaKey&&((sendShortcut==='enter'&&!e.shiftKey&&!e.ctrlKey)||(sendShortcut==='shift-enter'&&e.shiftKey&&!e.ctrlKey)||(sendShortcut==='ctrl-enter'&&e.ctrlKey&&!e.shiftKey))){e.preventDefault();if(online&&!partial&&available!==false)void send();}}} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching files.');else void addAttachments(files);}}} placeholder="Message Xanode" rows={3} maxLength={16000} />
-            <button type="submit" disabled={!online || available === false || busy || !!partial || !attachmentsReady || (!draft.trim()&&!attachments.length)}>Send</button>
+            <button type="submit" disabled={!online || available === false || busy || voiceActive || !!partial || !attachmentsReady || (!draft.trim()&&!attachments.length)}>Send</button>
           </form>
           {available === false && <small>Model unavailable. Check the provider or select another profile.</small>}
         </>}

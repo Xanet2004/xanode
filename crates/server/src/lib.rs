@@ -14,6 +14,7 @@ mod settings_api;
 mod speech_worker;
 pub mod terminal;
 mod voice_api;
+mod voice_generation;
 pub mod worker;
 mod workspace_api;
 use chat::Chat;

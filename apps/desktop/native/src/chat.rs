@@ -489,6 +489,8 @@ enum Update {
     Project(Value),
     ProjectDiff(Value),
     ProjectTestPreview(Value),
+    VoiceCatalog(crate::voice::VoiceCatalog),
+    VoicePreview(String, Value),
     Drafts(
         String,
         Vec<(Attachment, Option<egui::ColorImage>)>,
@@ -613,7 +615,10 @@ pub struct ChatApp {
     sidebar_open: bool,
     project_navigation_open: bool,
     voice_call: Option<crate::voice::VoiceCall>,
-    retain_voice_transcript: bool,
+    voice_options: crate::voice::VoiceOptions,
+    voice_catalog: Option<crate::voice::VoiceCatalog>,
+    voice_preview: Option<crate::voice::VoicePreview>,
+    voice_settings_open: bool,
     diagnostics: HashMap<String, Option<Value>>,
     diagnostics_expanded: HashSet<String>,
     activity_history: HashMap<String, Turn>,
@@ -636,6 +641,7 @@ pub struct ChatApp {
 impl ChatApp {
     fn change_server(&mut self, ctx: &egui::Context) {
         self.voice_call = None;
+        self.voice_preview = None;
         let origin = match server_origin(&self.address) {
             Ok(value) => value,
             Err(error) => {
@@ -656,6 +662,7 @@ impl ChatApp {
             token: self.token.trim().into(),
             workspace: "personal".into(),
         };
+        self.voice_catalog = None;
         self.workspaces.clear();
         self.workspace_grants.clear();
         self.workspace_open = false;
@@ -744,7 +751,10 @@ impl ChatApp {
             sidebar_open: true,
             project_navigation_open: false,
             voice_call: None,
-            retain_voice_transcript: false,
+            voice_options: Default::default(),
+            voice_catalog: None,
+            voice_preview: None,
+            voice_settings_open: false,
             diagnostics: HashMap::new(),
             diagnostics_expanded: HashSet::new(),
             activity_history: HashMap::new(),
@@ -820,6 +830,7 @@ impl ChatApp {
     }
     fn switch_workspace(&mut self, ctx: &egui::Context, id: String) {
         self.voice_call = None;
+        self.voice_preview = None;
         if self.client.workspace == id {
             return;
         }
@@ -852,6 +863,177 @@ impl ChatApp {
         self.project_draft = ProjectDraft::default();
         self.catalog(ctx);
         self.load_workspaces(ctx);
+    }
+    fn render_voice(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, enabled: bool) {
+        let mut refresh = false;
+        let mut close = false;
+        if let Some(call) = &mut self.voice_call {
+            refresh = call.update();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(&call.status);
+                if ui
+                    .add_enabled(!call.finished, egui::Button::new("End speech"))
+                    .clicked()
+                {
+                    call.command("end_turn");
+                }
+                if ui
+                    .add_enabled(!call.finished, egui::Button::new("Interrupt voice"))
+                    .clicked()
+                {
+                    call.command("interrupt");
+                }
+                if ui
+                    .add_enabled(
+                        !call.finished,
+                        egui::Button::new(if call.muted() {
+                            "Unmute microphone"
+                        } else {
+                            "Mute microphone"
+                        }),
+                    )
+                    .clicked()
+                {
+                    call.toggle_mute();
+                }
+                if ui
+                    .button(if call.finished {
+                        "Close call"
+                    } else {
+                        "Hang up"
+                    })
+                    .clicked()
+                {
+                    close = true;
+                }
+                if ui
+                    .add(egui::Slider::new(&mut self.voice_options.volume, 0..=100).text("Volume"))
+                    .changed()
+                {
+                    call.set_volume(self.voice_options.volume);
+                }
+            });
+            if !call.error.is_empty() {
+                ui.colored_label(egui::Color32::LIGHT_RED, &call.error);
+            }
+            if !call.transcript.is_empty() || !call.response.is_empty() {
+                ui.collapsing("Live voice transcript", |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("voice-transcript")
+                        .max_height(100.)
+                        .show(ui, |ui| {
+                            ui.label(&call.transcript);
+                            ui.label(&call.response);
+                        });
+                });
+            }
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(if self.voice_settings_open {
+                        "Hide voice settings"
+                    } else {
+                        "Voice settings"
+                    })
+                    .clicked()
+                {
+                    self.voice_settings_open = !self.voice_settings_open;
+                    if self.voice_settings_open {
+                        self.spawn(ctx, |client| {
+                            Ok(Update::VoiceCatalog(client.api("GET", "/voice", None)?))
+                        });
+                    }
+                }
+                if ui
+                    .add_enabled(enabled, egui::Button::new("Start call"))
+                    .clicked()
+                {
+                    if self.voice_catalog.as_ref().is_some_and(|catalog| {
+                        !catalog.enabled || !catalog.speech_configured || !catalog.tts_configured
+                    }) {
+                        self.error = "Local voice is not configured on this Core.".into();
+                    } else {
+                        self.voice_preview = None;
+                        self.voice_call = Some(crate::voice::VoiceCall::start(
+                            self.client.origin.clone(),
+                            self.client.workspace.clone(),
+                            self.selected.clone(),
+                            self.profile.clone(),
+                            self.voice_options.clone(),
+                            ctx.clone(),
+                        ));
+                    }
+                }
+            });
+            if self.voice_settings_open {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(catalog) = &self.voice_catalog {
+                        egui::ComboBox::from_id_salt("voice-profile")
+                            .selected_text(
+                                catalog
+                                    .voices
+                                    .iter()
+                                    .find(|voice| voice.id == self.voice_options.voice)
+                                    .map(|voice| voice.label.as_str())
+                                    .unwrap_or("Default voice"),
+                            )
+                            .show_ui(ui, |ui| {
+                                for voice in &catalog.voices {
+                                    ui.selectable_value(
+                                        &mut self.voice_options.voice,
+                                        voice.id.clone(),
+                                        &voice.label,
+                                    );
+                                }
+                            });
+                        if ui
+                            .add_enabled(
+                                enabled && catalog.enabled && catalog.tts_configured,
+                                egui::Button::new("Preview voice"),
+                            )
+                            .clicked()
+                        {
+                            let voice = self.voice_options.voice.clone();
+                            let speed = self.voice_options.speed;
+                            let conversation = self.selected.clone();
+                            self.voice_preview = None;
+                            self.spawn(ctx, move |client| {
+                                Ok(Update::VoicePreview(
+                                    conversation,
+                                    client.api(
+                                        "POST",
+                                        "/voice/preview",
+                                        Some(json!({"voice":voice,"speed":speed})),
+                                    )?,
+                                ))
+                            });
+                        }
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut self.voice_options.speed, 50..=200).text("Speed %"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut self.voice_options.volume, 0..=100).text("Volume"),
+                    );
+                    ui.checkbox(&mut self.voice_options.automatic, "Automatic end of speech");
+                    ui.checkbox(&mut self.voice_options.retain, "Save voice transcript");
+                });
+                if let Some(preview) = &mut self.voice_preview {
+                    preview.update();
+                    ui.label(&preview.status);
+                    if preview.status.starts_with("Playing") {
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                }
+            }
+        }
+        if close {
+            self.voice_call = None;
+            refresh = true;
+        }
+        if refresh && self.voice_options.retain {
+            self.history(ctx, self.selected.clone(), None);
+        }
     }
     fn render_project(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, enabled: bool) {
         let mut action = None;
@@ -1098,6 +1280,7 @@ impl ChatApp {
     }
     fn select(&mut self, ctx: &egui::Context, id: String) {
         self.voice_call = None;
+        self.voice_preview = None;
         self.stop_stream();
         self.selected = id;
         self.messages.clear();
@@ -1251,7 +1434,7 @@ impl ChatApp {
     }
     fn send(&mut self, ctx: &egui::Context, retry: Option<String>) {
         if self.busy
-            || self.voice_call.is_some()
+            || self.voice_call.as_ref().is_some_and(|call| !call.finished)
             || self.selected.is_empty()
             || self.profile.is_empty()
         {
@@ -1352,6 +1535,32 @@ impl ChatApp {
                         self.switch_workspace(ctx, "personal".into());
                     }
                 }
+                Update::VoiceCatalog(catalog) => {
+                    if !catalog
+                        .voices
+                        .iter()
+                        .any(|voice| voice.id == self.voice_options.voice)
+                    {
+                        self.voice_options.voice = catalog
+                            .voices
+                            .first()
+                            .map(|voice| voice.id.clone())
+                            .unwrap_or_default();
+                    }
+                    self.voice_catalog = Some(catalog);
+                }
+                Update::VoicePreview(conversation, clip)
+                    if conversation == self.selected && self.voice_call.is_none() =>
+                {
+                    if let Some(audio) = clip["audio"].as_str() {
+                        self.voice_preview = Some(crate::voice::VoicePreview::start(
+                            audio.to_owned(),
+                            clip["sample_rate"].as_u64().unwrap_or(0),
+                            self.voice_options.volume,
+                        ));
+                    }
+                }
+                Update::VoicePreview(_, _) => {}
                 Update::Project(status) => {
                     self.project_draft.icon = status["preferences"]["icon"]
                         .as_str()
@@ -2003,6 +2212,10 @@ impl eframe::App for ChatApp {
                                     }
                                     let enabled = self.online
                                         && !self.busy
+                                        && self
+                                            .voice_call
+                                            .as_ref()
+                                            .is_none_or(|call| call.finished)
                                         && partial.is_none()
                                         && self.models.iter().any(|m| {
                                             m.id == self.profile && m.capabilities.available
@@ -2346,23 +2559,12 @@ impl eframe::App for ChatApp {
                         .unwrap_or("waiting_provider"),
                 ));
             }
+            if self.client.token.is_empty() && (self.client.origin.starts_with("http://127.0.0.1:") || self.client.origin.starts_with("http://localhost:")) {
+                self.render_voice(ui,&ctx,self.online && !self.busy && partial.is_none());
+            }
             ui.horizontal(|ui| {
                 if self.before.is_some() && ui.button("Load older").clicked() {
                     self.history(&ctx, self.selected.clone(), self.before);
-                }
-                if self.client.token.is_empty() && (self.client.origin.starts_with("http://127.0.0.1:") || self.client.origin.starts_with("http://localhost:")) {
-                    if let Some(call) = &mut self.voice_call {
-                        call.update();
-                        ui.label(&call.status);
-                        if ui.button("End speech").clicked() { call.command("end_turn"); }
-                        if ui.button("Interrupt voice").clicked() { call.command("interrupt"); }
-                        if ui.button("Hang up").clicked() { self.voice_call = None; }
-                    } else {
-                        ui.checkbox(&mut self.retain_voice_transcript, "Save voice transcript");
-                        if ui.add_enabled(self.online && !self.busy && partial.is_none(), egui::Button::new("Start call")).clicked() {
-                            self.voice_call = Some(crate::voice::VoiceCall::start(self.client.origin.clone(), self.client.workspace.clone(), self.selected.clone(), self.profile.clone(), self.retain_voice_transcript, ctx.clone()));
-                        }
-                    }
                 }
                 if ui.button("Refresh conversation").clicked() {
                     self.history(&ctx, self.selected.clone(), None);

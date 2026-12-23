@@ -7,7 +7,7 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 use tokio_util::sync::CancellationToken;
-use xanode_core::voice::VoiceWorkerConfig;
+use xanode_core::voice::{VoiceProfile, VoiceWorkerConfig};
 
 const MAX_RESPONSE: u64 = 2_100_000;
 
@@ -95,7 +95,15 @@ impl SpeechWorker {
         };
         match response {
             Ok(value) if value["ok"] == true => Ok(value),
-            Ok(_) => Err("speech_backend_unavailable"),
+            Ok(value) => Err(match value["error"].as_str() {
+                Some("invalid_audio") => "invalid_audio",
+                Some("unsupported_language") => "unsupported_language",
+                Some("voice_unavailable") => "voice_unavailable",
+                Some("synthesis_audio_limit") => "synthesis_audio_limit",
+                Some("synthesis_text_limit") => "synthesis_text_limit",
+                Some("transcript_limit") => "transcript_limit",
+                _ => "speech_backend_unavailable",
+            }),
             Err(error) => {
                 let _ = self.child.kill().await;
                 Err(error)
@@ -127,5 +135,26 @@ impl SpeechWorker {
             return Err("transcript_limit");
         }
         Ok(text.to_owned())
+    }
+    pub(crate) async fn synthesize(
+        &mut self,
+        text: &str,
+        voice: &VoiceProfile,
+        speed: u16,
+        cancel: &CancellationToken,
+    ) -> Result<String, &'static str> {
+        let response=self.exchange(json!({"operation":"synthesize","text":text,"voice":voice.voice,"language":voice.language,"speed":f64::from(speed)/100.0}),cancel).await?;
+        let audio = response["audio"].as_str().ok_or("invalid_speech_result")?;
+        let bytes = STANDARD
+            .decode(audio)
+            .map_err(|_| "invalid_speech_result")?;
+        if response["sample_rate"] != 24_000
+            || bytes.is_empty()
+            || !bytes.len().is_multiple_of(2)
+            || bytes.len() > 24_000 * 2 * 30
+        {
+            return Err("invalid_speech_result");
+        }
+        Ok(audio.to_owned())
     }
 }

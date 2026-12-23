@@ -1,6 +1,9 @@
-//! Local-owner voice transport. Audio frames are ephemeral and scoped to one call.
-use crate::chat::{ApiError, Chat};
-use crate::speech_worker::SpeechWorker;
+//! Local-owner voice transport. Every call holds one scoped, ephemeral audio lease.
+use crate::{
+    chat::{ApiError, Chat},
+    speech_worker::SpeechWorker,
+    voice_generation::{VoicePrompt, produce},
+};
 use axum::{
     Json, Router,
     extract::{
@@ -9,13 +12,19 @@ use axum::{
     },
     http::StatusCode,
     response::Response,
-    routing::get,
+    routing::{get, post},
 };
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use xanode_core::voice::{FrameError, MAX_FRAME_BYTES, SAMPLE_RATE, TurnAudio};
+use xanode_core::{
+    memory::context_message,
+    store::{Begin, NewTurn, Store, Turn},
+    voice::{FrameError, MAX_FRAME_BYTES, SAMPLE_RATE, TurnAudio, VoiceConfig, VoiceProfile},
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -31,24 +40,95 @@ enum Control {
         language: String,
         #[serde(default = "automatic_turn")]
         automatic: bool,
+        #[serde(default = "default_speed")]
+        speed: u16,
     },
     EndTurn,
     Interrupt,
+    Played {
+        turn: String,
+        sequence: u32,
+    },
     Hangup,
 }
-
 fn automatic_turn() -> bool {
     true
 }
+fn default_speed() -> u16 {
+    100
+}
 
-async fn send(socket: &mut WebSocket, value: Value) -> Result<(), axum::Error> {
-    socket.send(Message::Text(value.to_string().into())).await
+async fn send<S: Sink<Message, Error = axum::Error> + Unpin>(
+    socket: &mut S,
+    value: Value,
+) -> Result<(), &'static str> {
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        socket.send(Message::Text(value.to_string().into())),
+    )
+    .await
+    .map_err(|_| "disconnected")?
+    .map_err(|_| "disconnected")
 }
 
 async fn status(State(chat): State<Chat>) -> Json<Value> {
+    let config = chat.voice_config();
     Json(
-        json!({"enabled":chat.voice_config().enabled,"speech_configured":chat.voice_config().worker.is_some(),"transport":"pcm_websocket","sample_rate":SAMPLE_RATE,"max_frame_bytes":MAX_FRAME_BYTES}),
+        json!({"enabled":config.enabled,"speech_configured":config.worker.is_some(),"tts_configured":config.worker.as_ref().is_some_and(|worker|worker.tts_model.is_some()),"voices":config.voices,"transport":"pcm_websocket","sample_rate":SAMPLE_RATE,"max_frame_bytes":MAX_FRAME_BYTES}),
     )
+}
+
+fn choose_voice(config: &VoiceConfig, id: &str) -> Result<VoiceProfile, &'static str> {
+    let voice = if id.is_empty() {
+        config.voices.first()
+    } else {
+        config.voices.iter().find(|voice| voice.id == id)
+    };
+    voice.cloned().ok_or("invalid_voice")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Preview {
+    voice: String,
+    #[serde(default = "default_speed")]
+    speed: u16,
+}
+async fn preview(
+    State(chat): State<Chat>,
+    Json(input): Json<Preview>,
+) -> Result<Json<Value>, ApiError> {
+    let config = chat.voice_config();
+    let unavailable = || {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "voice_unavailable",
+            "Local voice synthesis is unavailable.",
+        )
+    };
+    if !config.enabled || !(50..=200).contains(&input.speed) {
+        return Err(unavailable());
+    }
+    let voice = choose_voice(&config, &input.voice).map_err(|_| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid_voice",
+            "Unknown voice profile.",
+        )
+    })?;
+    let _permit = chat.voice_permit()?;
+    let mut worker = SpeechWorker::spawn(config.worker.as_ref().ok_or_else(unavailable)?)
+        .map_err(|_| unavailable())?;
+    let text = if voice.language == "es" {
+        "Hola, esta es una muestra de mi voz."
+    } else {
+        "Hello, this is a sample of my voice."
+    };
+    let audio = worker
+        .synthesize(text, &voice, input.speed, &chat.voice_shutdown())
+        .await
+        .map_err(|_| unavailable())?;
+    Ok(Json(json!({"audio":audio,"sample_rate":24_000})))
 }
 
 async fn connect(
@@ -68,8 +148,7 @@ async fn connect(
         .max_frame_size(16_384)
         .on_upgrade(move |mut socket| async move {
             let _permit = permit;
-            let result = call(&chat, &mut socket).await;
-            if let Err(code) = result {
+            if let Err(code) = call(&chat, &mut socket).await {
                 let _ = send(&mut socket, json!({"type":"error","code":code})).await;
             }
             let _ = socket.send(Message::Close(None)).await;
@@ -78,10 +157,7 @@ async fn connect(
 
 async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
     let shutdown = chat.voice_shutdown();
-    let first = tokio::select! {
-        _ = shutdown.cancelled() => return Ok(()),
-        value = tokio::time::timeout(Duration::from_secs(10), socket.recv()) => value.map_err(|_| "handshake_timeout")?,
-    };
+    let first = tokio::select! {_=shutdown.cancelled()=>return Ok(()),value=tokio::time::timeout(Duration::from_secs(10),socket.recv())=>value.map_err(|_|"handshake_timeout")?};
     let Some(Ok(Message::Text(first))) = first else {
         return Err("invalid_handshake");
     };
@@ -94,6 +170,7 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
         voice,
         language,
         automatic,
+        speed,
     } = serde_json::from_str(&first).map_err(|_| "invalid_handshake")?
     else {
         return Err("invalid_handshake");
@@ -101,7 +178,7 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
     if !microphone {
         return Err("microphone_permission_required");
     }
-    if voice.len() > 64 || !matches!(language.as_str(), "" | "en" | "es") {
+    if !matches!(language.as_str(), "" | "en" | "es") || !(50..=200).contains(&speed) {
         return Err("invalid_voice");
     }
     let scoped = chat.scoped(&workspace).map_err(|_| "workspace_denied")?;
@@ -110,44 +187,44 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
         .messages(&conversation, i64::MAX, 1)
         .map_err(|_| "conversation_denied")?;
     scoped.profile(&profile).map_err(|_| "invalid_profile")?;
-    send(
-        socket,
-        json!({"type":"ready","sample_rate":SAMPLE_RATE,"retain_transcript":retain_transcript}),
-    )
-    .await
-    .map_err(|_| "disconnected")?;
     let config = chat.voice_config();
+    let voice = choose_voice(&config, &voice)?;
     let mut worker = config
         .worker
         .as_ref()
         .map(SpeechWorker::spawn)
         .transpose()?;
-    let mut turn = Listening::new(config.max_turn_seconds);
+    send(
+        socket,
+        json!({"type":"ready","sample_rate":SAMPLE_RATE,"retain_transcript":retain_transcript}),
+    )
+    .await?;
+    let (mut output, mut input) = socket.split();
+    let mut listening = Listening::new(config.max_turn_seconds);
+    let mut history = Vec::new();
     loop {
-        let message = tokio::select! {
-            _ = shutdown.cancelled() => return Ok(()),
-            value = tokio::time::timeout(Duration::from_secs(60), socket.recv()) => value.map_err(|_| "call_timeout")?,
-        };
+        let message = tokio::select! {_=shutdown.cancelled()=>return Ok(()),value=tokio::time::timeout(Duration::from_secs(60),input.next())=>value.map_err(|_|"call_timeout")?};
         let Some(Ok(message)) = message else {
             return Ok(());
         };
         let end = match message {
             Message::Binary(frame) => {
-                match turn.audio.push(&frame) {
+                match listening.audio.push(&frame) {
                     Ok(()) => {}
                     Err(FrameError::Invalid) => return Err("invalid_audio_frame"),
                     Err(FrameError::Limit) => return Err("audio_turn_limit"),
                 }
                 if let Some(worker) = worker.as_mut() {
-                    turn.observe(
-                        worker,
-                        socket,
-                        &language,
-                        automatic,
-                        config.silence_ms,
-                        &shutdown,
-                    )
-                    .await?
+                    listening
+                        .observe(
+                            worker,
+                            &mut output,
+                            &language,
+                            automatic,
+                            config.silence_ms,
+                            &shutdown,
+                        )
+                        .await?
                 } else {
                     false
                 }
@@ -156,41 +233,278 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
                 match serde_json::from_str(&control).map_err(|_| "invalid_control")? {
                     Control::EndTurn => true,
                     Control::Interrupt => {
-                        turn.reset();
-                        send(socket, json!({"type":"interrupted"}))
-                            .await
-                            .map_err(|_| "disconnected")?;
+                        listening.reset();
+                        send(&mut output, json!({"type":"interrupted"})).await?;
                         false
                     }
                     Control::Hangup => return Ok(()),
+                    Control::Played { .. } => false, // A delayed acknowledgement for an interrupted turn grants no authority.
                     Control::Start { .. } => return Err("invalid_control"),
                 }
             }
             Message::Close(_) => return Ok(()),
             _ => false,
         };
-        if end {
-            let bytes = turn.audio.take();
-            turn.reset();
-            if let Some(worker) = worker.as_mut() {
-                let text = if bytes.is_empty() {
-                    String::new()
-                } else {
-                    worker.transcribe(&bytes, &language, &shutdown).await?
-                };
-                send(
-                    socket,
-                    json!({"type":"transcript","text":text,"final":true}),
-                )
-                .await
-                .map_err(|_| "disconnected")?;
-            } else {
-                send(socket, json!({"type":"captured","samples":bytes.len()/2}))
-                    .await
-                    .map_err(|_| "disconnected")?;
+        if !end {
+            continue;
+        }
+        let bytes = listening.audio.take();
+        listening.reset();
+        let Some(mut current_worker) = worker.take() else {
+            send(
+                &mut output,
+                json!({"type":"captured","samples":bytes.len()/2}),
+            )
+            .await?;
+            continue;
+        };
+        send(
+            &mut output,
+            json!({"type":"status","status":"transcribing"}),
+        )
+        .await?;
+        let transcript = if bytes.is_empty() {
+            String::new()
+        } else {
+            current_worker
+                .transcribe(&bytes, &language, &shutdown)
+                .await?
+        };
+        send(
+            &mut output,
+            json!({"type":"transcript","text":transcript,"final":true}),
+        )
+        .await?;
+        if transcript.is_empty() {
+            worker = Some(current_worker);
+            send(&mut output, json!({"type":"status","status":"listening"})).await?;
+            continue;
+        }
+        if !config
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.tts_model.is_some())
+        {
+            return Err("voice_unavailable");
+        }
+        let retained = if retain_transcript {
+            Some(RetainedTurn::begin(
+                scoped.store(),
+                &conversation,
+                &profile,
+                &transcript,
+            )?)
+        } else {
+            None
+        };
+        let prompt = VoicePrompt {
+            conversation: conversation.clone(),
+            profile: profile.clone(),
+            transcript: transcript.clone(),
+            history: history.clone(),
+            retained: retained.as_ref().map(|record| record.turn.clone()),
+            output_tokens: config.max_reply_tokens,
+            voice: voice.clone(),
+            speed,
+        };
+        let outcome = reply(
+            &scoped,
+            current_worker,
+            prompt,
+            retained,
+            &mut output,
+            &mut input,
+            &shutdown,
+        )
+        .await?;
+        if outcome.closed {
+            return Ok(());
+        }
+        if !retain_transcript && !outcome.heard.trim().is_empty() {
+            history.push(context_message(transcript));
+            let mut answer = context_message(outcome.heard);
+            answer.role = "assistant".into();
+            history.push(answer);
+            if history.len() > 20 {
+                history.drain(..history.len() - 20);
             }
         }
+        worker = outcome.worker.or_else(|| {
+            config
+                .worker
+                .as_ref()
+                .and_then(|worker| SpeechWorker::spawn(worker).ok())
+        });
+        if worker.is_none() {
+            return Err("speech_backend_unavailable");
+        }
+        send(&mut output, json!({"type":"status","status":"listening"})).await?;
     }
+}
+
+struct RetainedTurn {
+    store: Store,
+    turn: Turn,
+    heard: String,
+    finished: bool,
+}
+impl RetainedTurn {
+    fn begin(
+        store: &Store,
+        conversation: &str,
+        profile: &str,
+        text: &str,
+    ) -> Result<Self, &'static str> {
+        let input = NewTurn {
+            client_message_id: uuid::Uuid::new_v4().to_string(),
+            profile_id: profile.into(),
+            text: text.into(),
+            retry_of: None,
+            attachment_ids: Vec::new(),
+        };
+        let Begin::Started(turn) = store
+            .begin(conversation, &input)
+            .map_err(|_| "conversation_busy")?
+        else {
+            return Err("conversation_busy");
+        };
+        Ok(Self {
+            store: store.clone(),
+            turn,
+            heard: String::new(),
+            finished: false,
+        })
+    }
+    fn finish(&mut self, status: &str, error: Option<&str>) -> Result<(), &'static str> {
+        self.store
+            .finish(&self.turn.id, status, &self.heard, error)
+            .map_err(|_| "storage_error")?;
+        self.finished = true;
+        Ok(())
+    }
+}
+impl Drop for RetainedTurn {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self
+                .store
+                .finish(&self.turn.id, "cancelled", &self.heard, Some("interrupted"));
+        }
+    }
+}
+
+struct ReplyOutcome {
+    worker: Option<SpeechWorker>,
+    heard: String,
+    closed: bool,
+}
+
+async fn reply<S, R>(
+    chat: &Chat,
+    worker: SpeechWorker,
+    prompt: VoicePrompt,
+    mut retained: Option<RetainedTurn>,
+    output: &mut S,
+    input: &mut R,
+    shutdown: &CancellationToken,
+) -> Result<ReplyOutcome, &'static str>
+where
+    S: Sink<Message, Error = axum::Error> + Unpin,
+    R: Stream<Item = Result<Message, axum::Error>> + Unpin,
+{
+    let id = retained
+        .as_ref()
+        .map(|record| record.turn.id.clone())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let (sender, mut receiver) = mpsc::channel(2);
+    let cancel = shutdown.child_token();
+    let task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(produce(
+        chat.clone(),
+        worker,
+        prompt,
+        sender,
+        cancel.clone(),
+    )));
+    let mut pending = VecDeque::<(u32, String)>::new();
+    let mut heard = String::new();
+    let mut ended = false;
+    let mut speaking = false;
+    let deadline = tokio::time::sleep(Duration::from_secs(chat.voice_config().max_reply_seconds));
+    tokio::pin!(deadline);
+    send(
+        output,
+        json!({"type":"status","status":"thinking","turn":id}),
+    )
+    .await?;
+    let outcome = loop {
+        if ended && pending.is_empty() {
+            break None;
+        }
+        tokio::select! {
+            biased;
+            _=shutdown.cancelled()=>break Some((true,"interrupted")),
+            _=&mut deadline=>break Some((false,"voice_timeout")),
+            message=input.next()=>match message{
+                Some(Ok(Message::Text(text)))=>match serde_json::from_str::<Control>(&text).map_err(|_|"invalid_control")?{
+                    Control::Played{turn,sequence} if turn==id=>{
+                        if let Some((expected,text))=pending.front() && *expected==sequence{
+                            heard.push_str(text);if let Some(record)=retained.as_mut(){record.heard=heard.clone();}
+                            pending.pop_front();
+                        }
+                    }
+                    Control::Interrupt|Control::EndTurn=>break Some((false,"interrupted")),
+                    Control::Hangup=>break Some((true,"interrupted")),
+                    Control::Played{..}=>{},Control::Start{..}=>break Some((true,"invalid_control")),
+                },
+                None|Some(Ok(Message::Close(_)))|Some(Err(_))=>break Some((true,"interrupted")),
+                _=>{}, // Ignore capture while playing; the client may explicitly barge in.
+            },
+            chunk=receiver.recv(),if !ended && pending.len()<2=>match chunk{
+                Some(chunk)=>{
+                    if !speaking{send(output,json!({"type":"status","status":"speaking","turn":id})).await?;speaking=true;}
+                    send(output,json!({"type":"audio","turn":id,"sequence":chunk.sequence,"text":chunk.text,"audio":chunk.audio,"sample_rate":24_000})).await?;
+                    pending.push_back((chunk.sequence,chunk.text));
+                }
+                None=>ended=true,
+            }
+        }
+    };
+    if let Some((closed, error)) = outcome {
+        cancel.cancel();
+        task.abort();
+        let _ = task.await;
+        if let Some(record) = retained.as_mut() {
+            record.finish("cancelled", Some(error))?;
+        }
+        if !closed {
+            send(output, json!({"type":"interrupted","turn":id,"code":error})).await?;
+        }
+        return Ok(ReplyOutcome {
+            worker: None,
+            heard,
+            closed,
+        });
+    }
+    let (worker, result) = task.await.map_err(|_| "speech_backend_unavailable")?;
+    match result {
+        Ok(()) => {
+            if let Some(record) = retained.as_mut() {
+                record.finish("committed", None)?;
+            }
+            send(output, json!({"type":"completed","turn":id})).await?;
+        }
+        Err(error) => {
+            if let Some(record) = retained.as_mut() {
+                record.finish("failed", Some(error))?;
+            }
+            send(output, json!({"type":"turn_error","turn":id,"code":error})).await?;
+        }
+    }
+    Ok(ReplyOutcome {
+        worker: Some(worker),
+        heard,
+        closed: false,
+    })
 }
 
 struct Listening {
@@ -200,7 +514,6 @@ struct Listening {
     heard_speech: bool,
     silence_ms: usize,
 }
-
 impl Listening {
     fn new(seconds: usize) -> Self {
         Self {
@@ -218,10 +531,10 @@ impl Listening {
         self.heard_speech = false;
         self.silence_ms = 0;
     }
-    async fn observe(
+    async fn observe<S: Sink<Message, Error = axum::Error> + Unpin>(
         &mut self,
         worker: &mut SpeechWorker,
-        socket: &mut WebSocket,
+        socket: &mut S,
         language: &str,
         automatic: bool,
         threshold: usize,
@@ -257,16 +570,17 @@ impl Listening {
                     socket,
                     json!({"type":"transcript","text":text,"final":false}),
                 )
-                .await
-                .map_err(|_| "disconnected")?;
+                .await?;
             }
         }
         Ok(false)
     }
 }
+
 pub(crate) fn routes(chat: Chat) -> Router {
     Router::new()
         .route("/v1/voice", get(status))
         .route("/v1/voice/call", get(connect))
+        .route("/v1/voice/preview", post(preview))
         .with_state(chat)
 }
