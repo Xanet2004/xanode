@@ -4,11 +4,13 @@ import { api, type ServerConnection } from './chat';
 interface Root { id: string; device: string; writable: boolean; git?: {branch: string; commit: string} | null; instructions?: string | null }
 interface Task { id: string; title: string; plan: string; revision: number }
 interface Run { id: string; task_id: string; task_revision: number; command: string; status: string; exit_code: number | null; stdout: string; stderr: string; truncated: boolean }
-interface Project { roots: Root[]; tasks: Task[]; decisions: {id: string; text: string}[]; commands: {id: string; root: string}[]; runs: Run[] }
+interface Project { preferences: {icon: string; color: string}; roots: Root[]; tasks: Task[]; decisions: {id: string; text: string}[]; commands: {id: string; root: string}[]; runs: Run[] }
 interface Preview { request: {task_id:string;revision:number;command:string}; root:string; image:string; argv:string[]; snapshot_digest:string }
 
-export default function ProjectPanel({connection,online}:{connection:ServerConnection;online:boolean}) {
+export default function ProjectPanel({connection,online,preferencesChanged}:{connection:ServerConnection;online:boolean;preferencesChanged:()=>Promise<void>}) {
   const [project,setProject]=useState<Project>();
+  const [icon,setIcon]=useState('');
+  const [color,setColor]=useState('');
   const [taskId,setTaskId]=useState('');
   const [title,setTitle]=useState('');
   const [plan,setPlan]=useState('');
@@ -24,15 +26,18 @@ export default function ProjectPanel({connection,online}:{connection:ServerConne
   const selected=project?.tasks.find(task=>task.id===taskId);
   const root=rootId||project?.roots[0]?.id||'';
   const testCommand=command||project?.commands[0]?.id||'';
-  async function load(){setProject(await request<Project>('/project'));setPreview(undefined);}
+  async function load(){const value=await request<Project>('/project');setProject(value);setIcon(value.preferences.icon);setColor(value.preferences.color);setPreview(undefined);}
   async function action(job:()=>Promise<void>){setBusy(true);setNotice('');try{await job();}catch(e){setNotice(e instanceof Error?e.message:'Project request failed.');}finally{setBusy(false);}}
   function chooseTask(id:string){const task=project?.tasks.find(item=>item.id===id);setTaskId(id);setTitle(task?.title||'');setPlan(task?.plan||'');setPreview(undefined);}
   const enabled=online&&!busy;
   return <section aria-label="Project coding">
     <button disabled={!enabled} onClick={()=>void action(load)}>Load project details</button>
     {project&&<>
+      <label>Project icon <input value={icon} maxLength={16} onChange={event=>setIcon(event.target.value)}/></label>
+      <label>Project color <input value={color} maxLength={7} placeholder="#RRGGBB" onChange={event=>setColor(event.target.value)}/></label>
+      <button disabled={!enabled} onClick={()=>void action(async()=>{await request('/project','POST',{icon,color});await load();await preferencesChanged();})}>Save project appearance</button>
       {project.roots.length===0&&<p>No authorized project roots configured.</p>}
-      {project.roots.map(item=><details key={item.id}><summary>{item.id} · {item.device} · {item.writable?'Writable':'Read only'}</summary><p>{item.git?`${item.git.branch} · ${item.git.commit}`:'Git metadata unavailable'}</p>{item.instructions&&<pre>{item.instructions}</pre>}</details>)}
+      {project.roots.map(item=><details key={item.id}><summary>{item.id} · {item.device} · {item.writable?'Writable':'Read only'}</summary><p>{item.git?`${item.git.branch} · ${item.git.commit}`:'Git metadata unavailable'}</p>{item.instructions&&<pre>{item.instructions}</pre>}<button disabled={!enabled} onClick={()=>void action(async()=>{await request('/project/open-root','POST',{root:item.id});setNotice('File manager requested on the Core device.');})}>Open project directory</button></details>)}
       <label>Project task <select value={taskId} disabled={!enabled} onChange={event=>chooseTask(event.target.value)}><option value="">New task</option>{project.tasks.map(task=><option key={task.id} value={task.id}>{task.title} (r{task.revision})</option>)}</select></label>
       <label>Task title <input value={title} maxLength={200} onChange={event=>setTitle(event.target.value)}/></label>
       <label>Task plan <textarea value={plan} maxLength={8192} onChange={event=>setPlan(event.target.value)}/></label>

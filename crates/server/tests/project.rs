@@ -84,6 +84,18 @@ async fn project_workflow_executes_real_isolated_test_when_configured() {
     let (_, separate_root) = request(&app, &other.id, "GET", "/v1/project", Value::Null).await;
     assert_eq!(own_root["roots"][0]["id"], "repo");
     assert_eq!(
+        request(
+            &app,
+            &workspace.id,
+            "POST",
+            "/v1/project/open-root",
+            json!({"root":"other-repo"})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
         separate_root["roots"][0]["instructions"],
         "Other project instructions.\n"
     );
@@ -349,4 +361,25 @@ async fn project_metadata_routes_are_workspace_scoped() {
     let (_, isolated) = request(&app, &other.id, "GET", "/v1/project", Value::Null).await;
     assert_eq!(own["tasks"][0]["revision"], 2);
     assert_eq!(isolated["tasks"], json!([]));
+    assert_eq!(
+        request(
+            &app,
+            &project.id,
+            "POST",
+            "/v1/project",
+            json!({"icon":"R","color":"#55aa88"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, items) = request(&app, "personal", "GET", "/v1/workspaces", Value::Null).await;
+    let item = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == project.id)
+        .unwrap();
+    assert_eq!(item["icon"], "R");
+    assert_eq!(item["color"], "#55aa88");
 }

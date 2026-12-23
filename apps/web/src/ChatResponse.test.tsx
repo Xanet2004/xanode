@@ -14,3 +14,10 @@ it('renders basic Markdown and excludes untrusted external content', () => {
   expect(html).not.toContain('file:///');
   expect(html).not.toContain('<script>');
 });
+
+it('highlights supported fenced code while escaping markup', () => {
+  const html = renderToStaticMarkup(<ChatMarkdown text={'```rust\nlet value = "<script>";\n```'}/>);
+  expect(html).toContain('hljs-keyword');
+  expect(html).toContain('&lt;script&gt;');
+  expect(html).not.toContain('<script>');
+});

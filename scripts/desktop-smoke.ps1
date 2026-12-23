@@ -123,6 +123,7 @@ try {
     Invoke-Button 'Refresh status'
     $null = Wait-Element 'Online'
     $null = Wait-Element ((Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package.json') -Raw | ConvertFrom-Json).version)
+    Set-Message 'Synthetic native conversation' 'Title'
     Invoke-Button 'New conversation'
     Set-Message 'Synthetic native chat message'
     Invoke-Button 'Send'
@@ -156,6 +157,17 @@ try {
     }
     if (!$workspaceCreated) { throw 'Native workspace creation failed.' }
     Invoke-Button 'Workspaces'
+    if (-not [NativeSmokeWindow]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, 0, 0, 950, 780, 0x0006)) { throw 'Resize failed.' }
+    if ($null -eq (Find-Element 'Load projects')) { Invoke-Button 'Projects' }
+    Invoke-Button 'Load projects'
+    Invoke-Button 'Synthetic native project'
+    $null = Wait-Element 'Workspace: Synthetic native project'
+    Invoke-Button 'Personal'
+    $null = Wait-Element 'Workspace: Personal'
+    Invoke-Button 'Hide projects'
+    $history = Invoke-RestMethod "$origin/v1/conversations"
+    if ($history.Count -ne 1) { throw 'Personal conversation missing after project navigation.' }
+    Invoke-Button 'Synthetic native conversation'
     Invoke-Button 'Memories'
     Set-Message 'Synthetic native memory' 'New memory'
     Invoke-Button 'Save memory'
@@ -213,7 +225,7 @@ try {
     if ($messages.messages.Count -ne 4 -or $messages.messages[1].status -ne 'committed' -or $messages.messages[2].attachments.Count -ne 1 -or $messages.messages[3].error -ne 'vision_unavailable') { throw 'Native chat and image history were not restored.' }
     $memory = Invoke-RestMethod "$origin/v1/memory"
     if ($memory.items.Count -ne 1 -or $memory.items[0].text -ne 'Synthetic native memory') { throw 'Native memory was not restored.' }
-    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, memory, image preview/removal and unsupported model error, restart persistence, offline/reconnect, Core independence.'
+    Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, project navigation, memory, image preview/removal and unsupported model error, restart persistence, offline/reconnect, Core independence.'
 } finally {
     foreach ($process in @($desktop, $server)) {
         if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }

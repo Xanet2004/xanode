@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn, type Attachment } from './chat';
+import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn, type Attachment, type Workspace } from './chat';
 import ModelSettings from './ModelSettings';
 import { ChatMarkdown, TurnActivity } from './ChatResponse';
 
@@ -14,7 +14,7 @@ function fileData(file: File):Promise<string>{
 }
 function textPreview(data:string):string{try{if(data.length>MAX_TEXT_BYTES*2)return 'File preview exceeds limits.';return new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(data),char=>char.charCodeAt(0)));}catch{return 'File preview unavailable.';}}
 
-export default function ChatPanel({ online, connection }: { online: boolean; connection: ServerConnection }) {
+export default function ChatPanel({ online, connection, workspaces, setWorkspaces, selectWorkspace }: { online: boolean; connection: ServerConnection; workspaces: Workspace[]; setWorkspaces: (items: Workspace[]) => void; selectWorkspace: (id: string) => void }) {
   const api = useCallback(<T,>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) => requestApi<T>(path, method, body, signal, connection), [connection]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [models, setModels] = useState<Model[]>([]);
@@ -219,6 +219,13 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   return (
     <section className="chat-panel" aria-label="Chat">
       <div className="chat-sidebar">
+        {!connection.token && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(connection.origin) && <details open={workspaces.length ? true : undefined}>
+          <summary>Projects</summary>
+          <button disabled={!online || busy || !!partial} onClick={() => void api<Workspace[]>('/workspaces').then(setWorkspaces).catch(report)}>Load projects</button>
+          <nav aria-label="Project navigation" className="project-navigation">
+            {workspaces.filter(w => !w.archived && (w.kind === 'project' || w.kind === 'personal')).map(w => <button key={w.id} disabled={!online || busy || !!partial} aria-pressed={(connection.workspace || 'personal') === w.id} style={{borderLeft: w.color ? `4px solid ${w.color}` : undefined}} onClick={() => selectWorkspace(w.id)}>{w.icon ? `${w.icon} ` : ''}{w.title}</button>)}
+          </nav>
+        </details>}
         <h2>Conversations</h2>
         <input aria-label="Conversation title" value={title} onChange={e => setTitle(e.target.value)} placeholder="New conversation" maxLength={100} />
         <button disabled={!online || busy || !profile} onClick={() => void create()}>New conversation</button>

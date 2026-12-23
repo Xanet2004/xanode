@@ -1,23 +1,28 @@
-import { useState } from 'react';
-import { api, type ServerConnection } from './chat';
+import { useEffect, useState } from 'react';
+import { api, type ServerConnection, type Workspace } from './chat';
 import ProjectPanel from './ProjectPanel';
 
-interface Workspace { id: string; kind: string; title: string; archived: boolean }
 interface ArchiveStatus { configured: boolean; outbox: { pending: number; conflicts: number; verified: number; cached: number } }
 
-export default function WorkspacePanel({ online, connection, select }: { online: boolean; connection: ServerConnection; select: (id: string) => void }) {
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [grants, setGrants] = useState<string[]>([]);
+export default function WorkspacePanel({ online, connection, select, workspaces, setWorkspaces }: { online: boolean; connection: ServerConnection; select: (id: string) => void; workspaces:Workspace[]; setWorkspaces:(items:Workspace[])=>void }) {
+  const [grantState, setGrantState] = useState<{workspace:string;ids:string[]}>({workspace:'',ids:[]});
   const [status, setStatus] = useState<ArchiveStatus | null>(null);
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState('project');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const current = connection.workspace || 'personal';
+  const grants=grantState.workspace===current?grantState.ids:[];
+  useEffect(()=>{
+    if(!online)return;
+    const controller=new AbortController();
+    void api<string[]>(`/workspaces/${current}/grants`,'GET',undefined,controller.signal,connection).then(ids=>setGrantState({workspace:current,ids})).catch(()=>{if(!controller.signal.aborted)setError('Workspace grants unavailable.');});
+    return()=>controller.abort();
+  },[online,current,connection]);
   const request = <T,>(path: string, method = 'GET', body?: unknown) => api<T>(path, method, body, undefined, connection);
   async function load() {
     setWorkspaces(await request<Workspace[]>('/workspaces'));
-    setGrants(await request<string[]>(`/workspaces/${current}/grants`));
+    setGrantState({workspace:current,ids:await request<string[]>(`/workspaces/${current}/grants`)});
     setStatus(await request<ArchiveStatus>('/storage/status'));
   }
   async function action(job: () => Promise<void>) {
@@ -30,18 +35,18 @@ export default function WorkspacePanel({ online, connection, select }: { online:
     <strong>Workspace: {selected?.title || (current === 'personal' ? 'Personal' : current)}</strong>
     <button disabled={!online || busy} onClick={() => void action(load)}>Load workspaces</button>
     {workspaces.length > 0 && <>
-      <label>Active workspace <select disabled={busy} value={current} onChange={event => { const id=event.target.value; void action(async()=>{setGrants(await request<string[]>(`/workspaces/${id}/grants`));select(id);}); }}>
+      <label>Active workspace <select disabled={busy} value={current} onChange={event => select(event.target.value)}>
         {workspaces.filter(w => !w.archived).map(w => <option key={w.id} value={w.id}>{w.title} ({w.kind})</option>)}
       </select></label>
       <label>Title <input value={title} onChange={event => setTitle(event.target.value)} maxLength={200} /></label>
       <label>Type <select value={kind} onChange={event => setKind(event.target.value)}><option value="project">Project</option><option value="story">Story</option></select></label>
       <button disabled={busy || !title.trim()} onClick={() => void action(async () => { await request('/workspaces', 'POST', {title,kind}); setTitle(''); await load(); })}>Create workspace</button>
       <button disabled={busy || !title.trim()} onClick={() => void action(async () => { await request(`/workspaces/${current}`,'POST',{title,archived:false}); setTitle(''); await load(); })}>Rename workspace</button>
-      {selected && !['personal','global'].includes(current) && <button disabled={busy} onClick={() => void action(async () => { await request(`/workspaces/${current}`,'POST',{title:selected.title,archived:true}); setWorkspaces(await request<Workspace[]>('/workspaces'));setGrants(await request<string[]>('/workspaces/personal/grants'));select('personal'); })}>Archive workspace</button>}
+      {selected && !['personal','global'].includes(current) && <button disabled={busy} onClick={() => void action(async () => { await request(`/workspaces/${current}`,'POST',{title:selected.title,archived:true}); setWorkspaces(await request<Workspace[]>('/workspaces'));select('personal'); })}>Archive workspace</button>}
       {workspaces.filter(w=>w.archived).map(w=><button key={w.id} disabled={busy} onClick={()=>void action(async()=>{await request(`/workspaces/${w.id}`,'POST',{title:w.title,archived:false});await load();})}>Restore {w.title}</button>)}
       <strong>Read access to other workspaces</strong>
-      {workspaces.filter(w => !w.archived && w.id !== current).map(w => <label key={w.id}><input disabled={busy} type="checkbox" checked={grants.includes(w.id)} onChange={event => { const enabled=event.target.checked; void action(async () => { await request(`/workspaces/${current}/grants`,'POST',{target_id:w.id,enabled}); await load(); }); }} />{w.title}</label>)}
-      {selected?.kind==='project' && <ProjectPanel key={current} connection={connection} online={online&&!busy}/>}
+      {workspaces.filter(w => !w.archived && w.id !== current).map(w => <label key={w.id}><input disabled={busy || grantState.workspace!==current} type="checkbox" checked={grants.includes(w.id)} onChange={event => { const enabled=event.target.checked; void action(async () => { await request(`/workspaces/${current}/grants`,'POST',{target_id:w.id,enabled}); await load(); }); }} />{w.title}</label>)}
+      {selected?.kind==='project' && <ProjectPanel key={current} connection={connection} online={online&&!busy} preferencesChanged={async()=>setWorkspaces(await request<Workspace[]>('/workspaces'))}/>}
     </>}
     {status && <p>Archive {status.configured ? 'configured' : 'disabled'} · Pending {status.outbox.pending} · Conflicts {status.outbox.conflicts}</p>}
     {error && <p role="alert">{error}</p>}

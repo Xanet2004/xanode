@@ -11,6 +11,10 @@ pub struct Workspace {
     pub kind: String,
     pub title: String,
     pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl Store {
@@ -31,7 +35,7 @@ impl Store {
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
         let db = self.db()?;
         let mut statement = db.prepare(
-            "SELECT id,kind,title,archived FROM workspaces ORDER BY archived,kind,title,id",
+            "SELECT w.id,w.kind,w.title,w.archived,NULLIF(p.icon,''),NULLIF(p.color,'') FROM workspaces w LEFT JOIN project_preferences p ON p.workspace_id=w.id ORDER BY w.archived,w.kind,w.title,w.id",
         )?;
         Ok(statement
             .query_map([], |r| {
@@ -40,6 +44,8 @@ impl Store {
                     kind: r.get(1)?,
                     title: r.get(2)?,
                     archived: r.get(3)?,
+                    icon: r.get(4)?,
+                    color: r.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -67,6 +73,8 @@ impl Store {
             kind: kind.into(),
             title: title.into(),
             archived: false,
+            icon: None,
+            color: None,
         })
     }
 

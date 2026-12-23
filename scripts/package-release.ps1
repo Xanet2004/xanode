@@ -22,7 +22,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $launcher) -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repo 'docs/installation.md') -Destination (Join-Path $stage 'INSTALL.md')
     Copy-Item -LiteralPath (Join-Path $repo 'config.example.toml') -Destination $stage
-    foreach ($document in @('remote-development.md','memory-development.md','synology-storage.md','vision-development.md','tools-development.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
+    foreach ($document in @('remote-development.md','memory-development.md','synology-storage.md','vision-development.md','tools-development.md','project-development.md')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'docs') $document) -Destination $stage }
     $deployment = Join-Path $stage 'synology'
     New-Item -ItemType Directory -Path $deployment | Out-Null
     foreach ($file in @('compose.yaml','.env.example','start.sh','init.sh','001-schema.sql','backup.sh','restore.sh','validate.ps1','validate.sh')) { Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'deploy/synology') $file) -Destination $deployment }

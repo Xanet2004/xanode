@@ -100,6 +100,10 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await expect(workspace.getByText('Workspace: Synthetic web project')).toBeVisible();
     const project=workspace.getByRole('region',{name:'Project coding'});
     await project.getByRole('button',{name:'Load project details'}).click();
+    await project.getByRole('textbox',{name:'Project icon'}).fill('R');
+    await project.getByRole('textbox',{name:'Project color'}).fill('#55aa88');
+    await project.getByRole('button',{name:'Save project appearance'}).click();
+    await expect(page.getByRole('navigation',{name:'Project navigation'}).getByRole('button',{name:'R Synthetic web project'})).toBeVisible();
     await project.getByRole('textbox',{name:'Task title'}).fill('Synthetic fixture task');
     await project.getByRole('textbox',{name:'Task plan'}).fill('Inspect and test the fixture');
     await project.getByRole('button',{name:'Create task'}).click();
@@ -114,7 +118,7 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await page.getByRole('textbox',{name:'New memory'}).fill('Synthetic project plum');
     await page.getByRole('button',{name:'Save memory'}).click();
     await expect(page.getByText('Synthetic project plum',{exact:true})).toBeVisible();
-    await workspace.getByRole('combobox',{name:'Active workspace'}).selectOption({label:'Personal (personal)'});
+    await page.getByRole('navigation',{name:'Project navigation'}).getByRole('button',{name:'Personal',exact:true}).click();
     await expect(page.getByRole('button',{name:'First synthetic conversation',exact:true})).toBeVisible();
     await page.getByText('Memories',{exact:true}).click();
     await page.getByRole('textbox',{name:'Search memories'}).fill('plum');

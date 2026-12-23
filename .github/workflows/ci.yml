@@ -93,11 +93,12 @@ jobs:
           cargo test --workspace --locked
           cargo build --workspace --locked
           cargo build -p xanode-desktop -p xanode-server --release --locked
-      - name: Linux isolated terminal and MCP fixture
+      - name: Linux isolated terminal, MCP and project fixtures
         if: runner.os == 'Linux'
         run: |
           docker pull busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
           XANODE_TEST_DOCKER="$(command -v docker)" cargo test -p xanode-server terminal::tests::real_sandbox_when_configured --locked
+          XANODE_TEST_DOCKER="$(command -v docker)" cargo test -p xanode-server --test project project_workflow_executes_real_isolated_test_when_configured --locked
       - name: Install Chromium and Linux browser dependencies
         if: runner.os == 'Linux'
         run: pnpm --filter @xanode/web exec playwright install --with-deps chromium

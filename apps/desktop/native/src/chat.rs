@@ -503,10 +503,14 @@ struct Workspace {
     kind: String,
     title: String,
     archived: bool,
+    icon: Option<String>,
+    color: Option<String>,
 }
 
 #[derive(Default)]
 struct ProjectDraft {
+    icon: String,
+    color: String,
     task: String,
     title: String,
     plan: String,
@@ -607,6 +611,7 @@ pub struct ChatApp {
     settings_open: bool,
     connection_open: bool,
     sidebar_open: bool,
+    project_navigation_open: bool,
     diagnostics: HashMap<String, Option<Value>>,
     diagnostics_expanded: HashSet<String>,
     activity_history: HashMap<String, Turn>,
@@ -734,6 +739,7 @@ impl ChatApp {
             settings_open: false,
             connection_open: false,
             sidebar_open: true,
+            project_navigation_open: false,
             diagnostics: HashMap::new(),
             diagnostics_expanded: HashSet::new(),
             activity_history: HashMap::new(),
@@ -853,12 +859,16 @@ impl ChatApp {
             let draft = &mut self.project_draft;
             let status = &self.project_status;
             egui::ScrollArea::vertical().id_salt("project-panel").max_height(380.0).show(ui,|ui|{
+                let label=ui.label("Project icon").id;ui.add(egui::TextEdit::singleline(&mut draft.icon).char_limit(16)).labelled_by(label);
+                let label=ui.label("Project color (#RRGGBB)").id;ui.add(egui::TextEdit::singleline(&mut draft.color).char_limit(7)).labelled_by(label);
+                if ui.add_enabled(enabled,egui::Button::new("Save project appearance")).clicked(){action=Some(ProjectAction::Save("/project".into(),json!({"icon":draft.icon,"color":draft.color})));}
                 if roots.is_empty(){ui.label("No authorized project roots configured.");}
                 for root in roots {
                     ui.collapsing(root["id"].as_str().unwrap_or("Project root"),|ui|{
                         ui.label(format!("{} · {}",root["device"].as_str().unwrap_or("Local"),if root["writable"]==true{"Writable"}else{"Read only"}));
                         if let Some(branch)=root["git"]["branch"].as_str(){ui.label(format!("{} · {}",branch,root["git"]["commit"].as_str().unwrap_or("")));}else{ui.label("Git metadata unavailable");}
                         if let Some(instructions)=root["instructions"].as_str(){ui.label(instructions);}
+                        if ui.add_enabled(enabled,egui::Button::new("Open project directory")).clicked(){action=Some(ProjectAction::Save("/project/open-root".into(),json!({"root":root["id"]})));}
                     });
                 }
                 ui.separator();
@@ -1332,6 +1342,22 @@ impl ChatApp {
                     }
                 }
                 Update::Project(status) => {
+                    self.project_draft.icon = status["preferences"]["icon"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .into();
+                    self.project_draft.color = status["preferences"]["color"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .into();
+                    if let Some(workspace) = self
+                        .workspaces
+                        .iter_mut()
+                        .find(|workspace| workspace.id == self.client.workspace)
+                    {
+                        workspace.icon = Some(self.project_draft.icon.clone());
+                        workspace.color = Some(self.project_draft.color.clone());
+                    }
                     self.project_status = status;
                     self.project_draft.preview = Value::Null;
                     self.busy = false;
@@ -2211,6 +2237,34 @@ impl eframe::App for ChatApp {
                     .default_size(210.)
                     .resizable(true)
                     .show(ui, |ui| {
+                        if self.client.token.is_empty() && (self.client.origin.starts_with("http://127.0.0.1:") || self.client.origin.starts_with("http://localhost:")) {
+                            let mut workspace_choice = self.client.workspace.clone();
+                            let enabled = self.online && !self.busy && self.partial().is_none();
+                            if ui.button(if self.project_navigation_open { "Hide projects" } else { "Projects" }).clicked() {
+                                self.project_navigation_open = !self.project_navigation_open;
+                            }
+                            if self.project_navigation_open {
+                                if ui.add_enabled(enabled, egui::Button::new("Load projects")).clicked() {
+                                    self.load_workspaces(&ctx);
+                                }
+                                egui::ScrollArea::vertical().id_salt("project-navigation").max_height(180.).show(ui, |ui| {
+                                    for workspace in self.workspaces.iter().filter(|w| !w.archived && (w.kind == "project" || w.kind == "personal")) {
+                                        ui.push_id(&workspace.id, |ui| {
+                                            ui.horizontal(|ui| {
+                                                if let Some(color) = workspace.color.as_deref().and_then(|value| value.strip_prefix('#')).and_then(|hex| u32::from_str_radix(hex, 16).ok()) {
+                                                    ui.colored_label(egui::Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8), "●");
+                                                }
+                                                let label = format!("{}{}", workspace.icon.as_deref().filter(|icon| !icon.is_empty()).map(|icon| format!("{icon} ")).unwrap_or_default(), workspace.title);
+                                                if ui.add_enabled(enabled, egui::Button::selectable(workspace_choice == workspace.id, label)).clicked() {
+                                                    workspace_choice = workspace.id.clone();
+                                                }
+                                            });
+                                        });
+                                    }
+                                });
+                            }
+                            if workspace_choice != self.client.workspace { self.switch_workspace(&ctx, workspace_choice); }
+                        }
                         let title_label = ui.label("Title").id;
                         ui.add(
                             egui::TextEdit::singleline(&mut self.title)

@@ -45,3 +45,16 @@ In Workspaces, select a project and use **Load project details**. Create a task 
 Conversations accept explicitly selected UTF-8 text and common source/document files up to 128 KiB, alongside existing PNG, JPEG and WebP images. At most four combined attachments and 12 MiB of originals are permitted per draft. The local Core stores each original byte sequence and safe base filename in the conversation's workspace, retains message order and includes the original in the existing verified PostgreSQL message archive. Unsupported binary or unknown formats return an explicit error. No arbitrary path or document execution is accepted through this API.
 
 The clients support file selection and drag-and-drop; browser file clipboard items and native clipboard images use the existing paste handling. Native plain-text paste remains in the composer. File content is shown as escaped text and included only in the current request as untrusted evidence. It consumes the configured text context budget; a file that cannot fit fails with `attachment_context_limit` instead of silently truncating. Earlier attachments remain available in history and may be explicitly attached again. Original file and image bytes remain unchanged. Other binary formats (including PDF/Office), native clipboard file-list formats, and physical-device input acceptance remain future or manual tasks.
+
+## Project navigation and code rendering
+
+Open Projects in the chat sidebar to load and switch among active projects and the personal workspace. The owner can save an optional icon and hexadecimal color in project details. The workspace catalog exposes these preferences. Opening a directory is an explicit local-owner action: `POST /v1/project/open-root` accepts only `{ "root": "repo" }`, checks the active project's configured directory capability, and requests the native file manager on the Core device. Remote clients and model tools cannot invoke this action. A successful response means process launch was requested; the desktop session must support a file manager. Actual Windows Explorer and Linux desktop interaction remain manual acceptance.
+
+The native client uses its existing egui CommonMark syntax support. The web client uses Highlight.js 11.12.0 (BSD-3-Clause, [upstream](https://github.com/highlightjs/highlight.js)) with ten selected grammars, an escaped plain-text fallback, and a 16 KiB highlight limit. The bundled license is available under `licenses/highlight.js.txt`. No external content or runtime download is required.
+
+Manual acceptance checklist:
+
+- Open an explicitly authorized fixture directory in Windows Explorer and a Linux desktop file manager.
+- Exercise the native task plan, diff, confirmed test and memory promotion controls with an authorized project.
+- Verify native and browser drag-and-drop and clipboard attachment formats on physical devices.
+- Verify Linux GUI/Wayland, Android client behavior and actual Strata tool/vision requests alongside the existing remote, Synology and OpenVPN checklists.

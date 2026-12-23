@@ -1016,28 +1016,41 @@ mod tests {
     fn migration_disables_only_equivalent_active_facts_and_preserves_history() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("duplicate.sqlite");
-        let store = Store::open(&path).unwrap();
-        let original = store.workspace_memory().create("My name is Nori").unwrap();
+        let mut db = Connection::open(&path).unwrap();
+        for migration in [
+            include_str!("../migrations/001_initial.sql"),
+            include_str!("../migrations/002_devices.sql"),
+            include_str!("../migrations/003_memory.sql"),
+            include_str!("../migrations/004_profiles.sql"),
+            include_str!("../migrations/005_memory_references.sql"),
+            include_str!("../migrations/006_token_usage.sql"),
+            include_str!("../migrations/007_workspaces.sql"),
+            include_str!("../migrations/008_archive_outbox.sql"),
+            include_str!("../migrations/009_attachments.sql"),
+            include_str!("../migrations/010_tools.sql"),
+        ] {
+            db.execute_batch(migration).unwrap();
+        }
+        let original = Uuid::new_v4().to_string();
         let duplicate = Uuid::new_v4().to_string();
         let conflict = Uuid::new_v4().to_string();
-        {
-            let mut db = store.db().unwrap();
-            let tx = db.transaction().unwrap();
-            for (id, text) in [
-                (&duplicate, "user.name = Nori"),
-                (&conflict, "user.name = Riku"),
-            ] {
-                tx.execute("INSERT INTO memory_items(id,scope_id,digest,text,state,updated_at) VALUES(?1,?2,?3,?4,'active',1)",params![id,store.scope_id(),digest(text),text]).unwrap();
-                save_version(&tx, store.scope_id(), id).unwrap();
-                sync_chunk(&tx, store.scope_id(), id).unwrap();
-            }
-            tx.pragma_update(None, "user_version", 10).unwrap();
-            tx.commit().unwrap();
+        let tx = db.transaction().unwrap();
+        for (id, text, updated_at) in [
+            (&original, "My name is Nori", 2),
+            (&duplicate, "user.name = Nori", 1),
+            (&conflict, "user.name = Riku", 1),
+        ] {
+            let scope = "personal-assistant";
+            tx.execute("INSERT INTO memory_items(id,scope_id,digest,text,state,updated_at) VALUES(?1,?2,?3,?4,'active',?5)",params![id,scope,digest(text),text,updated_at]).unwrap();
+            save_version(&tx, scope, id).unwrap();
+            sync_chunk(&tx, scope, id).unwrap();
         }
-        drop(store);
+        tx.pragma_update(None, "user_version", 10).unwrap();
+        tx.commit().unwrap();
+        drop(db);
         let store = Store::open(&path).unwrap();
         let memory = store.workspace_memory();
-        assert_eq!(memory.get(&original.id).unwrap().state, "active");
+        assert_eq!(memory.get(&original).unwrap().state, "active");
         assert_eq!(memory.get(&duplicate).unwrap().state, "disabled");
         assert_eq!(memory.versions(&duplicate).unwrap().len(), 2);
         assert_eq!(memory.get(&conflict).unwrap().state, "active");

@@ -8,6 +8,7 @@ export function serverOrigin(value: string): string {
   return url.origin;
 }
 export interface ServerConnection { origin: string; token: string; workspace?: string }
+export interface Workspace { id:string; kind:string; title:string; archived:boolean; icon?:string; color?:string }
 const local: ServerConnection = { origin: localServer, token: '' };
 
 export interface Conversation { id: string; title: string; profile_id: string; created_at: number }

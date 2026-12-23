@@ -1,6 +1,21 @@
 import { Children, isValidElement, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
+import hljs from 'highlight.js/lib/core';
+import rust from 'highlight.js/lib/languages/rust';
+import javascript from 'highlight.js/lib/languages/javascript';
+import typescript from 'highlight.js/lib/languages/typescript';
+import python from 'highlight.js/lib/languages/python';
+import json from 'highlight.js/lib/languages/json';
+import bash from 'highlight.js/lib/languages/bash';
+import sql from 'highlight.js/lib/languages/sql';
+import xml from 'highlight.js/lib/languages/xml';
+import css from 'highlight.js/lib/languages/css';
+import cpp from 'highlight.js/lib/languages/cpp';
+import 'highlight.js/styles/github-dark.css';
 import { api, type ServerConnection, type ToolRequest, type Turn } from './chat';
+
+for (const [name, grammar] of Object.entries({rust,javascript,typescript,python,json,bash,sql,xml,css,cpp})) hljs.registerLanguage(name, grammar);
+hljs.registerAliases('rs', {languageName:'rust'});
 
 export function ChatMarkdown({ text }: { text: string }) {
   return <Markdown skipHtml disallowedElements={['img']} urlTransform={url => /^https?:\/\//i.test(url) ? url : ''} components={{
@@ -12,9 +27,14 @@ export function ChatMarkdown({ text }: { text: string }) {
 function CodeBlock({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState('');
   const child=Children.toArray(children)[0];
-  const value = isValidElement<{ children?: ReactNode }>(child) && typeof child.props.children === 'string' ? child.props.children : '';
+  const value = isValidElement<{ children?: ReactNode; className?: string }>(child) && typeof child.props.children === 'string' ? child.props.children : '';
+  const language = isValidElement<{className?:string}>(child) ? /^language-([a-z0-9_+-]+)$/i.exec(child.props.className || '')?.[1] : undefined;
+  let highlighted: string | undefined;
+  if (language && value.length <= 16384 && hljs.getLanguage(language)) {
+    try { highlighted = hljs.highlight(value, {language, ignoreIllegals:true}).value; } catch { /* Preserve plain text on grammar failure. */ }
+  }
   async function copy(){try{await navigator.clipboard.writeText(value);setNotice('Copied');}catch{setNotice('Clipboard unavailable');}}
-  return <div><button type="button" disabled={!value} onClick={() => void copy()}>Copy code</button> <small>{notice}</small><pre>{children}</pre></div>;
+  return <div><button type="button" disabled={!value} onClick={() => void copy()}>Copy code</button> <small>{notice}</small><pre>{highlighted === undefined ? children : <code className="hljs" dangerouslySetInnerHTML={{__html:highlighted}}/>}</pre></div>;
 }
 
 export function TurnActivity({ id, live, connection }: { id: string; live?: Turn; connection: ServerConnection }) {

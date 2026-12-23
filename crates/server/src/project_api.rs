@@ -114,6 +114,58 @@ async fn run_test(
     Ok(Json(json!(run)))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenRoot {
+    root: String,
+}
+
+async fn open_root(
+    ScopedChat(chat): ScopedChat,
+    Json(input): Json<OpenRoot>,
+) -> Result<StatusCode, ApiError> {
+    let path = chat
+        .project_files()
+        .ok_or(StoreError::NotFound)?
+        .authorized_project_directory(chat.store(), &input.root)?;
+    #[cfg(windows)]
+    let (executable, path) = {
+        let value = path.to_str().ok_or(StoreError::Invalid)?;
+        let path = if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+            std::path::PathBuf::from(format!(r"\\{unc}"))
+        } else {
+            std::path::PathBuf::from(value.strip_prefix(r"\\?\").unwrap_or(value))
+        };
+        if !path.is_absolute() {
+            return Err(StoreError::Invalid.into());
+        }
+        let system = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or(StoreError::Invalid)?;
+        (system.join("explorer.exe"), path)
+    };
+    #[cfg(not(windows))]
+    let executable = "xdg-open";
+    let mut child = tokio::process::Command::new(executable)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "file_manager_unavailable",
+                "The native file manager could not be started on the Core device.",
+            )
+        })?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn routes(chat: Chat) -> Router {
     Router::new()
         .route("/v1/project", get(project).post(preferences))
@@ -123,5 +175,6 @@ pub fn routes(chat: Chat) -> Router {
         .route("/v1/project/source", post(source))
         .route("/v1/project/tests/preview", post(preview_test))
         .route("/v1/project/tests/run", post(run_test))
+        .route("/v1/project/open-root", post(open_root))
         .with_state(chat)
 }

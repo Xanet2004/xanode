@@ -77,6 +77,18 @@ fn validate_git_directory(dir: &Dir, budget: &mut usize, depth: usize) -> Result
 }
 
 impl Root {
+    fn verified_path(&self) -> Result<PathBuf> {
+        let actual = Dir::open_ambient_dir(&self.path, ambient_authority()).map_err(io_error)?;
+        let previous = self.dir.dir_metadata().map_err(io_error)?;
+        let current = actual.dir_metadata().map_err(io_error)?;
+        if previous.dev() != current.dev() || previous.ino() != current.ino() {
+            return Err(StoreError::Invalid);
+        }
+        if self.path.canonicalize().map_err(io_error)? != self.path {
+            return Err(StoreError::Invalid);
+        }
+        Ok(self.path.clone())
+    }
     fn repository(&self) -> Result<git2::Repository> {
         let metadata = self.dir.open_dir_nofollow(".git").map_err(io_error)?;
         let config = read(&metadata, "config")?
@@ -93,13 +105,8 @@ impl Root {
             return Err(StoreError::Invalid);
         }
         validate_git_directory(&metadata, &mut 100_000, 0)?;
-        let actual = Dir::open_ambient_dir(&self.path, ambient_authority()).map_err(io_error)?;
-        let previous = self.dir.dir_metadata().map_err(io_error)?;
-        let current = actual.dir_metadata().map_err(io_error)?;
-        if previous.dev() != current.dev() || previous.ino() != current.ino() {
-            return Err(StoreError::Invalid);
-        }
-        git2::Repository::open_bare(self.path.join(".git")).map_err(|_| StoreError::Invalid)
+        git2::Repository::open_bare(self.verified_path()?.join(".git"))
+            .map_err(|_| StoreError::Invalid)
     }
 }
 
@@ -717,6 +724,11 @@ impl DeviceFiles {
 
     pub fn has_project_root(&self, store: &Store, id: &str) -> bool {
         store.require_project().is_ok() && self.root(store.workspace_id(), id, false).is_ok()
+    }
+
+    pub fn authorized_project_directory(&self, store: &Store, id: &str) -> Result<PathBuf> {
+        store.require_project()?;
+        self.root(store.workspace_id(), id, false)?.verified_path()
     }
 
     pub fn project_source_tool(

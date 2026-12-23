@@ -678,6 +678,17 @@ mod tests {
                 .is_empty()
         );
         let scoped = store.for_workspace(&workspace.id).unwrap();
+        assert_eq!(
+            files
+                .authorized_project_directory(&scoped, "fixture")
+                .unwrap(),
+            dir.path().join("repo").canonicalize().unwrap()
+        );
+        assert!(
+            files
+                .authorized_project_directory(&store.for_workspace(&other.id).unwrap(), "fixture")
+                .is_err()
+        );
         let path = dir.path().join("repo/AGENTS.md");
         std::fs::write(&path, "Review the corrected fixture.\n").unwrap();
         let changes = files

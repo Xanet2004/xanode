@@ -22,8 +22,10 @@ For v0.4.0, stop any older Core and create a verified SQLite snapshot before sta
 
 v0.5.0 adds local image attachments and vision. Follow the [vision guide](vision-development.md) to select a compatible model and configure an optional delegate. On Linux, native file selection requires a supported XDG desktop portal backend and libdbus or Zenity, depending on the desktop environment. Windows uses the native file dialog.
 
-For v0.6.0 upgrades, stop the older Core first and make a verified SQLite snapshot before launching the new executable. If the previous Core is still listening on port 3210, the desktop will connect to that instance and show its older version. The optional tools, Device Agent, terminal and MCP configuration is documented in [tools-development.md](tools-development.md).
+For v0.7.0 upgrades, stop the older Core first and make a verified SQLite snapshot before launching the new executable. If the previous Core is still listening on port 3210, the desktop will connect to that instance and show its older version. The optional tools, Device Agent, terminal and MCP configuration is documented in [tools-development.md](tools-development.md).
 
 ## Packaging workflow
 
 The repository CI builds optimized native Core, worker and desktop executables on Windows/MSVC and Linux x86_64. A manual workflow dispatch additionally generates platform archives and SHA-256 files through `scripts/package-release.ps1` and uploads them as workflow artifacts after the mandatory checks. Download those artifacts for acceptance before attaching the verified archive and checksum to an approved GitHub release. Public binary redistribution remains subject to project licensing and third-party notice review (ADR-021). The GNU platform option is for local packaging tests only. No release is published automatically.
+
+Projects, reviewed coding tasks and text attachments are described in [project development](project-development.md). When launching the portable package, use its own "launch-xanode.cmd" after closing the previous Core and desktop.

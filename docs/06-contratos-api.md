@@ -244,3 +244,9 @@ Herramientas iniciales: memory.search/lookup/save_candidate, files.list/read/sea
 - Optional local `POST /v1/mcp/{id}/discover` performs bounded, allowlisted Streamable HTTP metadata discovery. Isolated MCP stdio tools are available only after the runtime sandbox probe succeeds and the owner confirms the exact call. See [tools development](tools-development.md).
 
 Manifest declarado: module_id, version, min_core_version, dependency_ids, data_scope, tool_ids+schemas, consumed/emitted events, UI routes, migrations, required_credentials, resources. Registrar explícitamente en v1. Versionado SemVer 0.x permite cambios documentados; clientes detectan incompatibilidad y muestran “actualizar Core/cliente” sin corromper datos. Schema migration independiente del número de versión de app. Usar generación de tipos TS desde contrato o tests de equivalencia; evitar duplicar definiciones manuales. Fixture de compatibilidad para cliente anterior y secrets nunca serializados.
+
+### Project and file attachment additions (v0.7.0)
+
+The local owner project API is documented in [project development](project-development.md). Project source queries and file manager actions accept configured root identifiers, never ambient paths. Project test execution accepts the exact previously reviewed task revision and source snapshot. Workspace catalog entries may include `icon` and `color`. `POST /v1/project/open-root` responds with 204 when the native file manager process is requested; unconfigured roots and other workspaces are rejected. It is unavailable to remote device tokens and models.
+
+Conversation attachment uploads accept an optional safe base `filename` for supported UTF-8 files. The existing attachment ID and data endpoints retain original bytes. File attachments count toward model text context and remain scoped to their owning conversation.

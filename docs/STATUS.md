@@ -1,22 +1,22 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), local development.
+Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), local candidate verified.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.6.0](https://github.com/Xanet2004/xanode/releases/tag/v0.6.0) |
 | Released commit | `3255ecbb0af2c1fa5e22ec847ba8dd6331386986` (annotated tag) |
-| Last locally implemented milestone | v0.6.0 tools, permissions, activity and memory reliability |
-| Milestone implementation | v0.6.0 published; completed tickets closed, optional F06-06 and physical acceptance deferred |
-| Release gate | v0.6.0 Windows/MSVC, Ubuntu and repository-quality CI passed on the exact released commit ([run](https://github.com/Xanet2004/xanode/actions/runs/51200479021)) |
-| Next step | Implement and verify the v0.7.0 project and coding mode tickets locally; deferred physical acceptance |
-| Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, egui and React; Tauri fallback retained |
-| Application tests | 66 Rust release tests (including actual TLS PostgreSQL, Docker sandbox/MCP and loopback TLS Device Agent), eleven web unit tests, four preflight tests, strict Clippy and release builds passed after F06-10. Hosted Windows/MSVC, Linux and browser smoke passed. Prior v0.6 native UI smoke passed. |
+| Last locally implemented milestone | v0.7.0 scoped projects, reviewed coding tasks and text attachments |
+| Milestone implementation | v0.7.0 locally implemented and verified against the mandatory synthetic workflow; hosted publication and physical acceptance pending |
+| Release gate | v0.7.0 hosted Windows/MSVC, Ubuntu and repository-quality CI pending owner authorization to push. Prior v0.6.0 passed ([run](https://github.com/Xanet2004/xanode/actions/runs/51200479021)). |
+| Next step | Owner acceptance and authorization to publish v0.7.0; deferred physical acceptance |
+| Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, scoped project metadata and source indexing, reviewed sandbox tests, text attachments, egui and React; Tauri fallback retained |
+| Application tests | 73 Rust release tests, 12 web unit tests, four preflight tests, three live Edge scenarios, native UI smoke, strict Clippy and release builds passed locally. Actual TLS PostgreSQL/pgvector, Docker terminal/MCP/project and loopback TLS Device Agent were exercised. |
 | Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.6.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0) |
 
-## v0.7.0 — project and coding mode (local development)
+## v0.7.0 — project and coding mode (local candidate)
 
 | Ticket | Issue | Status |
 |---|---|---|
@@ -27,8 +27,19 @@ Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), local devel
 | F07-05 | [#60](https://github.com/Xanet2004/xanode/issues/60) | Actual synthetic Docker project workflow passed on Windows GNU: failing exit 1, exact approved fix, intervening user edit preserved, stale snapshot rejected, passing exit 0, unrelated file and second root unchanged, scope rejection and restart persistence. Separate real Git fixture verified HEAD and modified/deleted diff. |
 | F07-06 | [#61](https://github.com/Xanet2004/xanode/issues/61) | Lightweight native and web project task/plan, Git diff, confirmed test output and decision panels; explicit memory promotion and existing workspace grants. Strict Windows Clippy, TypeScript, lint, production web build and live Edge task/decision/remember smoke passed. Native interactive project panel and Linux GUI remain manual. |
 | F07-07 | [#62](https://github.com/Xanet2004/xanode/issues/62) | Scoped UTF-8 text/source attachment storage and mixed image/file ordering, original-byte archival, text-provider context budgeting, draft/history controls, explicit unsupported format errors. Four focused Rust release tests, strict Clippy, TypeScript, lint, web build and live Edge file selection/removal/send/history/reuse smoke passed. Physical clipboard and drag/drop acceptance remains manual. |
-| F07-08 | [#63](https://github.com/Xanet2004/xanode/issues/63) | Pending |
+| F07-08 | [#63](https://github.com/Xanet2004/xanode/issues/63) | Scoped project appearance, expandable sidebar navigation in both clients, local-owner directory launch request and bounded web syntax highlighting. Strict Windows GNU release Clippy, TypeScript, lint, 12 web and four preflight tests, build, frontend audit, workflow and secret checks passed. All 73 Rust release tests and three live Edge scenarios passed, including project preferences and project navigation. Native sidebar smoke exposed an accessibility activation problem; an explicit button toggle corrected it, and four focused native tests, strict Clippy, release build and the complete native UI smoke passed afterwards. Actual file manager interaction remains manual. |
 
+Full-suite preparation exposed an outdated migration regression fixture that set "user_version" to 10 on a database already containing later tables. The fixture now constructs an actual v10 schema and verifies the migration to v15, including duplicate retirement and revision preservation. The separate local PostgreSQL test certificate expired during verification; it was renewed exclusively in the isolated temporary fixture, with TLS verification retained.
+
+### Local milestone verification
+
+The mandatory roadmap exit fixture passed: a real Git-backed synthetic project was inspected, an exact reviewed edit was applied, the isolated test executed and returned its authentic failure and subsequent success, concurrent user edits were preserved, an unrelated file and another repository remained unchanged, and the task, decision and run results survived restart. The Core denied cross-scope access and stale snapshot execution. Both clients expose the project workflow; the native navigation and browser task controls were exercised against a real isolated Core. No automatic commit or push capability was added.
+
+Windows GNU verification: 73 optimized Rust tests (35 Core, eight native and 30 server), including actual TLS PostgreSQL/pgvector with mixed original attachments, isolated Docker terminal/MCP and coding workflow, and loopback TLS Device Agent. Twelve web and four preflight tests, all three Edge integration scenarios, strict release Clippy, release builds, frontend audit, actionlint, Gitleaks source/history and Git integrity checks passed. After the native navigation correction, four focused native tests, strict Clippy, optimized builds and the native UI smoke passed, including project switching and conversation restoration. Docker Desktop and the PostgreSQL fixture were stopped after testing.
+
+The local Windows GNU portable archive was rebuilt and each of the four extracted executables verified against the optimized build. SHA-256: `6ca6e6bd0a735f1cf319a4950b9bc828a563b752e32fcf4ae797b5e1041cc655`. The package includes the project guide, web bundle and the Highlight.js redistribution license. Generated artifacts are outside the repository. See [installation](installation.md) and [project development](project-development.md).
+
+Pending: hosted Windows/MSVC and Linux CI, Tauri fallback verification for this candidate, physical NAS/Synology and OpenVPN, actual Strata tools/vision, Linux GUI/Wayland, Android, native file manager launch, native coding panel and physical attachment interaction. The optional OpenCode runtime trial remains deferred behind the existing authorization gate. No production user database or physical NAS was accessed. Issues #56–#63 remain open until the corresponding commits are published and remote checks pass. No v0.7.0 push, tag or release is authorized yet.
 ## v0.6.0 — tools, permissions and activity (published)
 
 The [v0.6.0 milestone](https://github.com/Xanet2004/xanode/milestone/7) was published at `3255ecb` after all mandatory checks passed. See [ADR-028](09-decisiones-riesgos.md), ADR-029 and [tools development](tools-development.md).
