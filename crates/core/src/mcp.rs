@@ -27,16 +27,7 @@ pub struct ContainerConfig {
 }
 impl ContainerConfig {
     pub fn validate(&self) -> bool {
-        let Some((repo, digest)) = self.image.split_once("@sha256:") else {
-            return false;
-        };
-        !repo.is_empty()
-            && !repo.starts_with('-')
-            && repo
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"/._:-".contains(&b))
-            && digest.len() == 64
-            && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        valid_container_image(&self.image)
             && self.entrypoint.starts_with('/')
             && self.entrypoint.len() <= 256
             && !self.entrypoint.contains(['\0', '\r', '\n'])
@@ -55,6 +46,18 @@ impl ContainerConfig {
                 .iter()
                 .all(|tool| !tool.is_empty() && tool.len() <= 128)
     }
+}
+pub(crate) fn valid_container_image(image: &str) -> bool {
+    let Some((repo, digest)) = image.split_once("@sha256:") else {
+        return false;
+    };
+    !repo.is_empty()
+        && !repo.starts_with('-')
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._:-".contains(&b))
+        && digest.len() == 64
+        && digest.bytes().all(|b| b.is_ascii_hexdigit())
 }
 impl ServerConfig {
     pub fn validate(&self) -> bool {

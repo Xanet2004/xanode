@@ -48,6 +48,8 @@ struct Inner {
     mcp_servers: std::sync::OnceLock<Vec<xanode_core::mcp::ServerConfig>>,
     mcp_containers: std::sync::OnceLock<Vec<xanode_core::mcp::ContainerConfig>>,
     terminal: std::sync::OnceLock<crate::terminal::Sandbox>,
+    project_commands: std::sync::OnceLock<Vec<xanode_core::project::ProjectCommand>>,
+    project_gate: Mutex<()>,
 }
 struct Active {
     updates: watch::Receiver<Turn>,
@@ -111,6 +113,8 @@ impl Chat {
                 mcp_servers: std::sync::OnceLock::new(),
                 mcp_containers: std::sync::OnceLock::new(),
                 terminal: std::sync::OnceLock::new(),
+                project_commands: std::sync::OnceLock::new(),
+                project_gate: Mutex::new(()),
             }),
             store,
         ))
@@ -200,6 +204,120 @@ impl Chat {
             .terminal
             .set(crate::terminal::Sandbox::verify(config).await?)
             .map_err(|_| "terminal_already_configured")
+    }
+
+    pub fn configure_project_commands(
+        &self,
+        commands: Vec<xanode_core::project::ProjectCommand>,
+    ) -> Result<(), StoreError> {
+        let mut ids = std::collections::HashSet::new();
+        for command in &commands {
+            let store = self.1.for_workspace(&command.workspace_id)?;
+            if !command.validate()
+                || !ids.insert((command.workspace_id.clone(), command.id.clone()))
+                || !self
+                    .project_files()
+                    .is_some_and(|files| files.has_project_root(&store, &command.root))
+            {
+                return Err(StoreError::Invalid);
+            }
+        }
+        self.0
+            .project_commands
+            .set(commands)
+            .map_err(|_| StoreError::Conflict)
+    }
+
+    pub(crate) fn project_commands(&self) -> Vec<xanode_core::project::ProjectCommand> {
+        if self.0.terminal.get().is_none() || self.1.require_project().is_err() {
+            return Vec::new();
+        }
+        self.0
+            .project_commands
+            .get()
+            .into_iter()
+            .flatten()
+            .filter(|command| command.workspace_id == self.1.workspace_id())
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn preview_project_run(
+        &self,
+        request: xanode_core::project::ProjectRunRequest,
+    ) -> Result<xanode_core::project::ProjectRunPreview, StoreError> {
+        self.1
+            .project_task_revision(&request.task_id, request.revision)?;
+        let command = self
+            .project_commands()
+            .into_iter()
+            .find(|command| command.id == request.command)
+            .ok_or(StoreError::NotFound)?;
+        let snapshot = self
+            .project_files()
+            .ok_or(StoreError::NotFound)?
+            .project_snapshot(&self.1, &command.root)?;
+        Ok(xanode_core::project::ProjectRunPreview {
+            request,
+            root: command.root,
+            image: command.image,
+            argv: command.argv,
+            snapshot_digest: snapshot.digest(),
+        })
+    }
+
+    pub(crate) async fn execute_project_run(
+        &self,
+        preview: &xanode_core::project::ProjectRunPreview,
+        cancel: &CancellationToken,
+    ) -> Result<xanode_core::project::ProjectRun, &'static str> {
+        let _gate = tokio::select! {biased;_=cancel.cancelled()=>return Err("cancelled"),guard=self.0.project_gate.lock()=>guard};
+        self.1
+            .project_task_revision(&preview.request.task_id, preview.request.revision)
+            .map_err(|_| "project_task_revision_changed")?;
+        let command = self
+            .project_commands()
+            .into_iter()
+            .find(|command| command.id == preview.request.command)
+            .ok_or("project_command_unavailable")?;
+        if command.root != preview.root
+            || command.image != preview.image
+            || command.argv != preview.argv
+        {
+            return Err("project_command_changed");
+        }
+        let chat = self.clone();
+        let root = command.root;
+        let snapshot = tokio::task::spawn_blocking(move || {
+            chat.project_files()
+                .ok_or(StoreError::NotFound)?
+                .project_snapshot(&chat.1, &root)
+        })
+        .await
+        .map_err(|_| "storage_error")?
+        .map_err(|_| "project_snapshot_unavailable")?;
+        if cancel.is_cancelled() {
+            return Err("cancelled");
+        }
+        if snapshot.digest() != preview.snapshot_digest {
+            return Err("project_snapshot_changed");
+        }
+        self.1
+            .project_task_revision(&preview.request.task_id, preview.request.revision)
+            .map_err(|_| "project_task_revision_changed")?;
+        let result = self
+            .0
+            .terminal
+            .get()
+            .ok_or("terminal_unavailable")?
+            .run_project(preview, &snapshot, cancel)
+            .await;
+        self.1
+            .record_project_run(preview, result)
+            .map_err(|_| "storage_error")
+    }
+    pub(crate) fn project_cancellation(&self) -> CancellationToken {
+        self.0.shutdown.child_token()
     }
     pub fn configure_mcp_containers(
         &self,
@@ -650,6 +768,7 @@ impl Chat {
             if attachments.is_empty() && profile.worker_id.is_none() && caps.tools==Some(true){
                 if self.memory().enabled().map_err(|_|"storage_error")?{definitions=xanode_core::tools::memory_definitions();}
                 if let Some(files)=self.0.device_files.get(){let file_definitions=files.definitions(self.1.workspace_id());if !file_definitions.is_empty()&&self.0.terminal.get().is_some(){definitions.push(crate::terminal::Sandbox::definition());}definitions.extend(file_definitions);definitions.extend(files.project_definitions(&self.1));}
+                if self.1.require_project().is_ok(){definitions.extend(xanode_core::project::workflow_definitions(&self.project_commands()));}
                 if self.0.terminal.get().is_some()&&let Some(servers)=self.0.mcp_containers.get(){let scoped=servers.iter().filter(|s|s.workspace_id==self.1.workspace_id()).map(|s|s.id.as_str()).collect::<Vec<_>>();if !scoped.is_empty(){definitions.extend([json!({"type":"function","function":{"name":"mcp_list","description":"List allowed tools on an isolated MCP server after owner approval","parameters":{"type":"object","properties":{"server":{"type":"string","enum":scoped}},"required":["server"],"additionalProperties":false}}}),json!({"type":"function","function":{"name":"mcp_call","description":"Call an allowed isolated MCP tool with its exact documented arguments after owner approval","parameters":{"type":"object","properties":{"server":{"type":"string","enum":scoped},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool","arguments"],"additionalProperties":false}}})]);}}
             }
             let schema_budget=if definitions.is_empty(){0}else{json!(definitions).to_string().len()+128};
@@ -763,7 +882,7 @@ impl Chat {
                 let key=format!("{}:{target}",call.name);
                 if denied_mutations.contains(&key){return Err("permission_denied_or_expired");}
                 let result=self.execute_tool(call,&mut turn,&sender,&cancel,result_budget).await?;
-                if matches!(call.name.as_str(),"memory_create"|"memory_update"|"memory_delete"){
+                if matches!(call.name.as_str(),"memory_create"|"memory_update"|"memory_delete"|"project_plan"|"project_test"){
                     if result["success"]==true{
                         failed_mutations.remove(&key);
                         verified_mutations.push(format!("{}: {}",call.name,result["status"].as_str().unwrap_or("verified")));
@@ -948,6 +1067,117 @@ impl Chat {
                 .finish_tool(&request, status, status)
                 .map_err(|_| "storage_error")?;
             self.activity(turn, sender, "terminal", status, Some(&request))?;
+            return Ok(value);
+        }
+        if self.1.require_project().is_ok()
+            && matches!(
+                call.name.as_str(),
+                "project_plan" | "project_tasks" | "project_test"
+            )
+        {
+            let mut preview = None;
+            let mut plan = None;
+            match call.name.as_str() {
+                "project_plan" => {
+                    let Ok(input) = serde_json::from_value::<xanode_core::project::TaskInput>(
+                        call.arguments.clone(),
+                    ) else {
+                        return Ok(json!({"error":"invalid_project_plan"}));
+                    };
+                    plan = Some(input);
+                }
+                "project_tasks" => {
+                    if !call
+                        .arguments
+                        .as_object()
+                        .is_some_and(|args| args.is_empty())
+                    {
+                        return Ok(json!({"error":"invalid_project_arguments"}));
+                    }
+                }
+                "project_test" => {
+                    let Ok(input) = serde_json::from_value::<xanode_core::project::ProjectRunRequest>(
+                        call.arguments.clone(),
+                    ) else {
+                        return Ok(json!({"error":"invalid_project_test"}));
+                    };
+                    let chat = self.clone();
+                    match tokio::task::spawn_blocking(move || chat.preview_project_run(input))
+                        .await
+                        .unwrap_or(Err(StoreError::Database))
+                    {
+                        Ok(value) => preview = Some(value),
+                        Err(_) => {
+                            return Ok(
+                                json!({"error":"project_test_unavailable","detail":"Check the task revision, configured command and source snapshot bounds."}),
+                            );
+                        }
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let arguments = preview
+                .as_ref()
+                .map_or_else(|| call.arguments.clone(), |value| json!(value));
+            let Some(request) = self
+                .await_approval(turn, sender, cancel, &call.name, &arguments)
+                .await?
+            else {
+                return Ok(json!({"error":"permission_denied_or_expired"}));
+            };
+            let value = if let Some(preview) = preview {
+                match self.execute_project_run(&preview, cancel).await {
+                    Ok(run) => {
+                        let mut result = json!(run);
+                        result["success"] = json!(run.status == "passed");
+                        if run.status != "passed" {
+                            result["error"] = json!(if run.status == "failed" {
+                                "project_test_failed"
+                            } else {
+                                "project_test_error"
+                            });
+                        }
+                        result
+                    }
+                    Err(code) => json!({"error":code}),
+                }
+            } else if let Some(plan) = plan {
+                match self.1.create_project_task(&plan) {
+                    Ok(task) => {
+                        json!({"success":true,"status":"planned","id":task.id,"revision":task.revision,"title":task.title})
+                    }
+                    Err(_) => json!({"error":"project_plan_rejected"}),
+                }
+            } else {
+                match (self.1.project_tasks(), self.1.project_decisions()) {
+                    (Ok(tasks), Ok(decisions)) => {
+                        json!({"tasks":tasks.into_iter().take(3).map(|task|json!({"id":task.id,"title":task.title,"revision":task.revision,"plan":task.plan.chars().take(200).collect::<String>()})).collect::<Vec<_>>(),"decisions":decisions.into_iter().take(2).map(|decision|decision.text.chars().take(200).collect::<String>()).collect::<Vec<_>>() })
+                    }
+                    _ => json!({"error":"project_metadata_unavailable"}),
+                }
+            };
+            let status = if value.get("error").is_some() {
+                "failed"
+            } else {
+                "completed"
+            };
+            self.1
+                .finish_tool(&request, status, status)
+                .map_err(|_| "storage_error")?;
+            self.activity(
+                turn,
+                sender,
+                &call.name,
+                value["status"].as_str().unwrap_or(status),
+                Some(&request),
+            )?;
+            if value.to_string().len() > result_budget
+                && let Some(id) = value["id"].as_str()
+            {
+                return Ok(
+                    json!({"id":id,"success":value["success"],"status":value["status"],"revision":value["revision"],"exit_code":value["exit_code"],"error":value["error"]}),
+                );
+            }
             return Ok(value);
         }
         if let Some(files) = self.0.device_files.get()

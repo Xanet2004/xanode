@@ -7,7 +7,12 @@ use tokio::{
     process::Command,
 };
 use tokio_util::sync::CancellationToken;
-use xanode_core::{config::TerminalConfig, device_files::DeviceFiles, store::Store};
+use xanode_core::{
+    config::TerminalConfig,
+    device_files::{DeviceFiles, ProjectSnapshot},
+    project::ProjectRunPreview,
+    store::Store,
+};
 
 const IMAGE: &str =
     "busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d";
@@ -109,44 +114,56 @@ impl Sandbox {
         }
         command
     }
-    fn container(&self, name: &str, image: &str, entrypoint: &str) -> Command {
+    fn container(&self, name: &str, image: &str, entrypoint: &str, project: bool) -> Command {
         let mut command = self.command();
+        command.args([
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--name",
+            name,
+            "--network",
+            "none",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges=true",
+            "--pids-limit",
+            if project { "64" } else { "32" },
+            "--memory",
+            if project { "512m" } else { "64m" },
+            "--cpus",
+            if project { "1.0" } else { "0.25" },
+            "--user",
+            "65534:65534",
+            "--log-driver",
+            "none",
+            "--workdir",
+            "/workspace",
+            "--env",
+            "HOME=/workspace",
+            "--env",
+            if project {
+                "PATH=/bin:/usr/bin:/usr/local/bin"
+            } else {
+                "PATH=/bin"
+            },
+            "--interactive",
+            "--entrypoint",
+            entrypoint,
+        ]);
+        if project {
+            command.args([
+                "--tmpfs",
+                "/workspace:rw,nosuid,nodev,size=32m,mode=1777",
+                "--tmpfs",
+                "/tmp:rw,nosuid,nodev,size=16m,mode=1777",
+            ]);
+        }
         command
-            .args([
-                "run",
-                "--rm",
-                "--pull",
-                "never",
-                "--name",
-                name,
-                "--network",
-                "none",
-                "--read-only",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges=true",
-                "--pids-limit",
-                "32",
-                "--memory",
-                "64m",
-                "--cpus",
-                "0.25",
-                "--user",
-                "65534:65534",
-                "--log-driver",
-                "none",
-                "--workdir",
-                "/workspace",
-                "--env",
-                "HOME=/workspace",
-                "--env",
-                "PATH=/bin",
-                "--interactive",
-                "--entrypoint",
-                entrypoint,
-                image,
-            ])
+            .arg(image)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -169,8 +186,21 @@ impl Sandbox {
         timeout: Duration,
     ) -> Result<Value, &'static str> {
         let name = format!("xanode-terminal-{}", uuid::Uuid::new_v4());
-        let mut command = self.container(&name, IMAGE, "/bin/busybox");
+        let mut command = self.container(&name, IMAGE, "/bin/busybox", false);
         command.args(argv);
+        self.run_process(command, &name, input.as_bytes(), cancel, timeout, false)
+            .await
+    }
+
+    async fn run_process(
+        &self,
+        mut command: Command,
+        name: &str,
+        input: &[u8],
+        cancel: &CancellationToken,
+        timeout: Duration,
+        require_input: bool,
+    ) -> Result<Value, &'static str> {
         let mut child = command.spawn().map_err(|_| "terminal_unavailable")?;
         let mut stdin = child.stdin.take().ok_or("terminal_unavailable")?;
         let stdout = child.stdout.take().ok_or("terminal_unavailable")?;
@@ -178,7 +208,7 @@ impl Sandbox {
         let operation = async {
             let (write, stdout, stderr, status) = tokio::join!(
                 async {
-                    let result = stdin.write_all(input.as_bytes()).await;
+                    let result = stdin.write_all(input).await;
                     drop(stdin);
                     result
                 },
@@ -186,7 +216,9 @@ impl Sandbox {
                 drain(stderr),
                 child.wait()
             );
-            let _ = write;
+            if require_input && write.is_err() {
+                return Err("terminal_input_failed");
+            }
             let (stdout, stdout_truncated) = stdout.map_err(|_| "terminal_io_error")?;
             let (stderr, stderr_truncated) = stderr.map_err(|_| "terminal_io_error")?;
             let status = status.map_err(|_| "terminal_io_error")?;
@@ -196,9 +228,52 @@ impl Sandbox {
         };
         let result = tokio::select! {biased;_=cancel.cancelled()=>Err("cancelled"),result=tokio::time::timeout(timeout,operation)=>result.unwrap_or(Err("terminal_timeout"))};
         if result.is_err() {
-            self.cleanup(&mut child, &name).await;
+            self.cleanup(&mut child, name).await;
         }
         result
+    }
+
+    pub async fn run_project(
+        &self,
+        preview: &ProjectRunPreview,
+        snapshot: &ProjectSnapshot,
+        cancel: &CancellationToken,
+    ) -> Result<Value, &'static str> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        if snapshot.digest() != preview.snapshot_digest {
+            return Err("project_snapshot_changed");
+        }
+        let mut input = String::new();
+        for file in &snapshot.files {
+            if file.path.contains(['\n', '\r', '\t', '\0'])
+                || file.path.starts_with('/')
+                || file
+                    .path
+                    .split('/')
+                    .any(|piece| piece.is_empty() || piece == "." || piece == "..")
+            {
+                return Err("project_snapshot_invalid");
+            }
+            input.push_str(&file.path);
+            input.push('\t');
+            STANDARD.encode_string(file.text.as_bytes(), &mut input);
+            input.push('\n');
+        }
+        let name = format!("xanode-project-{}", uuid::Uuid::new_v4());
+        let mut command = self.container(&name, &preview.image, "/bin/sh", true);
+        // The script is fixed; model-controlled content travels through stdin, never through shell syntax.
+        command.args(["-eu","-c","while IFS=$(printf '\\t') read -r name encoded; do mkdir -p -- \"$(dirname -- \"$name\")\"; printf '%s' \"$encoded\" | base64 -d > \"$name\"; done; printf 'XANODE_PROJECT_READY\\n'; exec \"$@\"","xanode-project"]);
+        command.args(&preview.argv);
+        let mut result = self
+            .run_process(command, &name, input.as_bytes(), cancel, self.timeout, true)
+            .await?;
+        let stdout = result["stdout"]
+            .as_str()
+            .and_then(|value| value.strip_prefix("XANODE_PROJECT_READY\n"))
+            .ok_or("project_sandbox_setup_failed")?
+            .to_owned();
+        result["stdout"] = json!(stdout);
+        Ok(result)
     }
     pub async fn mcp(
         &self,
@@ -216,7 +291,7 @@ impl Sandbox {
             return Err("mcp_operation_denied");
         }
         let name = format!("xanode-mcp-{}", uuid::Uuid::new_v4());
-        let mut command = self.container(&name, &config.image, &config.entrypoint);
+        let mut command = self.container(&name, &config.image, &config.entrypoint, false);
         command.args(&config.args).stderr(Stdio::null());
         let mut child = command.spawn().map_err(|_| "mcp_container_unavailable")?;
         let mut input = child.stdin.take().ok_or("mcp_container_unavailable")?;

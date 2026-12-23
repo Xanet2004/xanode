@@ -43,6 +43,7 @@ pub struct Config {
     pub mcp_servers: Vec<crate::mcp::ServerConfig>,
     pub mcp_containers: Vec<crate::mcp::ContainerConfig>,
     pub terminal: Option<TerminalConfig>,
+    pub project_commands: Vec<crate::project::ProjectCommand>,
 }
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -109,6 +110,7 @@ impl Default for Config {
             mcp_servers: Vec::new(),
             mcp_containers: Vec::new(),
             terminal: None,
+            project_commands: Vec::new(),
         }
     }
 }
@@ -137,6 +139,11 @@ impl Config {
             || config.mcp_servers.len() > 16
             || config.mcp_servers.iter().any(|server| !server.validate())
             || config.mcp_containers.len() > 16
+            || config.project_commands.len() > 16
+            || config
+                .project_commands
+                .iter()
+                .any(|command| !command.validate())
             || config
                 .mcp_containers
                 .iter()

@@ -41,6 +41,86 @@ pub struct ProjectDecision {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectCommand {
+    pub id: String,
+    pub workspace_id: String,
+    pub root: String,
+    pub image: String,
+    pub argv: Vec<String>,
+}
+
+impl ProjectCommand {
+    pub fn validate(&self) -> bool {
+        crate::mcp::valid_container_image(&self.image)
+            && !self.id.is_empty()
+            && self.id.len() <= 64
+            && !self.workspace_id.is_empty()
+            && !self.root.is_empty()
+            && self.argv.len() <= 16
+            && self.argv.first().is_some_and(|arg| arg.starts_with('/'))
+            && self
+                .argv
+                .iter()
+                .all(|arg| arg.len() <= 1024 && !arg.contains(['\0', '\r', '\n']))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunRequest {
+    pub task_id: String,
+    pub revision: i64,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunPreview {
+    pub request: ProjectRunRequest,
+    pub root: String,
+    pub image: String,
+    pub argv: Vec<String>,
+    pub snapshot_digest: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectRun {
+    pub id: String,
+    pub task_id: String,
+    pub task_revision: i64,
+    pub command: String,
+    pub snapshot_digest: String,
+    pub status: String,
+    pub exit_code: Option<i64>,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    pub created_at: i64,
+}
+
+pub fn workflow_definitions(commands: &[ProjectCommand]) -> Vec<Value> {
+    let mut definitions = vec![
+        crate::tools::schema(
+            "project_plan",
+            "Create a durable scoped coding task and plan after owner confirmation",
+            json!({"title":{"type":"string"},"plan":{"type":"string"}}),
+            &["title", "plan"],
+        ),
+        crate::tools::schema(
+            "project_tasks",
+            "List current project tasks and recorded decisions",
+            json!({}),
+            &[],
+        ),
+    ];
+    if !commands.is_empty() {
+        definitions.push(crate::tools::schema("project_test","Run an owner-configured isolated test or formatter check on the exact authorized source snapshot after confirmation. Use an existing task ID and revision.",json!({"task_id":{"type":"string"},"revision":{"type":"integer"},"command":{"type":"string","enum":commands.iter().map(|command|command.id.as_str()).collect::<Vec<_>>()}}),&["task_id","revision","command"]));
+    }
+    definitions
+}
+
 fn validate_text(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max && !text.contains('\0')
 }
@@ -60,6 +140,10 @@ pub enum SourceQuery {
         start: usize,
         end: usize,
     },
+    Diff {
+        #[serde(default)]
+        path: Option<String>,
+    },
 }
 
 impl Store {
@@ -71,6 +155,7 @@ impl Store {
     ) -> Result<Value> {
         self.require_project()?;
         match query {
+            SourceQuery::Diff { .. } => Err(StoreError::Invalid),
             SourceQuery::Tree { offset } => {
                 let files = snapshot
                     .files
@@ -146,6 +231,97 @@ impl Store {
                 )
             }
         }
+    }
+
+    pub fn project_task_revision(&self, id: &str, revision: i64) -> Result<()> {
+        self.require_project()?;
+        let current: Option<i64> = self
+            .db()?
+            .query_row(
+                "SELECT revision FROM project_tasks WHERE workspace_id=?1 AND id=?2",
+                params![self.workspace_id(), id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if current == Some(revision) {
+            Ok(())
+        } else {
+            Err(StoreError::Conflict)
+        }
+    }
+
+    pub fn record_project_run(
+        &self,
+        preview: &ProjectRunPreview,
+        result: std::result::Result<Value, &str>,
+    ) -> Result<ProjectRun> {
+        self.require_project()?;
+        let (status, exit_code, stdout, stderr, truncated) = match result {
+            Ok(value) => {
+                let code = value["exit_code"].as_i64();
+                (
+                    if code == Some(0) {
+                        "passed"
+                    } else if code.is_some_and(|code| !(125..=127).contains(&code)) {
+                        "failed"
+                    } else {
+                        "error"
+                    },
+                    code,
+                    value["stdout"].as_str().unwrap_or("").to_owned(),
+                    value["stderr"].as_str().unwrap_or("").to_owned(),
+                    value["truncated"].as_bool().unwrap_or(false),
+                )
+            }
+            Err(error) => (
+                "error",
+                None,
+                String::new(),
+                error.chars().take(200).collect(),
+                false,
+            ),
+        };
+        let run = ProjectRun {
+            id: Uuid::new_v4().to_string(),
+            task_id: preview.request.task_id.clone(),
+            task_revision: preview.request.revision,
+            command: preview.request.command.clone(),
+            snapshot_digest: preview.snapshot_digest.clone(),
+            status: status.into(),
+            exit_code,
+            stdout,
+            stderr,
+            truncated,
+            created_at: now(),
+        };
+        let changed=self.db()?.execute("INSERT INTO project_runs(id,workspace_id,task_id,task_revision,command,snapshot_digest,status,exit_code,stdout,stderr,truncated,created_at) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12 WHERE EXISTS(SELECT 1 FROM project_tasks WHERE id=?3 AND workspace_id=?2 AND revision>=?4)",params![run.id,self.workspace_id(),run.task_id,run.task_revision,run.command,run.snapshot_digest,run.status,run.exit_code,run.stdout,run.stderr,run.truncated,run.created_at])?;
+        if changed != 1 {
+            return Err(StoreError::Conflict);
+        }
+        Ok(run)
+    }
+
+    pub fn project_runs(&self) -> Result<Vec<ProjectRun>> {
+        self.require_project()?;
+        let db = self.db()?;
+        let mut query=db.prepare("SELECT id,task_id,task_revision,command,snapshot_digest,status,exit_code,stdout,stderr,truncated,created_at FROM project_runs WHERE workspace_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT 20")?;
+        Ok(query
+            .query_map([self.workspace_id()], |r| {
+                Ok(ProjectRun {
+                    id: r.get(0)?,
+                    task_id: r.get(1)?,
+                    task_revision: r.get(2)?,
+                    command: r.get(3)?,
+                    snapshot_digest: r.get(4)?,
+                    status: r.get(5)?,
+                    exit_code: r.get(6)?,
+                    stdout: r.get(7)?,
+                    stderr: r.get(8)?,
+                    truncated: r.get(9)?,
+                    created_at: r.get(10)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     fn refresh_project_index(&self, root: &str, snapshot: &ProjectSnapshot) -> Result<()> {
@@ -501,5 +677,32 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        let scoped = store.for_workspace(&workspace.id).unwrap();
+        let path = dir.path().join("repo/AGENTS.md");
+        std::fs::write(&path, "Review the corrected fixture.\n").unwrap();
+        let changes = files
+            .project_query(&scoped, "fixture", SourceQuery::Diff { path: None })
+            .unwrap();
+        assert_eq!(changes["changes"][0]["status"], "modified");
+        let diff = files
+            .project_query(
+                &scoped,
+                "fixture",
+                SourceQuery::Diff {
+                    path: Some("AGENTS.md".into()),
+                },
+            )
+            .unwrap();
+        assert!(
+            diff["diff"]
+                .as_str()
+                .unwrap()
+                .contains("+Review the corrected fixture.")
+        );
+        std::fs::remove_file(path).unwrap();
+        let changes = files
+            .project_query(&scoped, "fixture", SourceQuery::Diff { path: None })
+            .unwrap();
+        assert_eq!(changes["changes"][0]["status"], "deleted");
     }
 }

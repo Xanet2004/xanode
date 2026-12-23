@@ -196,6 +196,12 @@ pub struct ProjectSnapshot {
     pub commit: Option<String>,
 }
 
+impl ProjectSnapshot {
+    pub fn digest(&self) -> String {
+        checksum(&json!({"commit":self.commit,"files":self.files.iter().map(|file|(&file.path,&file.checksum)).collect::<Vec<_>>()}).to_string())
+    }
+}
+
 const MAX_PROJECT_FILES: usize = 512;
 const MAX_PROJECT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -292,6 +298,150 @@ fn sensitive_text(text: &str) -> bool {
                 })
             })
     })
+}
+
+fn project_path_visible(root: &Dir, path: &str) -> Result<bool> {
+    let pieces = parts(path)?;
+    let mut dir = root.try_clone().map_err(io_error)?;
+    let mut relative = PathBuf::new();
+    let mut matchers = Vec::new();
+    for (index, name) in pieces.iter().enumerate() {
+        if let Some(rules) = read_bounded(&dir, ".gitignore", 128 * 1024)? {
+            let mut builder = ignore::gitignore::GitignoreBuilder::new(&relative);
+            for line in rules.lines() {
+                builder
+                    .add_line(None, line)
+                    .map_err(|_| StoreError::Invalid)?;
+            }
+            matchers.push(builder.build().map_err(|_| StoreError::Invalid)?);
+        }
+        let directory = index + 1 < pieces.len();
+        if !project_path_allowed(name, directory) {
+            return Ok(false);
+        }
+        relative.push(name);
+        if matchers
+            .iter()
+            .rev()
+            .map(|matcher| matcher.matched_path_or_any_parents(&relative, directory))
+            .find(|decision| !decision.is_none())
+            .is_some_and(|decision| decision.is_ignore())
+        {
+            return Ok(false);
+        }
+        if directory {
+            dir = dir.open_dir_nofollow(name).map_err(io_error)?;
+        }
+    }
+    Ok(!pieces.is_empty())
+}
+
+fn baseline_text(
+    repo: &git2::Repository,
+    tree: &git2::Tree<'_>,
+    path: &str,
+) -> Result<Option<String>> {
+    let entry = match tree.get_path(Path::new(path)) {
+        Ok(entry) => entry,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(_) => return Err(StoreError::Invalid),
+    };
+    if !matches!(entry.filemode(), 0o100644 | 0o100755) {
+        return Err(StoreError::Invalid);
+    }
+    let blob = repo
+        .find_blob(entry.id())
+        .map_err(|_| StoreError::Invalid)?;
+    if blob.size() > 128 * 1024 {
+        return Err(StoreError::Invalid);
+    }
+    let text = std::str::from_utf8(blob.content()).map_err(|_| StoreError::Invalid)?;
+    if text.contains('\0') || sensitive_text(text) {
+        return Err(StoreError::Invalid);
+    }
+    Ok(Some(text.into()))
+}
+
+fn project_diff(root: &Root, snapshot: &ProjectSnapshot, path: Option<String>) -> Result<Value> {
+    let repo = root.repository()?;
+    let head = repo.head().map_err(|_| StoreError::Invalid)?;
+    let commit = head.target().ok_or(StoreError::Invalid)?.to_string();
+    if snapshot.commit.as_deref() != Some(&commit) {
+        return Err(StoreError::Conflict);
+    }
+    let tree = head.peel_to_tree().map_err(|_| StoreError::Invalid)?;
+    if let Some(path) = path {
+        if !project_path_visible(&root.dir, &path)? {
+            return Err(StoreError::NotFound);
+        }
+        let old = baseline_text(&repo, &tree, &path)?;
+        let new = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.text.as_str());
+        if new.is_none() {
+            let (dir, name) = parent(&root.dir, &path)?;
+            if read_bounded(&dir, &name, 128 * 1024)?.is_some() {
+                return Err(StoreError::Invalid);
+            }
+        }
+        if old.is_none() && new.is_none() {
+            return Err(StoreError::NotFound);
+        }
+        let diff = similar::TextDiff::from_lines(old.as_deref().unwrap_or(""), new.unwrap_or(""))
+            .unified_diff()
+            .header(&format!("a/{path}"), &format!("b/{path}"))
+            .to_string();
+        if diff.len() > 8192 {
+            return Err(StoreError::Invalid);
+        }
+        return Ok(
+            json!({"root":root.config.id,"commit":commit,"source":"working_tree","path":path,"diff":diff}),
+        );
+    }
+    let mut changed = Vec::new();
+    for file in &snapshot.files {
+        match baseline_text(&repo, &tree, &file.path) {
+            Ok(Some(old)) if old != file.text => {
+                changed.push(json!({"path":file.path,"status":"modified"}))
+            }
+            Ok(None) => changed.push(json!({"path":file.path,"status":"untracked"})),
+            _ => {}
+        }
+    }
+    let present = snapshot
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let mut visited = 0;
+    tree.walk(git2::TreeWalkMode::PreOrder, |prefix, entry| {
+        visited += 1;
+        if visited > 8192 {
+            return git2::TreeWalkResult::Abort;
+        }
+        if matches!(entry.filemode(), 0o100644 | 0o100755)
+            && let Ok(name) = entry.name()
+        {
+            let path = format!("{prefix}{name}");
+            if !present.contains(path.as_str())
+                && project_path_visible(&root.dir, &path).unwrap_or(false)
+                && let Ok((dir, name)) = parent(&root.dir, &path)
+                && matches!(read_bounded(&dir, &name, 128 * 1024), Ok(None))
+                && baseline_text(&repo, &tree, &path).is_ok_and(|text| text.is_some())
+            {
+                changed.push(json!({"path":path,"status":"deleted"}));
+            }
+        }
+        git2::TreeWalkResult::Ok
+    })
+    .map_err(|_| StoreError::Invalid)?;
+    let truncated = changed.len() > 40;
+    changed.truncate(40);
+    Ok(
+        json!({"root":root.config.id,"commit":commit,"source":"working_tree","changes":changed,"truncated":truncated}),
+    )
 }
 
 fn collect_project_files(
@@ -600,7 +750,17 @@ impl DeviceFiles {
                 json!({"root":root,"path":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"}}),
                 &["root", "path", "start", "end"],
             ),
+            schema(
+                "project_diff",
+                "Inspect Git HEAD versus authorized working tree source; optional path returns a unified diff",
+                json!({"root":root,"path":{"type":"string"}}),
+                &["root"],
+            ),
         ]
+    }
+
+    pub fn has_project_root(&self, store: &Store, id: &str) -> bool {
+        store.require_project().is_ok() && self.root(store.workspace_id(), id, false).is_ok()
     }
 
     pub fn project_source_tool(
@@ -631,7 +791,14 @@ impl DeviceFiles {
     ) -> Result<Value> {
         let _guard = self.writes.lock().map_err(|_| StoreError::Database)?;
         let snapshot = self.project_snapshot(store, root)?;
-        store.project_source(root, &snapshot, query)
+        match query {
+            crate::project::SourceQuery::Diff { path } => project_diff(
+                self.root(store.workspace_id(), root, false)?,
+                &snapshot,
+                path,
+            ),
+            _ => store.project_source(root, &snapshot, query),
+        }
     }
     fn root(&self, workspace: &str, id: &str, writable: bool) -> Result<&Root> {
         self.roots

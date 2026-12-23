@@ -136,6 +136,13 @@ async fn main() -> ExitCode {
             "Terminal isolation unavailable; terminal disabled"
         );
     }
+    if chat
+        .configure_project_commands(config.project_commands)
+        .is_err()
+    {
+        tracing::error!("Invalid project command configuration");
+        return ExitCode::FAILURE;
+    }
     let admin_token = env::var("XANODE_ADMIN_TOKEN").ok();
     if config.remote.is_some() && admin_token.is_none() {
         tracing::error!("Remote access requires an admin token");

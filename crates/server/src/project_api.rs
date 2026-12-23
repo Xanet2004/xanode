@@ -18,7 +18,7 @@ async fn project(ScopedChat(chat): ScopedChat) -> Result<Json<Value>, ApiError> 
         None => Vec::new(),
     };
     Ok(Json(
-        json!({"preferences":preferences,"roots":roots,"tasks":store.project_tasks()?,"decisions":store.project_decisions()?}),
+        json!({"preferences":preferences,"roots":roots,"tasks":store.project_tasks()?,"decisions":store.project_decisions()?,"commands":chat.project_commands(),"runs":store.project_runs()?}),
     ))
 }
 
@@ -96,6 +96,24 @@ async fn source(
     Ok(Json(result))
 }
 
+async fn preview_test(
+    ScopedChat(chat): ScopedChat,
+    Json(request): Json<xanode_core::project::ProjectRunRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let preview = tokio::task::spawn_blocking(move || chat.preview_project_run(request))
+        .await
+        .map_err(|_| StoreError::Database)??;
+    Ok(Json(json!(preview)))
+}
+
+async fn run_test(
+    ScopedChat(chat): ScopedChat,
+    Json(preview): Json<xanode_core::project::ProjectRunPreview>,
+) -> Result<Json<Value>, ApiError> {
+    let run=chat.execute_project_run(&preview,&chat.project_cancellation()).await.map_err(|code|ApiError(StatusCode::CONFLICT,code,"The project test could not be started or its result could not be recorded. Refresh the preview and review the current task."))?;
+    Ok(Json(json!(run)))
+}
+
 pub fn routes(chat: Chat) -> Router {
     Router::new()
         .route("/v1/project", get(project).post(preferences))
@@ -103,5 +121,7 @@ pub fn routes(chat: Chat) -> Router {
         .route("/v1/project/tasks/{id}", post(update_task))
         .route("/v1/project/decisions", post(decision))
         .route("/v1/project/source", post(source))
+        .route("/v1/project/tests/preview", post(preview_test))
+        .route("/v1/project/tests/run", post(run_test))
         .with_state(chat)
 }

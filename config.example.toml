@@ -77,6 +77,14 @@ max_output_tokens = 256
 # docker_executable = "/usr/bin/docker"
 # timeout_seconds = 15
 
+# Optional project test command. The image must already exist locally and be digest-pinned.
+# [[project_commands]]
+# id = "fixture-test"
+# workspace_id = "project-workspace-id"
+# root = "project-files"
+# image = "busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d"
+# argv = ["/bin/sh", "test.sh"]
+
 # Optional explicitly approved local MCP metadata discovery.
 # [[mcp_servers]]
 # id = "metadata-fixture"
