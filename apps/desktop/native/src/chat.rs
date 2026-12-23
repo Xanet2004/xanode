@@ -612,6 +612,8 @@ pub struct ChatApp {
     connection_open: bool,
     sidebar_open: bool,
     project_navigation_open: bool,
+    voice_call: Option<crate::voice::VoiceCall>,
+    retain_voice_transcript: bool,
     diagnostics: HashMap<String, Option<Value>>,
     diagnostics_expanded: HashSet<String>,
     activity_history: HashMap<String, Turn>,
@@ -633,6 +635,7 @@ pub struct ChatApp {
 
 impl ChatApp {
     fn change_server(&mut self, ctx: &egui::Context) {
+        self.voice_call = None;
         let origin = match server_origin(&self.address) {
             Ok(value) => value,
             Err(error) => {
@@ -740,6 +743,8 @@ impl ChatApp {
             connection_open: false,
             sidebar_open: true,
             project_navigation_open: false,
+            voice_call: None,
+            retain_voice_transcript: false,
             diagnostics: HashMap::new(),
             diagnostics_expanded: HashSet::new(),
             activity_history: HashMap::new(),
@@ -814,6 +819,7 @@ impl ChatApp {
         });
     }
     fn switch_workspace(&mut self, ctx: &egui::Context, id: String) {
+        self.voice_call = None;
         if self.client.workspace == id {
             return;
         }
@@ -1091,6 +1097,7 @@ impl ChatApp {
         });
     }
     fn select(&mut self, ctx: &egui::Context, id: String) {
+        self.voice_call = None;
         self.stop_stream();
         self.selected = id;
         self.messages.clear();
@@ -1243,7 +1250,11 @@ impl ChatApp {
         });
     }
     fn send(&mut self, ctx: &egui::Context, retry: Option<String>) {
-        if self.busy || self.selected.is_empty() || self.profile.is_empty() {
+        if self.busy
+            || self.voice_call.is_some()
+            || self.selected.is_empty()
+            || self.profile.is_empty()
+        {
             return;
         }
         let text = if retry.is_some() {
@@ -2338,6 +2349,20 @@ impl eframe::App for ChatApp {
             ui.horizontal(|ui| {
                 if self.before.is_some() && ui.button("Load older").clicked() {
                     self.history(&ctx, self.selected.clone(), self.before);
+                }
+                if self.client.token.is_empty() && (self.client.origin.starts_with("http://127.0.0.1:") || self.client.origin.starts_with("http://localhost:")) {
+                    if let Some(call) = &mut self.voice_call {
+                        call.update();
+                        ui.label(&call.status);
+                        if ui.button("End speech").clicked() { call.command("end_turn"); }
+                        if ui.button("Interrupt voice").clicked() { call.command("interrupt"); }
+                        if ui.button("Hang up").clicked() { self.voice_call = None; }
+                    } else {
+                        ui.checkbox(&mut self.retain_voice_transcript, "Save voice transcript");
+                        if ui.add_enabled(self.online && !self.busy && partial.is_none(), egui::Button::new("Start call")).clicked() {
+                            self.voice_call = Some(crate::voice::VoiceCall::start(self.client.origin.clone(), self.client.workspace.clone(), self.selected.clone(), self.profile.clone(), self.retain_voice_transcript, ctx.clone()));
+                        }
+                    }
                 }
                 if ui.button("Refresh conversation").clicked() {
                     self.history(&ctx, self.selected.clone(), None);

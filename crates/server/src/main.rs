@@ -106,6 +106,10 @@ async fn main() -> ExitCode {
     {
         tracing::warn!("Archive configuration is unavailable; local storage remains active");
     }
+    if chat.configure_voice(config.voice).is_err() {
+        tracing::error!("Invalid voice configuration");
+        return ExitCode::FAILURE;
+    }
     if chat.configure_vision(config.vision).is_err() {
         tracing::error!("Invalid vision configuration");
         return ExitCode::FAILURE;

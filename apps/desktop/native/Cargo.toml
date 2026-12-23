@@ -19,3 +19,5 @@ rfd = "=0.18.0"
 
 egui_commonmark = { version = "=0.26.0", default-features = false, features = ["pulldown_cmark", "better_syntax_highlighting"] }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
+cpal = "=0.18.2"
+tungstenite = "=0.29.0"

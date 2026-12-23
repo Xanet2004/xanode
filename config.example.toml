@@ -100,3 +100,10 @@ max_output_tokens = 256
 # entrypoint = "/usr/local/bin/mcp-server"
 # args = []
 # tools = ["lookup"]
+
+# Optional local voice call transport. The audio models are configured separately.
+[voice]
+enabled = false
+max_turn_seconds = 30
+silence_ms = 700
+max_reply_tokens = 256

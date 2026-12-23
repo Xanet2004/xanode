@@ -50,6 +50,8 @@ struct Inner {
     terminal: std::sync::OnceLock<crate::terminal::Sandbox>,
     project_commands: std::sync::OnceLock<Vec<xanode_core::project::ProjectCommand>>,
     project_gate: Mutex<()>,
+    voice: std::sync::OnceLock<xanode_core::voice::VoiceConfig>,
+    voice_gate: Arc<tokio::sync::Semaphore>,
 }
 struct Active {
     updates: watch::Receiver<Turn>,
@@ -115,9 +117,35 @@ impl Chat {
                 terminal: std::sync::OnceLock::new(),
                 project_commands: std::sync::OnceLock::new(),
                 project_gate: Mutex::new(()),
+                voice: std::sync::OnceLock::new(),
+                voice_gate: Arc::new(tokio::sync::Semaphore::new(1)),
             }),
             store,
         ))
+    }
+    pub fn configure_voice(
+        &self,
+        config: xanode_core::voice::VoiceConfig,
+    ) -> Result<(), StoreError> {
+        if !config.validate() {
+            return Err(StoreError::Invalid);
+        }
+        self.0.voice.set(config).map_err(|_| StoreError::Conflict)
+    }
+    pub(crate) fn voice_config(&self) -> xanode_core::voice::VoiceConfig {
+        self.0.voice.get().cloned().unwrap_or_default()
+    }
+    pub(crate) fn voice_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
+        self.0.voice_gate.clone().try_acquire_owned().map_err(|_| {
+            ApiError(
+                StatusCode::CONFLICT,
+                "voice_busy",
+                "Another voice session is active.",
+            )
+        })
+    }
+    pub(crate) fn voice_shutdown(&self) -> CancellationToken {
+        self.0.shutdown.child_token()
     }
     pub(crate) fn profiles(&self) -> Result<Vec<Profile>, ApiError> {
         Ok(self.1.profiles()?)
@@ -1843,6 +1871,7 @@ pub fn routes(chat: Chat) -> Router {
         )
         .merge(crate::workspace_api::routes(chat.clone()))
         .merge(crate::project_api::routes(chat.clone()))
+        .merge(crate::voice_api::routes(chat.clone()))
         .merge(crate::settings_api::routes(chat))
         .layer(middleware::from_fn(local_only))
 }

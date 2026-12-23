@@ -12,6 +12,7 @@ mod project_api;
 pub mod remote;
 mod settings_api;
 pub mod terminal;
+mod voice_api;
 pub mod worker;
 mod workspace_api;
 use chat::Chat;

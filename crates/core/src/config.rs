@@ -44,6 +44,7 @@ pub struct Config {
     pub mcp_containers: Vec<crate::mcp::ContainerConfig>,
     pub terminal: Option<TerminalConfig>,
     pub project_commands: Vec<crate::project::ProjectCommand>,
+    pub voice: crate::voice::VoiceConfig,
 }
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -111,6 +112,7 @@ impl Default for Config {
             mcp_containers: Vec::new(),
             terminal: None,
             project_commands: Vec::new(),
+            voice: Default::default(),
         }
     }
 }
@@ -136,6 +138,7 @@ impl Config {
             .map_err(|_| ConfigError::InvalidFormat)?;
         if !config.memory.validate()
             || !config.vision.validate()
+            || !config.voice.validate()
             || config.mcp_servers.len() > 16
             || config.mcp_servers.iter().any(|server| !server.validate())
             || config.mcp_containers.len() > 16

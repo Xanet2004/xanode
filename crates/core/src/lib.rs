@@ -13,4 +13,5 @@ pub mod project;
 pub mod provider;
 pub mod store;
 pub mod tools;
+pub mod voice;
 pub mod workspace;

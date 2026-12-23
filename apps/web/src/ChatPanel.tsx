@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn, type Attachment, type Workspace } from './chat';
 import ModelSettings from './ModelSettings';
+import VoicePanel from './VoicePanel';
 import { ChatMarkdown, TurnActivity } from './ChatResponse';
 
 type MemoryDiagnostic = { decision: string; hits: number; references?: { id: string; version: number }[] };
@@ -246,6 +247,7 @@ export default function ChatPanel({ online, connection, workspaces, setWorkspace
         {error && <p className="chat-error" role="alert">{error}</p>}
         {!selected && <p>Select or create a conversation.</p>}
         {selected && <>
+          {!connection.token && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(connection.origin) && <VoicePanel key={`${selected}:${profile}`} connection={connection} conversation={selected} profile={profile} enabled={online&&!busy&&!partial&&!!profile}/>}
           <div className="chat-history" ref={scroll} aria-label="Conversation history">
             {before !== null && <button onClick={() => void older()}>Load older</button>}
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>

@@ -1,5 +1,6 @@
 mod chat;
 mod health;
+mod voice;
 pub use chat::ChatApp;
 mod launcher;
 pub mod theme;

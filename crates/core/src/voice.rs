@@ -1,0 +1,100 @@
+//! Bounded local voice session settings and the wire audio format.
+use serde::Deserialize;
+
+pub const SAMPLE_RATE: usize = 16_000;
+pub const MAX_FRAME_BYTES: usize = 6_400;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct VoiceConfig {
+    pub enabled: bool,
+    pub max_turn_seconds: usize,
+    pub silence_ms: usize,
+    pub max_reply_tokens: usize,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_turn_seconds: 30,
+            silence_ms: 700,
+            max_reply_tokens: 256,
+        }
+    }
+}
+
+impl VoiceConfig {
+    pub fn validate(&self) -> bool {
+        (2..=60).contains(&self.max_turn_seconds)
+            && (300..=3000).contains(&self.silence_ms)
+            && (32..=2048).contains(&self.max_reply_tokens)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FrameError {
+    Invalid,
+    Limit,
+}
+
+pub struct TurnAudio {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl TurnAudio {
+    pub fn new(max_turn_seconds: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            limit: max_turn_seconds * SAMPLE_RATE * 2,
+        }
+    }
+
+    pub fn push(&mut self, frame: &[u8]) -> Result<(), FrameError> {
+        if frame.is_empty() || frame.len() > MAX_FRAME_BYTES || !frame.len().is_multiple_of(2) {
+            return Err(FrameError::Invalid);
+        }
+        if self.bytes.len() + frame.len() > self.limit {
+            return Err(FrameError::Limit);
+        }
+        self.bytes.extend_from_slice(frame);
+        Ok(())
+    }
+
+    pub fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+    pub fn clear(&mut self) {
+        self.bytes.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_bounded_and_preserved_in_order() {
+        let mut audio = TurnAudio::new(1);
+        assert_eq!(audio.push(&[1]), Err(FrameError::Invalid));
+        assert_eq!(
+            audio.push(&vec![0; MAX_FRAME_BYTES + 2]),
+            Err(FrameError::Invalid)
+        );
+        for value in 0..5 {
+            audio.push(&vec![value; MAX_FRAME_BYTES]).unwrap();
+        }
+        assert_eq!(audio.push(&[2, 0]), Err(FrameError::Limit));
+        let bytes = audio.take();
+        assert_eq!(bytes.len(), SAMPLE_RATE * 2);
+        assert_eq!(bytes[MAX_FRAME_BYTES * 4], 4);
+        assert!(audio.is_empty());
+    }
+}
