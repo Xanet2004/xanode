@@ -462,6 +462,10 @@ mod tests {
         let attachment = scoped
             .add_attachment(&conversation.id, "image/png", bytes.clone())
             .unwrap();
+        let file_bytes = b"fn archive_fixture() {}\r\n".to_vec();
+        let file = scoped
+            .add_file_attachment(&conversation.id, "archive-fixture.rs", file_bytes.clone())
+            .unwrap();
         let crate::store::Begin::Started(image_turn) = scoped
             .begin(
                 &conversation.id,
@@ -470,7 +474,7 @@ mod tests {
                     profile_id: "mock".into(),
                     text: "Synthetic offline attachment".into(),
                     retry_of: None,
-                    attachment_ids: vec![attachment.id.clone()],
+                    attachment_ids: vec![attachment.id.clone(), file.id.clone()],
                 },
             )
             .unwrap()
@@ -484,6 +488,10 @@ mod tests {
         assert_eq!(
             scoped.attachment(&conversation.id, &attachment.id).unwrap(),
             bytes
+        );
+        assert_eq!(
+            scoped.attachment(&conversation.id, &file.id).unwrap(),
+            file_bytes
         );
         assert_eq!(
             store.workspace_memory().list().unwrap()[0].text,
@@ -513,6 +521,20 @@ mod tests {
                 )
                 .unwrap(),
             bytes
+        );
+        assert_eq!(
+            image_record["attachments"][1]["filename"],
+            "archive-fixture.rs"
+        );
+        assert_eq!(
+            STANDARD
+                .decode(
+                    image_record["attachments"][1]["original_base64"]
+                        .as_str()
+                        .unwrap()
+                )
+                .unwrap(),
+            file_bytes
         );
         assert!(
             archive

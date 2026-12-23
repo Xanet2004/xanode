@@ -184,29 +184,67 @@ struct Message {
     #[serde(default)]
     usage: Option<Value>,
     #[serde(default)]
-    attachments: Vec<ImageAttachment>,
+    attachments: Vec<Attachment>,
     #[serde(default)]
     inference_profile_id: Option<String>,
 }
 #[derive(Clone, Deserialize)]
-struct ImageAttachment {
+struct Attachment {
     id: String,
     width: u32,
     height: u32,
     mime: String,
+    bytes: usize,
+    #[serde(default)]
+    filename: Option<String>,
 }
 const MAX_IMAGE_BYTES: usize = 6 * 1024 * 1024;
-fn read_image_file(path: &std::path::Path) -> Result<Vec<u8>> {
+const MAX_TEXT_FILE_BYTES: usize = 128 * 1024;
+struct PendingAttachment {
+    bytes: Vec<u8>,
+    mime: String,
+    filename: Option<String>,
+}
+enum PreviewData {
+    Image(egui::ColorImage),
+    Text(String),
+}
+enum AttachmentPreview {
+    Image(egui::TextureHandle),
+    Text(String),
+}
+fn read_attachment_file(path: &std::path::Path) -> Result<PendingAttachment> {
     use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|_| "Unable to open image.")?;
+    let file = std::fs::File::open(path).map_err(|_| "Unable to open attachment.")?;
     let mut bytes = Vec::new();
     file.take((MAX_IMAGE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|_| "Unable to read image.")?;
+        .map_err(|_| "Unable to read attachment.")?;
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("Image exceeds 6 MiB.".into());
+        return Err("Attachment exceeds 6 MiB.".into());
     }
-    Ok(bytes)
+    if let Ok(mime) = image_mime(&bytes) {
+        return Ok(PendingAttachment {
+            bytes,
+            mime: mime.into(),
+            filename: None,
+        });
+    }
+    if bytes.len() > MAX_TEXT_FILE_BYTES || std::str::from_utf8(&bytes).is_err() {
+        return Err(
+            "Select a supported UTF-8 text file up to 128 KiB or a PNG, JPEG or WebP image.".into(),
+        );
+    }
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Invalid attachment name.")?
+        .to_owned();
+    Ok(PendingAttachment {
+        bytes,
+        mime: "text/plain".into(),
+        filename: Some(filename),
+    })
 }
 fn image_mime(bytes: &[u8]) -> Result<&'static str> {
     match image::guess_format(bytes) {
@@ -241,7 +279,7 @@ fn clipboard_png(color: &egui::ColorImage) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn preview(client: &Client, conversation: &str, id: &str) -> Result<egui::ColorImage> {
+fn preview(client: &Client, conversation: &str, id: &str) -> Result<PreviewData> {
     let data: Value = client.api(
         "GET",
         &format!("/conversations/{conversation}/attachments/{id}"),
@@ -254,6 +292,14 @@ fn preview(client: &Client, conversation: &str, id: &str) -> Result<egui::ColorI
     let bytes = STANDARD
         .decode(encoded)
         .map_err(|_| "Invalid image preview.")?;
+    if data["mime"] == "text/plain" {
+        if bytes.len() > MAX_TEXT_FILE_BYTES {
+            return Err("File preview exceeds limits.".into());
+        }
+        return String::from_utf8(bytes)
+            .map(PreviewData::Text)
+            .map_err(|_| "Invalid file preview.".into());
+    }
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
@@ -268,23 +314,32 @@ fn preview(client: &Client, conversation: &str, id: &str) -> Result<egui::ColorI
     if image.width() > 384 || image.height() > 384 {
         return Err("Image preview exceeds limits.".into());
     }
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
+    Ok(PreviewData::Image(
+        egui::ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        ),
     ))
 }
 fn fetch_drafts(client: &Client, conversation: &str) -> Result<Update> {
-    let images: Vec<ImageAttachment> = client.api(
+    let attachments: Vec<Attachment> = client.api(
         "GET",
         &format!("/conversations/{conversation}/attachments"),
         None,
     )?;
     let mut previews = Vec::new();
-    for image in images {
-        let color = preview(client, conversation, &image.id)?;
-        previews.push((image, color));
+    for attachment in attachments {
+        let color = if attachment.filename.is_some() {
+            None
+        } else {
+            match preview(client, conversation, &attachment.id)? {
+                PreviewData::Image(color) => Some(color),
+                PreviewData::Text(_) => return Err("Unexpected attachment preview.".into()),
+            }
+        };
+        previews.push((attachment, color));
     }
-    Ok(Update::Drafts(conversation.into(), previews))
+    Ok(Update::Drafts(conversation.into(), previews, None))
 }
 #[derive(Clone, Deserialize)]
 struct Model {
@@ -434,8 +489,12 @@ enum Update {
     Project(Value),
     ProjectDiff(Value),
     ProjectTestPreview(Value),
-    Drafts(String, Vec<(ImageAttachment, egui::ColorImage)>),
-    Preview(String, String, egui::ColorImage),
+    Drafts(
+        String,
+        Vec<(Attachment, Option<egui::ColorImage>)>,
+        Option<String>,
+    ),
+    Preview(String, String, PreviewData),
 }
 
 #[derive(Clone, Deserialize)]
@@ -532,9 +591,9 @@ pub struct ChatApp {
     draft: String,
     send_shortcut: SendShortcut,
     messages: Vec<Message>,
-    draft_images: Vec<(ImageAttachment, egui::TextureHandle)>,
-    images_ready: bool,
-    history_preview: Option<(String, egui::TextureHandle)>,
+    draft_attachments: Vec<(Attachment, Option<egui::TextureHandle>)>,
+    attachments_ready: bool,
+    history_preview: Option<(String, AttachmentPreview)>,
     before: Option<i64>,
     live: Option<Turn>,
     busy: bool,
@@ -606,8 +665,8 @@ impl ChatApp {
         self.before = None;
         self.pending_request = None;
         self.draft.clear();
-        self.draft_images.clear();
-        self.images_ready = false;
+        self.draft_attachments.clear();
+        self.attachments_ready = false;
         self.history_preview = None;
         self.title.clear();
         self.busy = false;
@@ -659,8 +718,8 @@ impl ChatApp {
             draft: String::new(),
             send_shortcut: SendShortcut::load(),
             messages: Vec::new(),
-            draft_images: Vec::new(),
-            images_ready: false,
+            draft_attachments: Vec::new(),
+            attachments_ready: false,
             history_preview: None,
             before: None,
             live: None,
@@ -763,8 +822,8 @@ impl ChatApp {
         self.live = None;
         self.before = None;
         self.draft.clear();
-        self.draft_images.clear();
-        self.images_ready = false;
+        self.draft_attachments.clear();
+        self.attachments_ready = false;
         self.history_preview = None;
         self.title.clear();
         self.pending_request = None;
@@ -1025,8 +1084,8 @@ impl ChatApp {
         self.stop_stream();
         self.selected = id;
         self.messages.clear();
-        self.draft_images.clear();
-        self.images_ready = false;
+        self.draft_attachments.clear();
+        self.attachments_ready = false;
         self.history_preview = None;
         self.live = None;
         self.proposal = None;
@@ -1044,46 +1103,42 @@ impl ChatApp {
             return;
         }
         self.busy = true;
-        self.images_ready = false;
+        self.attachments_ready = false;
         let id = self.selected.clone();
         self.spawn(ctx, move |client| fetch_drafts(&client, &id));
     }
-    fn upload_images(&mut self, ctx: &egui::Context, images: Vec<Vec<u8>>) {
-        if images.is_empty()
+    fn upload_attachments(&mut self, ctx: &egui::Context, attachments: Vec<PendingAttachment>) {
+        if attachments.is_empty()
             || self.busy
-            || !self.images_ready
+            || !self.attachments_ready
             || !self.online
             || self.selected.is_empty()
         {
             return;
         }
-        if self.draft_images.len() + images.len() > 4 {
-            self.error = "Attach at most four images per message.".into();
-            return;
-        }
-        if let Some(error) = images.iter().find_map(|bytes| image_mime(bytes).err()) {
-            self.error = error;
+        if self.draft_attachments.len() + attachments.len() > 4 {
+            self.error = "Attach at most four files per message.".into();
             return;
         }
         self.busy = true;
-        self.images_ready = false;
+        self.attachments_ready = false;
         self.error.clear();
         let id = self.selected.clone();
         self.spawn(ctx, move |client| {
-            for bytes in images {
-                let mime = image_mime(&bytes)?;
-                client.api::<ImageAttachment>(
+            let mut error=None;
+            for attachment in attachments {
+                if let Err(message)=client.api::<Attachment>(
                     "POST",
                     &format!("/conversations/{id}/attachments"),
-                    Some(json!({"mime":mime,"data":STANDARD.encode(bytes)})),
-                )?;
+                    Some(json!({"mime":attachment.mime,"filename":attachment.filename,"data":STANDARD.encode(attachment.bytes)})),
+                ){error=Some(message);break;}
             }
-            fetch_drafts(&client, &id)
+            match fetch_drafts(&client,&id)?{Update::Drafts(conversation,attachments,_)=>Ok(Update::Drafts(conversation,attachments,error)),update=>Ok(update)}
         });
     }
-    fn remove_image(&mut self, ctx: &egui::Context, attachment: String) {
+    fn remove_attachment(&mut self, ctx: &egui::Context, attachment: String) {
         self.busy = true;
-        self.images_ready = false;
+        self.attachments_ready = false;
         let id = self.selected.clone();
         self.spawn(ctx, move |client| {
             client.api::<Value>(
@@ -1187,7 +1242,8 @@ impl ChatApp {
             self.draft.clone()
         };
         if retry.is_none()
-            && (!self.images_ready || text.trim().is_empty() && self.draft_images.is_empty())
+            && (!self.attachments_ready
+                || text.trim().is_empty() && self.draft_attachments.is_empty())
         {
             return;
         }
@@ -1200,7 +1256,7 @@ impl ChatApp {
         };
         if input.retry_of.is_none() {
             input.attachment_ids = self
-                .draft_images
+                .draft_attachments
                 .iter()
                 .map(|(a, _)| a.id.clone())
                 .collect();
@@ -1232,30 +1288,36 @@ impl ChatApp {
     fn updates(&mut self, ctx: &egui::Context) {
         while let Ok(update) = self.receiver.try_recv() {
             match update {
-                Update::Drafts(conversation, images) if conversation == self.selected => {
-                    self.images_ready = true;
-                    self.draft_images = images
+                Update::Drafts(conversation, images, error) if conversation == self.selected => {
+                    self.attachments_ready = true;
+                    self.draft_attachments = images
                         .into_iter()
                         .map(|(a, color)| {
-                            let texture = ctx.load_texture(
-                                format!("draft-{}", a.id),
-                                color,
-                                egui::TextureOptions::LINEAR,
-                            );
+                            let texture = color.map(|color| {
+                                ctx.load_texture(
+                                    format!("draft-{}", a.id),
+                                    color,
+                                    egui::TextureOptions::LINEAR,
+                                )
+                            });
                             (a, texture)
                         })
                         .collect();
                     self.busy = false;
+                    if let Some(error) = error {
+                        self.error = error;
+                    }
                 }
-                Update::Preview(conversation, id, color) if conversation == self.selected => {
-                    self.history_preview = Some((
-                        id.clone(),
-                        ctx.load_texture(
+                Update::Preview(conversation, id, data) if conversation == self.selected => {
+                    let preview = match data {
+                        PreviewData::Image(color) => AttachmentPreview::Image(ctx.load_texture(
                             format!("preview-{id}"),
                             color,
                             egui::TextureOptions::LINEAR,
-                        ),
-                    ));
+                        )),
+                        PreviewData::Text(text) => AttachmentPreview::Text(text),
+                    };
+                    self.history_preview = Some((id, preview));
                 }
                 Update::Workspaces(items, grants, status) => {
                     self.workspaces = items;
@@ -1366,7 +1428,7 @@ impl ChatApp {
                     if self.selected == id {
                         if !is_retry {
                             self.draft.clear();
-                            self.draft_images.clear();
+                            self.draft_attachments.clear();
                         }
                         let turn_id = turn.id.clone();
                         self.live = Some(turn);
@@ -1754,61 +1816,80 @@ impl eframe::App for ChatApp {
                         .fill(theme.background())
                         .inner_margin(6)
                         .show(ui, |ui| {
-                            let image_enabled =
-                                self.online && !self.busy && partial.is_none() && self.images_ready;
+                            let attachment_enabled = self.online
+                                && !self.busy
+                                && partial.is_none()
+                                && self.attachments_ready;
                             let mut selected_files = Vec::new();
                             let dropped = ctx.input(|input| input.raw.dropped_files.clone());
                             if !dropped.is_empty() {
-                                if !image_enabled {
+                                if !attachment_enabled {
                                     self.error =
-                                    "Wait until the conversation is ready before attaching images."
+                                    "Wait until the conversation is ready before attaching files."
                                         .into();
                                 } else if dropped.len() > 4 {
-                                    selected_files.push(Err(
-                                        "Attach at most four images per message.".into(),
-                                    ));
+                                    selected_files
+                                        .push(Err("Attach at most four files per message.".into()));
                                 } else {
                                     for file in dropped {
-                                        selected_files.push(read_image_file(file.path()));
+                                        selected_files.push(read_attachment_file(file.path()));
                                     }
                                 }
                             }
-                            let mut remove_image = None;
-                            if !self.draft_images.is_empty() {
+                            let mut remove_attachment = None;
+                            if !self.draft_attachments.is_empty() {
                                 egui::ScrollArea::horizontal()
-                                    .id_salt("draft-image-strip")
+                                    .id_salt("draft-attachment-strip")
                                     .max_height(100.)
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            for (attachment, texture) in &self.draft_images {
+                                            for (attachment, texture) in &self.draft_attachments {
                                                 ui.vertical(|ui| {
-                                                    let scale = (56.
-                                                        / texture.size_vec2().max_elem())
-                                                    .min(1.);
-                                                    ui.image((
-                                                        texture.id(),
-                                                        texture.size_vec2() * scale,
-                                                    ));
-                                                    ui.small(format!(
-                                                        "{} × {}",
-                                                        attachment.width, attachment.height
-                                                    ));
+                                                    if let Some(texture) = texture {
+                                                        let scale = (56.
+                                                            / texture.size_vec2().max_elem())
+                                                        .min(1.);
+                                                        ui.image((
+                                                            texture.id(),
+                                                            texture.size_vec2() * scale,
+                                                        ));
+                                                        ui.small(format!(
+                                                            "{} × {}",
+                                                            attachment.width, attachment.height
+                                                        ));
+                                                    } else {
+                                                        ui.small(format!(
+                                                            "{} · {} bytes",
+                                                            attachment
+                                                                .filename
+                                                                .as_deref()
+                                                                .unwrap_or("File"),
+                                                            attachment.bytes
+                                                        ));
+                                                    }
                                                     if ui
                                                         .add_enabled(
-                                                            image_enabled,
-                                                            egui::Button::new("Remove image"),
+                                                            attachment_enabled,
+                                                            egui::Button::new(
+                                                                if attachment.filename.is_some() {
+                                                                    "Remove file"
+                                                                } else {
+                                                                    "Remove image"
+                                                                },
+                                                            ),
                                                         )
                                                         .clicked()
                                                     {
-                                                        remove_image = Some(attachment.id.clone());
+                                                        remove_attachment =
+                                                            Some(attachment.id.clone());
                                                     }
                                                 });
                                             }
                                         });
                                     });
                             }
-                            if let Some(id) = remove_image {
-                                self.remove_image(&ctx, id);
+                            if let Some(id) = remove_attachment {
+                                self.remove_attachment(&ctx, id);
                             }
                             let old_shortcut = self.send_shortcut;
                             let message_label = ui
@@ -1856,14 +1937,32 @@ impl eframe::App for ChatApp {
                             let editor_response = ui
                                 .horizontal(|ui| {
                                     if ui
-                                        .add_enabled(image_enabled, egui::Button::new("+"))
-                                        .on_hover_text("Attach image")
+                                        .add_enabled(attachment_enabled, egui::Button::new("+"))
+                                        .on_hover_text("Attach files or images")
                                         .clicked()
                                         && let Some(path) = rfd::FileDialog::new()
                                             .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
-                                            .pick_file()
+                                            .add_filter(
+                                                "Text and source",
+                                                &[
+                                                    "txt", "md", "csv", "rs", "py", "js", "jsx",
+                                                    "ts", "tsx", "json", "toml", "yaml", "yml",
+                                                    "sql", "sh", "ps1", "c", "cpp", "h", "java",
+                                                    "kt", "cs", "go",
+                                                ],
+                                            )
+                                            .add_filter("All files", &["*"])
+                                            .pick_files()
                                     {
-                                        selected_files.push(read_image_file(&path));
+                                        if path.len() + self.draft_attachments.len() > 4 {
+                                            selected_files.push(Err(
+                                                "Attach at most four files per message.".into(),
+                                            ));
+                                        } else {
+                                            for file in path {
+                                                selected_files.push(read_attachment_file(&file));
+                                            }
+                                        }
                                     }
                                     let enabled = self.online
                                         && !self.busy
@@ -1905,27 +2004,33 @@ impl eframe::App for ChatApp {
                                             .hint_text("Message Xanode")
                                             .char_limit(16000),
                                     );
-                                    if editor.has_focus() && image_enabled {
+                                    if editor.has_focus() && attachment_enabled {
                                         for event in ctx.input(|input| input.events.clone()) {
                                             if let egui::Event::PasteImage(image) = event {
-                                                selected_files.push(clipboard_png(&image));
+                                                selected_files.push(clipboard_png(&image).map(
+                                                    |bytes| PendingAttachment {
+                                                        bytes,
+                                                        mime: "image/png".into(),
+                                                        filename: None,
+                                                    },
+                                                ));
                                             }
                                         }
                                     }
                                     if ui
                                         .add_enabled(
                                             enabled
-                                                && self.images_ready
+                                                && self.attachments_ready
                                                 && (!self.draft.trim().is_empty()
-                                                    || !self.draft_images.is_empty()),
+                                                    || !self.draft_attachments.is_empty()),
                                             egui::Button::new("Send"),
                                         )
                                         .clicked()
                                         || (send_key
                                             && enabled
-                                            && self.images_ready
+                                            && self.attachments_ready
                                             && (!self.draft.trim().is_empty()
-                                                || !self.draft_images.is_empty()))
+                                                || !self.draft_attachments.is_empty()))
                                     {
                                         self.send(&ctx, None);
                                     }
@@ -1935,7 +2040,7 @@ impl eframe::App for ChatApp {
                             let _ = editor_response.labelled_by(message_label);
                             if !selected_files.is_empty() {
                                 match selected_files.into_iter().collect::<Result<Vec<_>>>() {
-                                    Ok(images) => self.upload_images(&ctx, images),
+                                    Ok(attachments) => self.upload_attachments(&ctx, attachments),
                                     Err(error) => self.error = error,
                                 }
                             }
@@ -2258,11 +2363,8 @@ impl eframe::App for ChatApp {
                             }
                             for attachment in &message.attachments {
                                 ui.horizontal(|ui| {
-                                    ui.small(format!(
-                                        "{} · {} × {}",
-                                        attachment.mime, attachment.width, attachment.height
-                                    ));
-                                    if ui.button("View image").clicked() {
+                                    if let Some(filename)=&attachment.filename{ui.small(format!("{} · {} bytes",filename,attachment.bytes));}else{ui.small(format!("{} · {} × {}",attachment.mime,attachment.width,attachment.height));}
+                                    if ui.button(if attachment.filename.is_some(){"View file"}else{"View image"}).clicked() {
                                         preview_request = Some(attachment.id.clone());
                                     }
                                     if ui
@@ -2270,18 +2372,18 @@ impl eframe::App for ChatApp {
                                             self.online
                                                 && !self.busy
                                                 && partial.is_none()
-                                                && self.images_ready,
-                                            egui::Button::new("Reanalyze image"),
+                                                && self.attachments_ready,
+                                            egui::Button::new(if attachment.filename.is_some(){"Attach file again"}else{"Reanalyze image"}),
                                         )
                                         .clicked()
                                     {
                                         reuse_request = Some(attachment.id.clone());
                                     }
                                 });
-                                if let Some((id, texture)) = &self.history_preview
+                                if let Some((id, preview)) = &self.history_preview
                                     && id == &attachment.id
                                 {
-                                    ui.image((texture.id(), texture.size_vec2()));
+                                    match preview{AttachmentPreview::Image(texture)=>{ui.image((texture.id(),texture.size_vec2()));},AttachmentPreview::Text(text)=>{egui::ScrollArea::vertical().id_salt(&attachment.id).max_height(240.).show(ui,|ui|{ui.monospace(text);});}}
                                 }
                             }
                             if let Some(profile) = live
@@ -2390,7 +2492,7 @@ impl eframe::App for ChatApp {
             }
             if let Some(id) = reuse_request {
                 self.busy = true;
-                self.images_ready = false;
+                self.attachments_ready = false;
                 let conversation = self.selected.clone();
                 self.spawn(&ctx, move |client| {
                     client.api::<Value>(
@@ -2420,6 +2522,10 @@ fn error_message(code: &str) -> &'static str {
             "This model cannot process images. Select a vision-capable model or configure a local vision delegate."
         }
         "invalid_image" => "The image could not be decoded or prepared.",
+        "unsupported_file" => "The attachment is not a supported UTF-8 text or image file.",
+        "attachment_context_limit" => {
+            "The attached text does not fit the configured context. Remove the attachment, select a smaller file or increase the context."
+        }
         "context_limit" => "The model context limit was exceeded.",
         "output_token_limit" => {
             "Output token limit reached, including reasoning. Increase the output limit or adjust reasoning."

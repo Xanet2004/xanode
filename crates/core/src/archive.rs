@@ -71,8 +71,8 @@ fn payload(db: &Connection, key: &RecordKey) -> Result<String> {
     let mut value: Value = serde_json::from_str(&raw).map_err(|_| StoreError::Database)?;
     if key.kind == "message" {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
-        let mut query=db.prepare("SELECT id,mime,width,height,original FROM attachments WHERE message_id=?1 ORDER BY position")?;
-        let attachments=query.query_map([&key.record_id],|row|Ok(serde_json::json!({"id":row.get::<_,String>(0)?,"mime":row.get::<_,String>(1)?,"width":row.get::<_,u32>(2)?,"height":row.get::<_,u32>(3)?,"original_base64":STANDARD.encode(row.get::<_,Vec<u8>>(4)?)})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut query=db.prepare("SELECT id,mime,width,height,original,NULL AS filename,position FROM attachments WHERE message_id=?1 UNION ALL SELECT id,'text/plain',0,0,original,filename,position FROM file_attachments WHERE message_id=?1 ORDER BY position")?;
+        let attachments=query.query_map([&key.record_id],|row|{let mut attachment=serde_json::json!({"id":row.get::<_,String>(0)?,"mime":row.get::<_,String>(1)?,"width":row.get::<_,u32>(2)?,"height":row.get::<_,u32>(3)?,"original_base64":STANDARD.encode(row.get::<_,Vec<u8>>(4)?)});if let Some(filename)=row.get::<_,Option<String>>(5)?{attachment["filename"]=serde_json::json!(filename);}Ok(attachment)} )?.collect::<rusqlite::Result<Vec<_>>>()?;
         if !attachments.is_empty() {
             value["attachments"] = serde_json::json!(attachments);
         }

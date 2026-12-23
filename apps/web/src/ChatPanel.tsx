@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn, type ImageAttachment } from './chat';
+import { api as requestApi, errorText, generationLabel, turnStream, usageLabel, type ServerConnection, type Conversation, type Model, type Message, type NewTurn, type Page, type Turn, type Attachment } from './chat';
 import ModelSettings from './ModelSettings';
 import { ChatMarkdown, TurnActivity } from './ChatResponse';
 
 type MemoryDiagnostic = { decision: string; hits: number; references?: { id: string; version: number }[] };
-type DraftImage = ImageAttachment & { preview: string };
+type DraftAttachment = Attachment & { preview?: string };
 const MAX_FILE_BYTES=6*1024*1024;
-function imageData(file: File):Promise<string>{
-  if(file.size>MAX_FILE_BYTES || !['image/png','image/jpeg','image/webp'].includes(file.type)) return Promise.reject(new Error('Select a PNG, JPEG or WebP image up to 6 MiB.'));
-  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Unable to read image.'));reader.readAsDataURL(file);});
+const MAX_TEXT_BYTES=128*1024;
+function fileData(file: File):Promise<string>{
+  const image=['image/png','image/jpeg','image/webp'].includes(file.type);
+  if(file.size>(image?MAX_FILE_BYTES:MAX_TEXT_BYTES)) return Promise.reject(new Error(image?'Image exceeds 6 MiB.':'Text file exceeds 128 KiB.'));
+  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Unable to read attachment.'));reader.readAsDataURL(file);});
 }
+function textPreview(data:string):string{try{if(data.length>MAX_TEXT_BYTES*2)return 'File preview exceeds limits.';return new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(data),char=>char.charCodeAt(0)));}catch{return 'File preview unavailable.';}}
 
 export default function ChatPanel({ online, connection }: { online: boolean; connection: ServerConnection }) {
   const api = useCallback(<T,>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) => requestApi<T>(path, method, body, signal, connection), [connection]);
@@ -20,9 +23,9 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   const [title, setTitle] = useState('');
   const [draft, setDraft] = useState('');
   const [sendShortcut,setSendShortcut]=useState(()=>{try{const value=localStorage.getItem('xanode.sendShortcut');return ['enter','shift-enter','ctrl-enter'].includes(value??'')?value!:'ctrl-enter';}catch{return 'ctrl-enter';}});
-  const [images,setImages]=useState<DraftImage[]>([]);
-  const [imagesReady,setImagesReady]=useState(false);
-  const [historyImage,setHistoryImage]=useState<{id:string;data:string}|null>(null);
+  const [attachments,setAttachments]=useState<DraftAttachment[]>([]);
+  const [attachmentsReady,setAttachmentsReady]=useState(false);
+  const [historyPreview,setHistoryPreview]=useState<{id:string;data:string}|null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [before, setBefore] = useState<number | null>(null);
   const [live, setLive] = useState<Turn | null>(null);
@@ -60,31 +63,32 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
     }
   }
   const drafts=useCallback(async(id:string,signal?:AbortSignal)=>{
-    const items=await api<ImageAttachment[]>(`/conversations/${id}/attachments`,'GET',undefined,signal);
-    const result:DraftImage[]=[];
+    const items=await api<Attachment[]>(`/conversations/${id}/attachments`,'GET',undefined,signal);
+    const result:DraftAttachment[]=[];
     for (const item of items) {
+      if(item.filename){result.push(item);continue;}
       const {data}=await api<{data:string}>(`/conversations/${id}/attachments/${item.id}`,'GET',undefined,signal);
       result.push({...item,preview:data});
     }
-    if(current.current===id && !signal?.aborted) {setImages(result);setImagesReady(true);}
+    if(current.current===id && !signal?.aborted) {setAttachments(result);setAttachmentsReady(true);}
   },[api]);
-  async function addImages(files:File[]) {
+  async function addAttachments(files:File[]) {
     if(files.length===0)return;
-    if(busy || !imagesReady || !selected || !online || live?.status==='partial'){setError('Wait until the conversation is ready before attaching images.');return;}
-    if(images.length+files.length>4){setError('Attach at most four images per message.');return;}
-    const id=selected;setBusy(true);setImagesReady(false);setError('');
-    try {for(const file of files){await api(`/conversations/${id}/attachments`,'POST',{mime:file.type,data:await imageData(file)});}}
+    if(busy || !attachmentsReady || !selected || !online || live?.status==='partial'){setError('Wait until the conversation is ready before attaching files.');return;}
+    if(attachments.length+files.length>4){setError('Attach at most four files per message.');return;}
+    const id=selected;setBusy(true);setAttachmentsReady(false);setError('');
+    try {for(const file of files){await api(`/conversations/${id}/attachments`,'POST',{mime:file.type||'application/octet-stream',filename:file.name,data:await fileData(file)});}}
     catch(e){report(e);} finally { try{await drafts(id);}catch(e){report(e);}setBusy(false); }
   }
-  async function removeImage(id:string) {
-    setBusy(true);setImagesReady(false);setError('');const conversation=selected;
+  async function removeAttachment(id:string) {
+    setBusy(true);setAttachmentsReady(false);setError('');const conversation=selected;
     try{await api(`/conversations/${conversation}/attachments/${id}`,'DELETE');await drafts(conversation);}catch(e){report(e);}finally{setBusy(false);}
   }
-  async function viewImage(id:string){
-    const conversation=selected;try{const {data}=await api<{data:string}>(`/conversations/${conversation}/attachments/${id}`);if(current.current===conversation)setHistoryImage({id,data});}catch(e){report(e);}
+  async function viewAttachment(id:string){
+    const conversation=selected;try{const {data}=await api<{data:string}>(`/conversations/${conversation}/attachments/${id}`);if(current.current===conversation)setHistoryPreview({id,data});}catch(e){report(e);}
   }
-  async function reuseImage(id:string){
-    const conversation=selected;setBusy(true);setImagesReady(false);setError('');
+  async function reuseAttachment(id:string){
+    const conversation=selected;setBusy(true);setAttachmentsReady(false);setError('');
     try {await api(`/conversations/${conversation}/attachments/${id}/reuse`,'POST',{});await drafts(conversation);}catch(e){report(e);}finally{setBusy(false);}
   }
 
@@ -159,7 +163,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   function select(id: string) {
     if(current.current===id)return;
     const conversation = conversations.find(c => c.id === id);
-    current.current = id; setSelected(id); setMessages([]); setLive(null); setStreamId(''); setError('');setImages([]);setImagesReady(false);setHistoryImage(null);
+    current.current = id; setSelected(id); setMessages([]); setLive(null); setStreamId(''); setError('');setAttachments([]);setAttachmentsReady(false);setHistoryPreview(null);
     if (conversation) setProfile(conversation.profile_id);
   }
 
@@ -172,10 +176,10 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
   }
 
   async function send(retryOf?: string) {
-    if (busy || !selected || !profile || (!retryOf && (!imagesReady || (!draft.trim() && !images.length)))) return;
+    if (busy || !selected || !profile || (!retryOf && (!attachmentsReady || (!draft.trim() && !attachments.length)))) return;
     const conversation = selected;
     let input = request.current?.input;
-    const attachmentIds=retryOf?[]:images.map(image=>image.id);
+    const attachmentIds=retryOf?[]:attachments.map(image=>image.id);
     if (!input || request.current?.conversation !== conversation || input.text !== (retryOf ? '' : draft) || input.profile_id !== profile || input.retry_of !== retryOf || JSON.stringify(input.attachment_ids??[])!==JSON.stringify(attachmentIds)) {
       input = { client_message_id: crypto.randomUUID(), profile_id: profile, text: retryOf ? '' : draft, ...(retryOf ? { retry_of: retryOf } : {}), attachment_ids:attachmentIds };
       request.current = { conversation, input };
@@ -185,7 +189,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
       const turn = await api<Turn>(`/conversations/${conversation}/turns`, 'POST', input);
       request.current = null;
       if (current.current !== conversation) return;
-      if (!retryOf) {setDraft('');setImages([]);}
+      if (!retryOf) {setDraft('');setAttachments([]);}
       setLive(turn);
       await history(conversation);
     } catch (e) { report(e); } finally { setBusy(false); }
@@ -240,7 +244,7 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             {messages.map(m => <article key={m.id} className={'message ' + m.role}><strong>{m.role === 'user' ? 'You' : 'Xanode'}</strong>
               {m.role === 'assistant' ? <ChatMarkdown text={live?.assistant_message_id === m.id ? live.text : m.text}/> : <p>{m.text}</p>}
               {m.role === 'assistant' && m.turn_id && <TurnActivity key={`${connection.workspace ?? 'personal'}:${m.turn_id}`} id={m.turn_id} live={live?.assistant_message_id === m.id ? live : undefined} connection={connection}/>}
-              {m.attachments?.map(attachment=><div key={attachment.id}><small>{attachment.mime} · {attachment.width} × {attachment.height}</small> <button type="button" onClick={()=>void viewImage(attachment.id)}>View image</button><button type="button" disabled={!online||busy||!!partial||!imagesReady} onClick={()=>void reuseImage(attachment.id)}>Reanalyze image</button>{historyImage?.id===attachment.id&&<img className="attachment-preview" alt="Conversation attachment" src={`data:image/png;base64,${historyImage.data}`}/>}</div>)}
+              {m.attachments?.map(attachment=><div key={attachment.id}><small>{attachment.filename?`${attachment.filename} · ${attachment.bytes} bytes`:`${attachment.mime} · ${attachment.width} × ${attachment.height}`}</small> <button type="button" onClick={()=>void viewAttachment(attachment.id)}>{attachment.filename?'View file':'View image'}</button><button type="button" disabled={!online||busy||!!partial||!attachmentsReady} onClick={()=>void reuseAttachment(attachment.id)}>{attachment.filename?'Attach file again':'Reanalyze image'}</button>{historyPreview?.id===attachment.id&&(attachment.filename?<pre>{textPreview(historyPreview.data)}</pre>:<img className="attachment-preview" alt="Conversation attachment" src={`data:image/png;base64,${historyPreview.data}`}/>)}</div>)}
               {(live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id)&&<small>Vision profile · {live?.assistant_message_id===m.id?live.inference_profile_id:m.inference_profile_id}</small>}
               {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage) && <small>Tokens · {usageLabel((live?.assistant_message_id === m.id ? live.usage : undefined) ?? m.usage)}</small>}
               {m.role === 'assistant' && m.status !== 'partial' && m.turn_id && <details onToggle={event => {
@@ -260,14 +264,14 @@ export default function ChatPanel({ online, connection }: { online: boolean; con
             <button disabled={!online || busy} onClick={() => void history(selected).catch(report)}>Refresh conversation</button>
             {partial && <button disabled={!online} onClick={() => void api<Turn>(`/turns/${partial}/cancel`, 'POST', {}).catch(report)}>Stop</button>}
           </div>
-          <form onSubmit={e => { e.preventDefault(); void send(); }} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching images.');else void addImages(Array.from(e.dataTransfer.files));}}>
-            <label>Attach images <input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={!online||busy||!!partial||!imagesReady} onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value='';void addImages(files);}}/></label>
-            {!imagesReady&&<button type="button" disabled={!online||busy} onClick={()=>void drafts(selected).catch(report)}>Reload attachments</button>}
+          <form onSubmit={e => { e.preventDefault(); void send(); }} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching files.');else void addAttachments(Array.from(e.dataTransfer.files));}}>
+            <label>Attach files or images <input type="file" accept="image/png,image/jpeg,image/webp,text/*,.md,.rs,.py,.js,.jsx,.ts,.tsx,.json,.toml,.yaml,.yml,.sql,.sh,.ps1,.c,.cpp,.h,.java,.kt,.cs,.go" multiple disabled={!online||busy||!!partial||!attachmentsReady} onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value='';void addAttachments(files);}}/></label>
+            {!attachmentsReady&&<button type="button" disabled={!online||busy} onClick={()=>void drafts(selected).catch(report)}>Reload attachments</button>}
             <small>{models.find(m=>m.id===profile)?.capabilities.vision===true?'Vision supported':'Vision model or configured delegate required for images'}</small>
-            {images.map(image=><div key={image.id} className="attachment-draft"><img className="attachment-preview" alt="Draft image" src={`data:image/png;base64,${image.preview}`}/><small>{image.width} × {image.height}</small><button type="button" disabled={busy||!!partial} onClick={()=>void removeImage(image.id)}>Remove image</button></div>)}
+            {attachments.map(image=><div key={image.id} className="attachment-draft">{image.filename?<small>{image.filename} · {image.bytes} bytes</small>:<><img className="attachment-preview" alt="Draft image" src={`data:image/png;base64,${image.preview}`}/><small>{image.width} × {image.height}</small></>}<button type="button" disabled={busy||!!partial} onClick={()=>void removeAttachment(image.id)}>{image.filename?'Remove file':'Remove image'}</button></div>)}
             <label>Send shortcut <select value={sendShortcut} onChange={e=>{setSendShortcut(e.target.value);try{localStorage.setItem('xanode.sendShortcut',e.target.value);}catch{/* preference stays in memory */}}}><option value="enter">Enter</option><option value="shift-enter">Shift+Enter</option><option value="ctrl-enter">Ctrl+Enter</option></select></label>
-            <textarea aria-label="Message" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!e.altKey&&!e.metaKey&&((sendShortcut==='enter'&&!e.shiftKey&&!e.ctrlKey)||(sendShortcut==='shift-enter'&&e.shiftKey&&!e.ctrlKey)||(sendShortcut==='ctrl-enter'&&e.ctrlKey&&!e.shiftKey))){e.preventDefault();if(online&&!partial&&available!==false)void send();}}} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching images.');else void addImages(files);}}} placeholder="Message Xanode" rows={3} maxLength={16000} />
-            <button type="submit" disabled={!online || available === false || busy || !!partial || !imagesReady || (!draft.trim()&&!images.length)}>Send</button>
+            <textarea aria-label="Message" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!e.altKey&&!e.metaKey&&((sendShortcut==='enter'&&!e.shiftKey&&!e.ctrlKey)||(sendShortcut==='shift-enter'&&e.shiftKey&&!e.ctrlKey)||(sendShortcut==='ctrl-enter'&&e.ctrlKey&&!e.shiftKey))){e.preventDefault();if(online&&!partial&&available!==false)void send();}}} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();if(partial)setError('Wait until the current response finishes before attaching files.');else void addAttachments(files);}}} placeholder="Message Xanode" rows={3} maxLength={16000} />
+            <button type="submit" disabled={!online || available === false || busy || !!partial || !attachmentsReady || (!draft.trim()&&!attachments.length)}>Send</button>
           </form>
           {available === false && <small>Model unavailable. Check the provider or select another profile.</small>}
         </>}

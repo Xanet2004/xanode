@@ -74,6 +74,61 @@ async fn stream(app: &Router, id: &str) -> String {
 }
 
 #[tokio::test]
+async fn file_attachment_reaches_text_provider_and_respects_context_budget() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let fake=Router::new()
+        .route("/api/tags",get(||async{Json(json!({"models":[{"name":"fixture"}]}))}))
+        .route("/api/show",post(||async{Json(json!({"capabilities":["completion"],"model_info":{"fixture.context_length":4096}}))}))
+        .route("/api/chat",post(|Json(body):Json<Value>|async move{
+            let user=body["messages"].as_array().unwrap().last().unwrap();
+            let content=user["content"].as_str().unwrap();assert!(content.contains("fixture.rs")&&content.contains("fn fixture()"));assert!(user.get("images").is_none()||user["images"].as_array().is_some_and(Vec::is_empty));
+            ([("content-type","application/x-ndjson")],"{\"message\":{\"content\":\"File received\"},\"done\":false}\n{\"done\":true,\"done_reason\":\"stop\",\"prompt_eval_count\":60,\"eval_count\":3}\n")
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let profile = Profile {
+        id: "fixture".into(),
+        kind: Kind::Ollama,
+        model: "fixture".into(),
+        endpoint,
+        context_tokens: 4096,
+        max_output_tokens: 128,
+        ..Profile::mock()
+    };
+    let store = Store::memory().unwrap();
+    let app = router_with_chat(Chat::new(store.clone(), vec![profile]).unwrap());
+    let conversation = create(&app, "fixture").await;
+    let path = format!("/v1/conversations/{conversation}/attachments");
+    assert_eq!(request(&app,"POST",&path,json!({"mime":"application/pdf","filename":"fixture.pdf","data":STANDARD.encode("synthetic")})).await.0,StatusCode::BAD_REQUEST);
+    let attachment=json_request(&app,"POST",&path,json!({"mime":"text/plain","filename":"fixture.rs","data":STANDARD.encode("fn fixture() {}\n")})).await;
+    let preview = json_request(
+        &app,
+        "GET",
+        &format!("{path}/{}", attachment["id"].as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        STANDARD.decode(preview["data"].as_str().unwrap()).unwrap(),
+        b"fn fixture() {}\n"
+    );
+    let turn=json_request(&app,"POST",&format!("/v1/conversations/{conversation}/turns"),json!({"client_message_id":Uuid::new_v4().to_string(),"profile_id":"fixture","text":"Analyze the file","attachment_ids":[attachment["id"]]})).await;
+    let id = turn["id"].as_str().unwrap();
+    assert!(stream(&app, id).await.contains("turn.completed"));
+    assert_eq!(store.turn(id).unwrap().text, "File received");
+    let large=json_request(&app,"POST",&path,json!({"mime":"text/plain","filename":"large.txt","data":STANDARD.encode("x".repeat(8192))})).await;
+    let turn=json_request(&app,"POST",&format!("/v1/conversations/{conversation}/turns"),json!({"client_message_id":Uuid::new_v4().to_string(),"profile_id":"fixture","text":"Analyze","attachment_ids":[large["id"]]})).await;
+    let id = turn["id"].as_str().unwrap();
+    assert!(stream(&app, id).await.contains("turn.failed"));
+    assert_eq!(
+        store.turn(id).unwrap().error.as_deref(),
+        Some("attachment_context_limit")
+    );
+    provider.abort();
+}
+
+#[tokio::test]
 async fn provider_tools_round_trip_and_owner_approval() {
     let fake=Router::new()
         .route("/api/tags",get(||async{Json(json!({"models":[{"name":"fixture"}]}))}))

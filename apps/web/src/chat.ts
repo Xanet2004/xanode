@@ -12,8 +12,8 @@ const local: ServerConnection = { origin: localServer, token: '' };
 
 export interface Conversation { id: string; title: string; profile_id: string; created_at: number }
 export interface TokenUsage { prompt_tokens?: number | null; output_tokens?: number | null; reasoning_tokens?: number | null; response_tokens?: number | null; effective_context_tokens?: number | null; effective_output_tokens?: number | null; reserved_image_tokens?: number | null; completion_reason?: string | null }
-export interface ImageAttachment { id: string; mime: string; width: number; height: number; bytes: number }
-export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null; error?: string | null; usage?: TokenUsage; attachments?: ImageAttachment[]; inference_profile_id?: string }
+export interface Attachment { id: string; mime: string; width: number; height: number; bytes: number; filename?: string }
+export interface Message { id: string; sequence: number; role: string; text: string; status: string; turn_id: string | null; error?: string | null; usage?: TokenUsage; attachments?: Attachment[]; inference_profile_id?: string }
 export interface Model { id: string; label: string; model: string; kind: string; capabilities: { available: boolean; context_tokens: number; max_output_tokens?: number | null; streaming: boolean | null; tools: boolean | null; vision: boolean | null; reasoning_options?: (boolean|string)[] }; error: string | null }
 export interface Activity { id: number; kind: string; status: string; reference?: string; created_at: number }
 export interface ToolRequest { id: string; name: string; arguments: unknown; digest: string; nonce: string; status: string; expires_at: number }
@@ -91,6 +91,8 @@ const errors: Record<string, string> = {
   model_unavailable: 'The configured model is not available locally.',
   vision_unavailable: 'This model cannot process images. Select a vision-capable model or configure a local vision delegate.',
   invalid_image: 'The image could not be decoded or prepared.',
+  unsupported_file: 'The attachment is not a supported UTF-8 text or image file.',
+  attachment_context_limit: 'The attached text does not fit the configured context. Remove the attachment, select a smaller file or increase the context.',
   context_limit: 'The context limit was exceeded. Select a larger context or shorten the message.',
   invalid_profile: 'The model profile is invalid or missing credentials.',
   invalid_provider_response: 'The model provider returned an invalid response.',

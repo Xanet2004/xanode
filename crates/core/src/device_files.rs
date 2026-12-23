@@ -230,51 +230,7 @@ fn project_path_allowed(name: &str, directory: bool) -> bool {
                 | "coverage"
         );
     }
-    matches!(
-        lower.as_str(),
-        "makefile" | "dockerfile" | "license" | "readme" | "cargo.lock"
-    ) || Path::new(&lower)
-        .extension()
-        .and_then(|v| v.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext,
-                "rs" | "py"
-                    | "js"
-                    | "jsx"
-                    | "ts"
-                    | "tsx"
-                    | "md"
-                    | "txt"
-                    | "json"
-                    | "toml"
-                    | "yaml"
-                    | "yml"
-                    | "xml"
-                    | "html"
-                    | "css"
-                    | "sql"
-                    | "sh"
-                    | "ps1"
-                    | "cmd"
-                    | "bat"
-                    | "go"
-                    | "c"
-                    | "h"
-                    | "cpp"
-                    | "hpp"
-                    | "java"
-                    | "kt"
-                    | "cs"
-                    | "rb"
-                    | "php"
-                    | "swift"
-                    | "lua"
-                    | "ini"
-                    | "cfg"
-                    | "gradle"
-            )
-        })
+    crate::attachments::supported_text_filename(name)
 }
 
 fn sensitive_text(text: &str) -> bool {
