@@ -440,6 +440,9 @@ fn run(
             ready["code"].as_str().unwrap_or("unavailable")
         ));
     }
+    if ready["speech_configured"] != true || ready["tts_configured"] != true {
+        return Err("Local voice is not configured on this Core.".into());
+    }
     if flags.stop.load(Ordering::Relaxed) {
         return Ok(());
     }
@@ -455,8 +458,17 @@ fn run(
     }
     let mut interrupting = false;
     let mut turn = String::new();
-    listening.store(true, Ordering::Relaxed);
-    report(Event::Status("Listening".into()));
+    let automatic = start["automatic"].as_bool().unwrap_or(true);
+    let mut ready_for_speech = true;
+    listening.store(automatic, Ordering::Relaxed);
+    report(Event::Status(
+        if automatic {
+            "Listening"
+        } else {
+            "Ready for push-to-talk"
+        }
+        .into(),
+    ));
     while !stop.load(Ordering::Relaxed) {
         for frame in audio.try_iter().take(4) {
             if listening.load(Ordering::Relaxed) {
@@ -466,8 +478,16 @@ fn run(
             }
         }
         for command in commands.try_iter() {
+            if command == "start_speech" {
+                if ready_for_speech && !automatic {
+                    listening.store(true, Ordering::Relaxed);
+                    report(Event::Status("Listening".into()));
+                }
+                continue;
+            }
             if matches!(command, "interrupt" | "end_turn") {
                 listening.store(false, Ordering::Relaxed);
+                ready_for_speech = false;
             }
             if command == "interrupt" {
                 interrupting = true;
@@ -497,12 +517,20 @@ fn run(
                     Some("status") => {
                         let status = value["status"].as_str().unwrap_or("");
                         let ready = status == "listening";
-                        listening.store(ready, Ordering::Relaxed);
+                        ready_for_speech = ready;
+                        listening.store(ready && automatic, Ordering::Relaxed);
                         if ready {
                             interrupting = false;
                             turn.clear();
                         }
-                        report(Event::Status(status.into()));
+                        report(Event::Status(
+                            if ready && !automatic {
+                                "Ready for push-to-talk"
+                            } else {
+                                status
+                            }
+                            .into(),
+                        ));
                     }
                     Some("transcript") => report(Event::Transcript(
                         value["text"].as_str().unwrap_or("").into(),
@@ -557,6 +585,9 @@ fn run(
     }
     output.clear();
     let _ = socket.send(Message::Text(json!({"type":"hangup"}).to_string().into()));
+    if stop.load(Ordering::Relaxed) {
+        return Err("Audio capture or playback stopped.".into());
+    }
     Ok(())
 }
 

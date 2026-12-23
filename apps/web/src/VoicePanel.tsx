@@ -6,7 +6,7 @@ interface Capability { enabled:boolean; speech_configured:boolean; tts_configure
 interface AudioPacket { turn:string; sequence:number; text:string; audio:string; sample_rate:number }
 interface Call {
   socket:WebSocket; stream:MediaStream; audio:AudioContext; node:AudioWorkletNode; gain:GainNode;
-  listening:boolean; muted:boolean; interrupting:boolean; turn:string; nextPlayback:number; sources:Set<AudioBufferSourceNode>;
+  listening:boolean; readyForSpeech:boolean; muted:boolean; interrupting:boolean; turn:string; nextPlayback:number; sources:Set<AudioBufferSourceNode>;
 }
 function decodeAudio(context:AudioContext,data:string,rate:number):AudioBuffer {
   const bytes=Uint8Array.from(atob(data),char=>char.charCodeAt(0));
@@ -35,6 +35,7 @@ export default function VoicePanel({connection,conversation,profile,enabled,onAc
   const [volume,setVolume]=useState(80);
   const [muted,setMuted]=useState(false);
   const [status,setStatus]=useState('');
+  const [notice,setNotice]=useState('');
   const [transcript,setTranscript]=useState('');
   const [response,setResponse]=useState('');
   const release=useCallback(()=>{
@@ -63,7 +64,7 @@ export default function VoicePanel({connection,conversation,profile,enabled,onAc
   }
   async function start() {
     const current=++generation.current;
-    setRunning(true);onActiveChange(true);setStatus('Requesting microphone permission…');setTranscript('');setResponse('');setMuted(false);
+    setRunning(true);onActiveChange(true);setStatus('Requesting microphone permission…');setNotice('');setTranscript('');setResponse('');setMuted(false);
     if(preview.current){void preview.current.close();preview.current=undefined;}
     let stream:MediaStream|undefined;
     let audio:AudioContext|undefined;
@@ -80,7 +81,7 @@ export default function VoicePanel({connection,conversation,profile,enabled,onAc
       socket=new WebSocket(connection.origin.replace(/^http:/,'ws:')+'/v1/voice/call');
       const node=new AudioWorkletNode(audio,'xanode-voice-capture');
       const gain=audio.createGain();gain.gain.value=volume/100;gain.connect(audio.destination);
-      const call:Call={socket,stream,audio,node,gain,listening:false,muted:false,interrupting:false,turn:'',nextPlayback:0,sources:new Set()};
+      const call:Call={socket,stream,audio,node,gain,listening:false,readyForSpeech:false,muted:false,interrupting:false,turn:'',nextPlayback:0,sources:new Set()};
       active.current=call;
       const source=audio.createMediaStreamSource(stream);const silent=audio.createGain();silent.gain.value=0;source.connect(node);node.connect(silent);silent.connect(audio.destination);
       void audio.resume();
@@ -96,25 +97,25 @@ export default function VoicePanel({connection,conversation,profile,enabled,onAc
         try{
           const message=JSON.parse(String(event.data)) as {type:string;code?:string;samples?:number;text?:string;status?:string}&Partial<AudioPacket>;
           switch(message.type){
-            case 'ready':call.listening=true;setStatus('Listening');break;
-            case 'status':call.listening=message.status==='listening';if(call.listening){call.interrupting=false;call.turn='';}else if(message.status==='thinking'){setResponse('');}setStatus(message.status||'');break;
+            case 'ready':call.readyForSpeech=true;call.listening=automatic;setStatus(automatic?'Listening':'Ready for push-to-talk');break;
+            case 'status':call.readyForSpeech=message.status==='listening';call.listening=call.readyForSpeech&&automatic;if(call.readyForSpeech){call.interrupting=false;call.turn='';}else if(message.status==='thinking'){setResponse('');}setStatus(call.readyForSpeech&&!automatic?'Ready for push-to-talk':message.status||'');break;
             case 'transcript':setTranscript(message.text||'');break;
             case 'audio':queueAudio(call,message as AudioPacket);break;
             case 'interrupted':stopPlayback(call);call.interrupting=true;setStatus('Interrupted');if(retain)onHistoryChanged();break;
             case 'completed':if(retain)onHistoryChanged();break;
-            case 'turn_error':stopPlayback(call);setStatus(`Voice error: ${message.code||'unavailable'}`);if(retain)onHistoryChanged();break;
-            case 'error':setStatus(`Voice error: ${message.code||'unavailable'}`);break;
+            case 'turn_error':stopPlayback(call);setNotice(`Voice error: ${message.code||'unavailable'}`);if(retain)onHistoryChanged();break;
+            case 'error':setNotice(`Voice error: ${message.code||'unavailable'}`);break;
           }
         }catch{setStatus('Invalid voice response.');release();setRunning(false);}
       };
       socket.onerror=()=>setStatus('Voice is disabled or unavailable on this Core.');
-      socket.onclose=()=>{if(active.current===call){release();setRunning(false);if(retain)onHistoryChanged();}};
+      socket.onclose=()=>{if(active.current===call){release();setRunning(false);if(retain)onHistoryChanged();else{setTranscript('');setResponse('');}}};
     } catch(error) {
       stream?.getTracks().forEach(track=>track.stop());socket?.close();if(audio&&audio.state!=='closed')void audio.close();
       if(current===generation.current){release();setRunning(false);setStatus(error instanceof DOMException&&error.name==='NotAllowedError'?'Microphone permission denied.':'Microphone or voice transport unavailable.');}
     }
   }
-  function command(type:string){const call=active.current;if(call?.socket.readyState===WebSocket.OPEN){if(type==='interrupt'){call.interrupting=true;stopPlayback(call);}if(type==='interrupt'||type==='end_turn')call.listening=false;call.socket.send(JSON.stringify({type}));}}
+  function command(type:string){const call=active.current;if(call?.socket.readyState===WebSocket.OPEN){if(type==='interrupt'){call.interrupting=true;stopPlayback(call);}if(type==='interrupt'||type==='end_turn'){call.listening=false;call.readyForSpeech=false;}call.socket.send(JSON.stringify({type}));}}
   async function previewVoice(){
     if(preview.current)void preview.current.close();
     const audio=new AudioContext();preview.current=audio;
@@ -126,8 +127,8 @@ export default function VoicePanel({connection,conversation,profile,enabled,onAc
       <label>Speed <input type="range" min={50} max={200} value={speed} onChange={event=>setSpeed(Number(event.target.value))}/>{speed}%</label>
       <label><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/>Automatic end of speech</label>
       <label><input type="checkbox" checked={retain} onChange={event=>setRetain(event.target.checked)}/>Save voice transcript</label>
-      <button disabled={!enabled||!capability?.enabled||!capability?.tts_configured} onClick={()=>void previewVoice()}>Preview voice</button><button disabled={!enabled} onClick={()=>void start()}>Start call</button></>:<><button onClick={()=>command('end_turn')}>End speech</button><button onClick={()=>command('interrupt')}>Interrupt voice</button><button onClick={()=>{const call=active.current;if(call){call.muted=!call.muted;call.stream.getAudioTracks().forEach(track=>track.enabled=!call.muted);setMuted(call.muted);}}}>{muted?'Unmute microphone':'Mute microphone'}</button><button onClick={()=>{command('hangup');release();setRunning(false);setStatus('Call ended.');if(retain)onHistoryChanged();}}>Hang up</button></>}
+      <button disabled={!enabled||!capability?.enabled||!capability?.tts_configured} onClick={()=>void previewVoice()}>Preview voice</button><button disabled={!enabled} onClick={()=>void start()}>Start call</button></>:<>{!automatic&&<button disabled={status!=='Ready for push-to-talk'} onClick={()=>{const call=active.current;if(call?.readyForSpeech){call.listening=true;setStatus('Listening');}}}>Start speech</button>}<button onClick={()=>command('end_turn')}>End speech</button><button onClick={()=>command('interrupt')}>Interrupt voice</button><button onClick={()=>{const call=active.current;if(call){call.muted=!call.muted;call.stream.getAudioTracks().forEach(track=>track.enabled=!call.muted);setMuted(call.muted);}}}>{muted?'Unmute microphone':'Mute microphone'}</button><button onClick={()=>{command('hangup');release();setRunning(false);setStatus('Call ended.');if(retain)onHistoryChanged();else{setTranscript('');setResponse('');}}}>Hang up</button></>}
     <label>Volume <input type="range" min={0} max={100} value={volume} onChange={event=>{const value=Number(event.target.value);setVolume(value);if(active.current)active.current.gain.gain.value=value/100;}}/>{volume}%</label>
-    {status&&<small role="status">{status}</small>}{transcript&&<p>{transcript}</p>}{response&&<p>{response}</p>}
+    {status&&<small role="status">{status}</small>}{notice&&<p role="alert">{notice}</p>}{transcript&&<p>{transcript}</p>}{response&&<p>{response}</p>}
   </section>;
 }

@@ -106,7 +106,14 @@ async fn preview(
             "Local voice synthesis is unavailable.",
         )
     };
-    if !config.enabled || !(50..=200).contains(&input.speed) {
+    if !(50..=200).contains(&input.speed) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid_speed",
+            "Voice speed must be between 50 and 200 percent.",
+        ));
+    }
+    if !config.enabled {
         return Err(unavailable());
     }
     let voice = choose_voice(&config, &input.voice).map_err(|_| {
@@ -196,7 +203,7 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
         .transpose()?;
     send(
         socket,
-        json!({"type":"ready","sample_rate":SAMPLE_RATE,"retain_transcript":retain_transcript}),
+        json!({"type":"ready","sample_rate":SAMPLE_RATE,"retain_transcript":retain_transcript,"speech_configured":config.worker.is_some(),"tts_configured":config.worker.as_ref().is_some_and(|worker|worker.tts_model.is_some())}),
     )
     .await?;
     let (mut output, mut input) = socket.split();
@@ -263,12 +270,32 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
             json!({"type":"status","status":"transcribing"}),
         )
         .await?;
-        let transcript = if bytes.is_empty() {
-            String::new()
-        } else {
-            current_worker
-                .transcribe(&bytes, &language, &shutdown)
-                .await?
+        let transcript = match transcribe_with_control(
+            &mut current_worker,
+            &bytes,
+            &language,
+            &mut input,
+            &shutdown,
+        )
+        .await?
+        {
+            Transcription::Text(text) => text,
+            Transcription::Interrupted => {
+                drop(current_worker);
+                worker = config
+                    .worker
+                    .as_ref()
+                    .map(SpeechWorker::spawn)
+                    .transpose()?;
+                send(
+                    &mut output,
+                    json!({"type":"interrupted","code":"interrupted"}),
+                )
+                .await?;
+                send(&mut output, json!({"type":"status","status":"listening"})).await?;
+                continue;
+            }
+            Transcription::Closed => return Ok(()),
         };
         send(
             &mut output,
@@ -342,6 +369,43 @@ async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
     }
 }
 
+enum Transcription {
+    Text(String),
+    Interrupted,
+    Closed,
+}
+
+async fn transcribe_with_control<R: Stream<Item = Result<Message, axum::Error>> + Unpin>(
+    worker: &mut SpeechWorker,
+    bytes: &[u8],
+    language: &str,
+    input: &mut R,
+    shutdown: &CancellationToken,
+) -> Result<Transcription, &'static str> {
+    if bytes.is_empty() {
+        return Ok(Transcription::Text(String::new()));
+    }
+    let cancel = shutdown.child_token();
+    let operation = worker.transcribe(bytes, language, &cancel);
+    tokio::pin!(operation);
+    loop {
+        tokio::select! {
+            biased;
+            _=shutdown.cancelled()=>{cancel.cancel();let _=operation.await;return Ok(Transcription::Closed);}
+            message=input.next()=>match message {
+                Some(Ok(Message::Text(text)))=>match serde_json::from_str::<Control>(&text).map_err(|_|"invalid_control")? {
+                    Control::Interrupt=>{cancel.cancel();let _=operation.await;return Ok(Transcription::Interrupted);}
+                    Control::Hangup=>{cancel.cancel();let _=operation.await;return Ok(Transcription::Closed);}
+                    Control::Start{..}=>return Err("invalid_control"),
+                    _=>{},
+                },
+                None|Some(Ok(Message::Close(_)))|Some(Err(_))=>{cancel.cancel();let _=operation.await;return Ok(Transcription::Closed);}
+                _=>{},
+            },
+            result=&mut operation=>return result.map(Transcription::Text),
+        }
+    }
+}
 struct RetainedTurn {
     store: Store,
     turn: Turn,
@@ -486,6 +550,7 @@ where
         });
     }
     let (worker, result) = task.await.map_err(|_| "speech_backend_unavailable")?;
+    let keep_worker = result.is_ok();
     match result {
         Ok(()) => {
             if let Some(record) = retained.as_mut() {
@@ -501,7 +566,7 @@ where
         }
     }
     Ok(ReplyOutcome {
-        worker: Some(worker),
+        worker: keep_worker.then_some(worker),
         heard,
         closed: false,
     })
@@ -583,4 +648,29 @@ pub(crate) fn routes(chat: Chat) -> Router {
         .route("/v1/voice/call", get(connect))
         .route("/v1/voice/preview", post(preview))
         .with_state(chat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_retained_turn_preserves_only_acknowledged_text() {
+        let store = Store::memory().unwrap();
+        let conversation = store
+            .create_conversation("Synthetic voice", "mock")
+            .unwrap();
+        let mut record =
+            RetainedTurn::begin(&store, &conversation.id, "mock", "Synthetic transcript").unwrap();
+        let id = record.turn.id.clone();
+        record.heard = "First acknowledged sentence.".into();
+        drop(record);
+        let saved = store.turn(&id).unwrap();
+        assert_eq!(saved.status, "cancelled");
+        assert_eq!(saved.text, "First acknowledged sentence.");
+        let history = store.messages(&conversation.id, i64::MAX, 10).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].text, "Synthetic transcript");
+        assert!(history.iter().all(|message| message.attachments.is_empty()));
+    }
 }

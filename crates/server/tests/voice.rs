@@ -202,6 +202,11 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
                 }
                 "interrupted" => {
                     assert!(interrupt);
+                    command(
+                        socket,
+                        json!({"type":"played","turn":event["turn"],"sequence":1}),
+                    )
+                    .await;
                     break;
                 }
                 "error" | "turn_error" => panic!("Voice fixture error: {}", event["code"]),
@@ -230,6 +235,29 @@ async fn real_voice_models_and_core_round_trip_when_configured() {
     assert!(
         connect_async(&url).await.is_err(),
         "A second call must be denied"
+    );
+    // Interrupt a final transcription before it can create a retained turn.
+    utterance(&mut socket, &fixture).await;
+    command(&mut socket, json!({"type":"interrupt"})).await;
+    loop {
+        let event = receive(&mut socket).await;
+        if event["type"] == "interrupted" {
+            break;
+        }
+        assert_ne!(event["type"], "audio");
+        assert_ne!(event["type"], "error");
+    }
+    loop {
+        let event = receive(&mut socket).await;
+        if event["type"] == "status" && event["status"] == "listening" {
+            break;
+        }
+    }
+    assert!(
+        store
+            .messages(&conversation.id, i64::MAX, 10)
+            .unwrap()
+            .is_empty()
     );
     for index in 0..turns {
         let interrupt = index + 1 == turns;

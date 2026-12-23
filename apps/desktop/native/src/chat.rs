@@ -871,6 +871,16 @@ impl ChatApp {
             refresh = call.update();
             ui.horizontal_wrapped(|ui| {
                 ui.label(&call.status);
+                if !self.voice_options.automatic
+                    && ui
+                        .add_enabled(
+                            !call.finished && call.status == "Ready for push-to-talk",
+                            egui::Button::new("Start speech"),
+                        )
+                        .clicked()
+                {
+                    call.command("start_speech");
+                }
                 if ui
                     .add_enabled(!call.finished, egui::Button::new("End speech"))
                     .clicked()
