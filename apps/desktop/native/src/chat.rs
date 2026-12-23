@@ -346,10 +346,13 @@ struct Request {
 
 type Result<T> = std::result::Result<T, String>;
 fn agent(stream: bool) -> ureq::Agent {
+    agent_with_timeout(if stream { 620 } else { 12 })
+}
+fn agent_with_timeout(seconds: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(crate::health::tls_config())
-        .timeout_global(Some(Duration::from_secs(if stream { 620 } else { 12 })))
-        .timeout_recv_body(Some(Duration::from_secs(if stream { 620 } else { 12 })))
+        .timeout_global(Some(Duration::from_secs(seconds)))
+        .timeout_recv_body(Some(Duration::from_secs(seconds)))
         .max_redirects(0)
         .proxy(None)
         .http_status_as_error(false)
@@ -362,7 +365,11 @@ fn api<T: DeserializeOwned>(
     path: &str,
     body: Option<Value>,
 ) -> Result<T> {
-    let agent = agent(false);
+    let agent = if path.starts_with("/project/") {
+        agent_with_timeout(60)
+    } else {
+        agent(false)
+    };
     let url = format!("{}/v1{path}", client.origin);
     let auth = client.authorization();
     let response = match method {
@@ -425,6 +432,8 @@ enum Update {
     Proposal(Value),
     Workspaces(Vec<Workspace>, Vec<String>, Value),
     Project(Value),
+    ProjectDiff(Value),
+    ProjectTestPreview(Value),
     Drafts(String, Vec<(ImageAttachment, egui::ColorImage)>),
     Preview(String, String, egui::ColorImage),
 }
@@ -435,6 +444,26 @@ struct Workspace {
     kind: String,
     title: String,
     archived: bool,
+}
+
+#[derive(Default)]
+struct ProjectDraft {
+    task: String,
+    title: String,
+    plan: String,
+    decision: String,
+    root: String,
+    path: String,
+    command: String,
+    diff: Value,
+    preview: Value,
+}
+
+enum ProjectAction {
+    Load,
+    Save(String, Value),
+    Diff(Value),
+    Preview(Value),
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -535,6 +564,7 @@ pub struct ChatApp {
     workspace_kind: String,
     storage_status: Value,
     project_status: Value,
+    project_draft: ProjectDraft,
 }
 
 impl ChatApp {
@@ -565,6 +595,7 @@ impl ChatApp {
         self.workspace_title.clear();
         self.storage_status = Value::Null;
         self.project_status = Value::Null;
+        self.project_draft = ProjectDraft::default();
         self.online = false;
         self.conversations.clear();
         self.models.clear();
@@ -660,6 +691,7 @@ impl ChatApp {
             workspace_kind: "project".into(),
             storage_status: Value::Null,
             project_status: Value::Null,
+            project_draft: ProjectDraft::default(),
         }
     }
     fn spawn(
@@ -746,9 +778,92 @@ impl ChatApp {
         self.diagnostics_expanded.clear();
         self.workspace_grants.clear();
         self.project_status = Value::Null;
+        self.project_draft = ProjectDraft::default();
         self.catalog(ctx);
         self.load_workspaces(ctx);
     }
+    fn render_project(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, enabled: bool) {
+        let mut action = None;
+        if ui
+            .add_enabled(enabled, egui::Button::new("Load project details"))
+            .clicked()
+        {
+            action = Some(ProjectAction::Load);
+        }
+        if let Some(roots) = self.project_status["roots"].as_array() {
+            let draft = &mut self.project_draft;
+            let status = &self.project_status;
+            egui::ScrollArea::vertical().id_salt("project-panel").max_height(380.0).show(ui,|ui|{
+                if roots.is_empty(){ui.label("No authorized project roots configured.");}
+                for root in roots {
+                    ui.collapsing(root["id"].as_str().unwrap_or("Project root"),|ui|{
+                        ui.label(format!("{} · {}",root["device"].as_str().unwrap_or("Local"),if root["writable"]==true{"Writable"}else{"Read only"}));
+                        if let Some(branch)=root["git"]["branch"].as_str(){ui.label(format!("{} · {}",branch,root["git"]["commit"].as_str().unwrap_or("")));}else{ui.label("Git metadata unavailable");}
+                        if let Some(instructions)=root["instructions"].as_str(){ui.label(instructions);}
+                    });
+                }
+                ui.separator();
+                ui.label("Project task");
+                let mut selected=draft.task.clone();
+                if let Some(tasks)=status["tasks"].as_array(){
+                    egui::ComboBox::from_id_salt("project-task").selected_text(tasks.iter().find(|task|task["id"].as_str()==Some(&selected)).and_then(|task|task["title"].as_str()).unwrap_or("New task")).show_ui(ui,|ui|{
+                        ui.selectable_value(&mut selected,String::new(),"New task");
+                        for task in tasks{if let Some(id)=task["id"].as_str(){ui.selectable_value(&mut selected,id.into(),task["title"].as_str().unwrap_or("Task"));}}
+                    });
+                    if selected!=draft.task{draft.task=selected;let task=tasks.iter().find(|task|task["id"].as_str()==Some(&draft.task));draft.title=task.and_then(|task|task["title"].as_str()).unwrap_or("").into();draft.plan=task.and_then(|task|task["plan"].as_str()).unwrap_or("").into();draft.preview=Value::Null;}
+                    let label=ui.label("Task title").id;ui.add(egui::TextEdit::singleline(&mut draft.title).char_limit(200)).labelled_by(label);
+                    let label=ui.label("Task plan").id;ui.add(egui::TextEdit::multiline(&mut draft.plan).desired_rows(3).char_limit(8192)).labelled_by(label);
+                    let current=tasks.iter().find(|task|task["id"].as_str()==Some(&draft.task));
+                    if ui.add_enabled(enabled&&!draft.title.trim().is_empty(),egui::Button::new(if current.is_some(){"Save task plan"}else{"Create task"})).clicked(){
+                        let mut body=json!({"title":draft.title,"plan":draft.plan});
+                        let path=if let Some(task)=current{body["revision"]=task["revision"].clone();format!("/project/tasks/{}",draft.task)}else{draft.title.clear();draft.plan.clear();"/project/tasks".into()};
+                        action=Some(ProjectAction::Save(path,body));
+                    }
+                    if let Some(commands)=status["commands"].as_array() && !commands.is_empty(){
+                        ui.collapsing("Isolated tests",|ui|{
+                            if draft.command.is_empty(){draft.command=commands[0]["id"].as_str().unwrap_or("").into();}
+                            let previous=draft.command.clone();egui::ComboBox::from_id_salt("project-command").selected_text(&draft.command).show_ui(ui,|ui|{for command in commands{if let Some(id)=command["id"].as_str(){ui.selectable_value(&mut draft.command,id.into(),id);}}});
+                            if previous!=draft.command{draft.preview=Value::Null;}
+                            if ui.add_enabled(enabled&&current.is_some(),egui::Button::new("Review test snapshot")).clicked()&&let Some(task)=current{action=Some(ProjectAction::Preview(json!({"task_id":task["id"],"revision":task["revision"],"command":draft.command})));}
+                            if !draft.preview.is_null(){ui.monospace(serde_json::to_string_pretty(&draft.preview).unwrap_or_default());if ui.add_enabled(enabled,egui::Button::new("Run confirmed test")).clicked(){action=Some(ProjectAction::Save("/project/tests/run".into(),draft.preview.clone()));}}
+                        });
+                    }
+                }
+                if !roots.is_empty(){ui.collapsing("Git changes",|ui|{
+                    if draft.root.is_empty(){draft.root=roots[0]["id"].as_str().unwrap_or("").into();}
+                    egui::ComboBox::from_id_salt("project-root").selected_text(&draft.root).show_ui(ui,|ui|{for root in roots{if let Some(id)=root["id"].as_str(){ui.selectable_value(&mut draft.root,id.into(),id);}}});
+                    let label=ui.label("Diff path (optional)").id;ui.add(egui::TextEdit::singleline(&mut draft.path)).labelled_by(label);
+                    if ui.add_enabled(enabled,egui::Button::new("Inspect Git changes")).clicked(){action=Some(ProjectAction::Diff(json!({"root":draft.root,"query":{"action":"diff","path":(!draft.path.trim().is_empty()).then_some(draft.path.trim())}})));}
+                    if !draft.diff.is_null(){ui.monospace(draft.diff["diff"].as_str().map(str::to_owned).unwrap_or_else(||serde_json::to_string_pretty(&draft.diff).unwrap_or_default()));}
+                });}
+                if let Some(runs)=status["runs"].as_array(){for run in runs{let label=format!("{} · {} · exit {} (r{})",run["command"].as_str().unwrap_or("Test"),run["status"].as_str().unwrap_or("unknown"),run["exit_code"],run["task_revision"]);ui.push_id(run["id"].as_str().unwrap_or("run"),|ui|{ui.collapsing(label,|ui|{ui.monospace(run["stdout"].as_str().unwrap_or(""));ui.monospace(run["stderr"].as_str().unwrap_or(""));if run["truncated"]==true{ui.label("Output truncated");}});});}}
+                ui.separator();let label=ui.label("Project decision").id;ui.add(egui::TextEdit::multiline(&mut draft.decision).desired_rows(2).char_limit(4096)).labelled_by(label);
+                if ui.add_enabled(enabled&&!draft.decision.trim().is_empty(),egui::Button::new("Record decision")).clicked(){action=Some(ProjectAction::Save("/project/decisions".into(),json!({"text":draft.decision})));draft.decision.clear();}
+                if let Some(decisions)=status["decisions"].as_array(){for decision in decisions{if let Some(text)=decision["text"].as_str(){ui.push_id(decision["id"].as_str().unwrap_or("decision"),|ui|{ui.label(text);if ui.add_enabled(enabled,egui::Button::new("Remember decision")).clicked(){action=Some(ProjectAction::Save("/memory".into(),json!({"text":format!("Project decision: {text}")})));}});}}}
+            });
+        }
+        if let Some(action) = action {
+            self.busy = true;
+            self.spawn(ctx, move |client| match action {
+                ProjectAction::Load => Ok(Update::Project(client.api("GET", "/project", None)?)),
+                ProjectAction::Save(path, body) => {
+                    client.api::<Value>("POST", &path, Some(body))?;
+                    Ok(Update::Project(client.api("GET", "/project", None)?))
+                }
+                ProjectAction::Diff(body) => Ok(Update::ProjectDiff(client.api(
+                    "POST",
+                    "/project/source",
+                    Some(body),
+                )?)),
+                ProjectAction::Preview(body) => Ok(Update::ProjectTestPreview(client.api(
+                    "POST",
+                    "/project/tests/preview",
+                    Some(body),
+                )?)),
+            });
+        }
+    }
+
     fn render_workspaces(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let enabled = self.online && !self.busy && self.partial().is_none();
         if ui
@@ -787,44 +902,7 @@ impl ChatApp {
             .iter()
             .any(|workspace| workspace.id == self.client.workspace && workspace.kind == "project")
         {
-            if ui
-                .add_enabled(enabled, egui::Button::new("Load project details"))
-                .clicked()
-            {
-                self.spawn(ctx, |client| {
-                    Ok(Update::Project(client.api("GET", "/project", None)?))
-                });
-            }
-            if let Some(roots) = self.project_status["roots"].as_array() {
-                if roots.is_empty() {
-                    ui.label("No authorized project roots configured.");
-                }
-                for root in roots {
-                    ui.collapsing(root["id"].as_str().unwrap_or("Project root"), |ui| {
-                        ui.label(format!(
-                            "{} · {}",
-                            root["device"].as_str().unwrap_or("Local"),
-                            if root["writable"] == true {
-                                "Writable"
-                            } else {
-                                "Read only"
-                            }
-                        ));
-                        if let Some(branch) = root["git"]["branch"].as_str() {
-                            ui.label(format!(
-                                "{} · {}",
-                                branch,
-                                root["git"]["commit"].as_str().unwrap_or("")
-                            ));
-                        } else {
-                            ui.label("Git metadata unavailable");
-                        }
-                        if let Some(instructions) = root["instructions"].as_str() {
-                            ui.label(instructions);
-                        }
-                    });
-                }
-            }
+            self.render_project(ui, ctx, enabled);
         }
         ui.separator();
         let label = ui.label("Workspace title").id;
@@ -1191,7 +1269,19 @@ impl ChatApp {
                         self.switch_workspace(ctx, "personal".into());
                     }
                 }
-                Update::Project(status) => self.project_status = status,
+                Update::Project(status) => {
+                    self.project_status = status;
+                    self.project_draft.preview = Value::Null;
+                    self.busy = false;
+                }
+                Update::ProjectDiff(value) => {
+                    self.project_draft.diff = value;
+                    self.busy = false;
+                }
+                Update::ProjectTestPreview(value) => {
+                    self.project_draft.preview = value;
+                    self.busy = false;
+                }
                 Update::Diagnostic(id, value) => {
                     self.diagnostics.insert(id, value);
                 }

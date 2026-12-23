@@ -98,6 +98,17 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await workspace.getByRole('button',{name:'Create workspace'}).click();
     await workspace.getByRole('combobox',{name:'Active workspace'}).selectOption({label:'Synthetic web project (project)'});
     await expect(workspace.getByText('Workspace: Synthetic web project')).toBeVisible();
+    const project=workspace.getByRole('region',{name:'Project coding'});
+    await project.getByRole('button',{name:'Load project details'}).click();
+    await project.getByRole('textbox',{name:'Task title'}).fill('Synthetic fixture task');
+    await project.getByRole('textbox',{name:'Task plan'}).fill('Inspect and test the fixture');
+    await project.getByRole('button',{name:'Create task'}).click();
+    await expect(project.getByRole('option',{name:'Synthetic fixture task (r1)'})).toHaveCount(1);
+    await project.getByRole('textbox',{name:'Project decision'}).fill('Keep the fixture interface');
+    await project.getByRole('button',{name:'Record decision'}).click();
+    await expect(project.getByText('Keep the fixture interface',{exact:true})).toBeVisible();
+    await project.getByRole('button',{name:'Remember decision'}).click();
+    await expect(project.getByText('Decision saved to project memory.')).toBeVisible();
     await expect(page.getByRole('button',{name:'First synthetic conversation',exact:true})).toHaveCount(0);
     await page.getByText('Memories',{exact:true}).click();
     await page.getByRole('textbox',{name:'New memory'}).fill('Synthetic project plum');
