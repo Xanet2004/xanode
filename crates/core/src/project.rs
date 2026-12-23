@@ -1,10 +1,12 @@
 //! Durable project metadata owned by the existing isolated workspace.
+use crate::device_files::ProjectSnapshot;
 use crate::{
     devices::now,
     store::{Store, StoreError},
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -41,6 +43,144 @@ pub struct ProjectDecision {
 
 fn validate_text(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max && !text.contains('\0')
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SourceQuery {
+    Tree {
+        #[serde(default)]
+        offset: usize,
+    },
+    Search {
+        query: String,
+    },
+    Read {
+        path: String,
+        start: usize,
+        end: usize,
+    },
+}
+
+impl Store {
+    pub fn project_source(
+        &self,
+        root: &str,
+        snapshot: &ProjectSnapshot,
+        query: SourceQuery,
+    ) -> Result<Value> {
+        self.require_project()?;
+        match query {
+            SourceQuery::Tree { offset } => {
+                let files = snapshot
+                    .files
+                    .iter()
+                    .skip(offset)
+                    .take(40)
+                    .map(|file| json!({"path":file.path,"checksum":file.checksum}))
+                    .collect::<Vec<_>>();
+                let next = offset.saturating_add(files.len());
+                Ok(
+                    json!({"root":root,"commit":snapshot.commit,"source":"working_tree","files":files,"next_offset":(next<snapshot.files.len()).then_some(next)}),
+                )
+            }
+            SourceQuery::Read { path, start, end } => {
+                if start == 0 || end < start || end - start > 99 {
+                    return Err(StoreError::Invalid);
+                }
+                let file = snapshot
+                    .files
+                    .iter()
+                    .find(|f| f.path == path)
+                    .ok_or(StoreError::NotFound)?;
+                let lines = file
+                    .text
+                    .lines()
+                    .enumerate()
+                    .skip(start - 1)
+                    .take(end - start + 1)
+                    .map(|(i, line)| json!({"line":i+1,"text":line}))
+                    .collect::<Vec<_>>();
+                let result = json!({"root":root,"path":file.path,"checksum":file.checksum,"commit":snapshot.commit,"source":"working_tree","lines":lines});
+                if result.to_string().len() > 8192 {
+                    return Err(StoreError::Invalid);
+                }
+                Ok(result)
+            }
+            SourceQuery::Search { query } => {
+                let terms = query
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .filter(|v| !v.is_empty())
+                    .take(12)
+                    .collect::<Vec<_>>();
+                if query.len() > 200 || terms.is_empty() {
+                    return Err(StoreError::Invalid);
+                }
+                self.refresh_project_index(root, snapshot)?;
+                let expression = terms
+                    .iter()
+                    .map(|term| format!("\"{term}\""))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                let db = self.db()?;
+                let mut statement=db.prepare("SELECT d.path,d.checksum,d.text FROM project_documents_fts f JOIN project_documents d ON d.id=f.rowid WHERE project_documents_fts MATCH ?1 AND d.workspace_id=?2 AND d.root_id=?3 ORDER BY d.path LIMIT 12")?;
+                let records = statement
+                    .query_map(params![expression, self.workspace_id(), root], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let lowered = terms
+                    .iter()
+                    .map(|term| term.to_lowercase())
+                    .collect::<Vec<_>>();
+                let hits=records.into_iter().map(|(path,checksum,text)|{
+                    let line=text.lines().enumerate().find(|(_,line)|{let line=line.to_lowercase();lowered.iter().any(|term|line.contains(term))});
+                    json!({"path":path,"checksum":checksum,"line":line.map(|(i,_)|i+1),"text":line.map(|(_,text)|text.chars().take(240).collect::<String>())})
+                }).collect::<Vec<_>>();
+                Ok(
+                    json!({"root":root,"commit":snapshot.commit,"source":"working_tree","hits":hits}),
+                )
+            }
+        }
+    }
+
+    fn refresh_project_index(&self, root: &str, snapshot: &ProjectSnapshot) -> Result<()> {
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let current = {
+            let mut query = tx.prepare(
+                "SELECT path FROM project_documents WHERE workspace_id=?1 AND root_id=?2",
+            )?;
+            query
+                .query_map(params![self.workspace_id(), root], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let present = snapshot
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for path in current
+            .into_iter()
+            .filter(|path| !present.contains(path.as_str()))
+        {
+            tx.execute(
+                "DELETE FROM project_documents WHERE workspace_id=?1 AND root_id=?2 AND path=?3",
+                params![self.workspace_id(), root, path],
+            )?;
+        }
+        for file in &snapshot.files {
+            tx.execute("INSERT INTO project_documents(workspace_id,root_id,path,checksum,text) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(workspace_id,root_id,path) DO UPDATE SET checksum=excluded.checksum,text=excluded.text WHERE project_documents.checksum!=excluded.checksum",params![self.workspace_id(),root,file.path,file.checksum,file.text])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 impl Store {
@@ -177,6 +317,94 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_index_is_incremental_scoped_and_excludes_private_files() {
+        use crate::device_files::{DeviceFiles, RootConfig};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir(dir.path().join("protected")).unwrap();
+        std::fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+        std::fs::write(root.join("src/.gitignore"), "hidden.rs\n").unwrap();
+        std::fs::write(
+            root.join("src/main.rs"),
+            "fn compute_value() { }\n// obsolete\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("src/hidden.rs"), "compute_value").unwrap();
+        std::fs::write(root.join("ignored.txt"), "compute_value").unwrap();
+        std::fs::write(root.join("password.txt"), "compute_value").unwrap();
+        std::fs::write(root.join("data.txt"), b"compute_value\0binary").unwrap();
+        std::fs::write(
+            root.join("settings.toml"),
+            "password = 'synthetic'\ncompute_value = 1",
+        )
+        .unwrap();
+        let store = Store::memory().unwrap();
+        let project = store.create_workspace("project", "Fixture").unwrap();
+        let other = store.create_workspace("project", "Other").unwrap();
+        let scoped = store.for_workspace(&project.id).unwrap();
+        let files = DeviceFiles::new(
+            vec![RootConfig {
+                id: "repo".into(),
+                workspace_id: project.id,
+                path: root.clone(),
+                writable: true,
+            }],
+            &dir.path().join("protected"),
+        )
+        .unwrap();
+        let snapshot = files.project_snapshot(&scoped, "repo").unwrap();
+        assert_eq!(snapshot.files.len(), 1);
+        let query = || SourceQuery::Search {
+            query: "compute_value".into(),
+        };
+        let first = scoped.project_source("repo", &snapshot, query()).unwrap();
+        assert_eq!(first["hits"][0]["path"], "src/main.rs");
+        let read = scoped
+            .project_source(
+                "repo",
+                &snapshot,
+                SourceQuery::Read {
+                    path: "src/main.rs".into(),
+                    start: 1,
+                    end: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(read["lines"][0]["text"], "fn compute_value() { }");
+        assert!(
+            files
+                .project_snapshot(&store.for_workspace(&other.id).unwrap(), "repo")
+                .is_err()
+        );
+        let previous = first["hits"][0]["checksum"].clone();
+        std::fs::write(
+            root.join("src/main.rs"),
+            "fn compute_value() { println!(\"updated\"); }\n",
+        )
+        .unwrap();
+        let snapshot = files.project_snapshot(&scoped, "repo").unwrap();
+        let changed = scoped.project_source("repo", &snapshot, query()).unwrap();
+        assert_ne!(changed["hits"][0]["checksum"], previous);
+        assert_eq!(
+            scoped
+                .project_source(
+                    "repo",
+                    &snapshot,
+                    SourceQuery::Search {
+                        query: "obsolete".into()
+                    }
+                )
+                .unwrap()["hits"],
+            json!([])
+        );
+        assert_eq!(
+            scoped.project_source("repo", &snapshot, query()).unwrap(),
+            changed
+        );
+    }
 
     #[test]
     fn project_metadata_survives_restart_and_is_scoped() {

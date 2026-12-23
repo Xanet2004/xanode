@@ -649,7 +649,7 @@ impl Chat {
             let mut definitions=Vec::new();
             if attachments.is_empty() && profile.worker_id.is_none() && caps.tools==Some(true){
                 if self.memory().enabled().map_err(|_|"storage_error")?{definitions=xanode_core::tools::memory_definitions();}
-                if let Some(files)=self.0.device_files.get(){let file_definitions=files.definitions(self.1.workspace_id());if !file_definitions.is_empty()&&self.0.terminal.get().is_some(){definitions.push(crate::terminal::Sandbox::definition());}definitions.extend(file_definitions);}
+                if let Some(files)=self.0.device_files.get(){let file_definitions=files.definitions(self.1.workspace_id());if !file_definitions.is_empty()&&self.0.terminal.get().is_some(){definitions.push(crate::terminal::Sandbox::definition());}definitions.extend(file_definitions);definitions.extend(files.project_definitions(&self.1));}
                 if self.0.terminal.get().is_some()&&let Some(servers)=self.0.mcp_containers.get(){let scoped=servers.iter().filter(|s|s.workspace_id==self.1.workspace_id()).map(|s|s.id.as_str()).collect::<Vec<_>>();if !scoped.is_empty(){definitions.extend([json!({"type":"function","function":{"name":"mcp_list","description":"List allowed tools on an isolated MCP server after owner approval","parameters":{"type":"object","properties":{"server":{"type":"string","enum":scoped}},"required":["server"],"additionalProperties":false}}}),json!({"type":"function","function":{"name":"mcp_call","description":"Call an allowed isolated MCP tool with its exact documented arguments after owner approval","parameters":{"type":"object","properties":{"server":{"type":"string","enum":scoped},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool","arguments"],"additionalProperties":false}}})]);}}
             }
             let schema_budget=if definitions.is_empty(){0}else{json!(definitions).to_string().len()+128};
@@ -948,6 +948,41 @@ impl Chat {
                 .finish_tool(&request, status, status)
                 .map_err(|_| "storage_error")?;
             self.activity(turn, sender, "terminal", status, Some(&request))?;
+            return Ok(value);
+        }
+        if let Some(files) = self.0.device_files.get()
+            && files
+                .project_definitions(&self.1)
+                .iter()
+                .any(|d| d["function"]["name"].as_str() == Some(&call.name))
+        {
+            let Some(request) = self
+                .await_approval(turn, sender, cancel, &call.name, &call.arguments)
+                .await?
+            else {
+                return Ok(json!({"error":"permission_denied_or_expired"}));
+            };
+            let chat = self.clone();
+            let name = call.name.clone();
+            let arguments = call.arguments.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                chat.project_files()
+                    .ok_or(StoreError::NotFound)?
+                    .project_source_tool(&chat.1, &name, &arguments)
+            })
+            .await
+            .unwrap_or(Err(StoreError::Database));
+            let (status, value) = match result {
+                Ok(value) => ("completed", value),
+                Err(_) => (
+                    "failed",
+                    json!({"error":"project_source_rejected","detail":"Check the authorized root, input range, source file limits and ignore rules."}),
+                ),
+            };
+            self.1
+                .finish_tool(&request, status, status)
+                .map_err(|_| "storage_error")?;
+            self.activity(turn, sender, "project_source", status, Some(&request))?;
             return Ok(value);
         }
         if let Some(files) = self.0.device_files.get()

@@ -154,29 +154,226 @@ fn parent(root: &Dir, path: &str) -> Result<(Dir, String)> {
     Ok((open_dir(root, rest)?, (*name).into()))
 }
 fn read(dir: &Dir, name: &str) -> Result<Option<String>> {
+    read_bounded(dir, name, MAX_FILE)
+}
+
+fn read_bounded(dir: &Dir, name: &str, max: usize) -> Result<Option<String>> {
     let metadata = match dir.symlink_metadata(name) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(StoreError::Invalid),
     };
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > MAX_FILE as u64 {
+    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > max as u64 {
         return Err(StoreError::Invalid);
     }
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let file = dir.open_with(name, &options).map_err(io_error)?;
     let actual = file.metadata().map_err(io_error)?;
-    if !actual.is_file() || actual.nlink() != 1 || actual.len() > MAX_FILE as u64 {
+    if !actual.is_file() || actual.nlink() != 1 || actual.len() > max as u64 {
         return Err(StoreError::Invalid);
     }
     let mut text = String::new();
-    file.take(MAX_FILE as u64 + 1)
+    file.take(max as u64 + 1)
         .read_to_string(&mut text)
         .map_err(io_error)?;
-    if text.len() > MAX_FILE || text.contains('\0') {
+    if text.len() > max || text.contains('\0') {
         return Err(StoreError::Invalid);
     }
     Ok(Some(text))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectFile {
+    pub path: String,
+    pub text: String,
+    pub checksum: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectSnapshot {
+    pub files: Vec<ProjectFile>,
+    pub commit: Option<String>,
+}
+
+const MAX_PROJECT_FILES: usize = 512;
+const MAX_PROJECT_BYTES: usize = 8 * 1024 * 1024;
+
+fn project_path_allowed(name: &str, directory: bool) -> bool {
+    if !component_allowed(name) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("private")
+        || lower.contains("token")
+        || lower.starts_with("id_rsa")
+        || lower.starts_with("id_ed25519")
+    {
+        return false;
+    }
+    if directory {
+        return !matches!(
+            lower.as_str(),
+            "target"
+                | "node_modules"
+                | "dist"
+                | "build"
+                | "vendor"
+                | "venv"
+                | "__pycache__"
+                | "coverage"
+        );
+    }
+    matches!(
+        lower.as_str(),
+        "makefile" | "dockerfile" | "license" | "readme" | "cargo.lock"
+    ) || Path::new(&lower)
+        .extension()
+        .and_then(|v| v.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext,
+                "rs" | "py"
+                    | "js"
+                    | "jsx"
+                    | "ts"
+                    | "tsx"
+                    | "md"
+                    | "txt"
+                    | "json"
+                    | "toml"
+                    | "yaml"
+                    | "yml"
+                    | "xml"
+                    | "html"
+                    | "css"
+                    | "sql"
+                    | "sh"
+                    | "ps1"
+                    | "cmd"
+                    | "bat"
+                    | "go"
+                    | "c"
+                    | "h"
+                    | "cpp"
+                    | "hpp"
+                    | "java"
+                    | "kt"
+                    | "cs"
+                    | "rb"
+                    | "php"
+                    | "swift"
+                    | "lua"
+                    | "ini"
+                    | "cfg"
+                    | "gradle"
+            )
+        })
+}
+
+fn sensitive_text(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim().to_ascii_lowercase();
+        line.contains("-----begin ") && line.contains("private key-----")
+            || [
+                "api_key",
+                "apikey",
+                "access_token",
+                "client_secret",
+                "password",
+                "secret_key",
+            ]
+            .iter()
+            .any(|key| {
+                line.split_once(['=', ':']).is_some_and(|(left, right)| {
+                    left.trim_matches(|c: char| c.is_whitespace() || c == '\"' || c == '\'')
+                        .eq(*key)
+                        && !right.trim().is_empty()
+                })
+            })
+    })
+}
+
+fn collect_project_files(
+    dir: &Dir,
+    relative: &Path,
+    matchers: &mut Vec<ignore::gitignore::Gitignore>,
+    files: &mut Vec<ProjectFile>,
+    remaining: &mut usize,
+    entries: &mut usize,
+    depth: usize,
+) -> Result<()> {
+    if depth > 16 {
+        return Err(StoreError::Invalid);
+    }
+    let previous = matchers.len();
+    if let Some(rules) = read_bounded(dir, ".gitignore", 128 * 1024)? {
+        let mut builder = ignore::gitignore::GitignoreBuilder::new(relative);
+        for line in rules.lines() {
+            builder
+                .add_line(None, line)
+                .map_err(|_| StoreError::Invalid)?;
+        }
+        matchers.push(builder.build().map_err(|_| StoreError::Invalid)?);
+    }
+    for item in dir.entries().map_err(io_error)? {
+        if *entries == 0 {
+            return Err(StoreError::Invalid);
+        }
+        *entries -= 1;
+        let item = item.map_err(io_error)?;
+        let Some(name) = item.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let kind = item.file_type().map_err(io_error)?;
+        if kind.is_symlink()
+            || !(kind.is_dir() || kind.is_file())
+            || !project_path_allowed(&name, kind.is_dir())
+        {
+            continue;
+        }
+        let path = relative.join(&name);
+        let ignored = matchers
+            .iter()
+            .rev()
+            .map(|matcher| matcher.matched_path_or_any_parents(&path, kind.is_dir()))
+            .find(|decision| !decision.is_none())
+            .is_some_and(|decision| decision.is_ignore());
+        if ignored {
+            continue;
+        }
+        if kind.is_dir() {
+            collect_project_files(
+                &dir.open_dir_nofollow(&name).map_err(io_error)?,
+                &path,
+                matchers,
+                files,
+                remaining,
+                entries,
+                depth + 1,
+            )?;
+        } else if let Ok(Some(text)) = read_bounded(dir, &name, 128 * 1024) {
+            if sensitive_text(&text) {
+                continue;
+            }
+            if files.len() == MAX_PROJECT_FILES || text.len() > *remaining {
+                return Err(StoreError::Invalid);
+            }
+            *remaining -= text.len();
+            let path = path
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            files.push(ProjectFile {
+                checksum: checksum(&text),
+                path,
+                text,
+            });
+        }
+    }
+    matchers.truncate(previous);
+    Ok(())
 }
 fn list(dir: &Dir) -> Result<Vec<(String, bool)>> {
     let mut result = Vec::new();
@@ -344,6 +541,97 @@ impl DeviceFiles {
             let instructions = read(&root.dir, "AGENTS.md").ok().flatten();
             json!({"id":root.config.id,"device":"local","writable":root.config.writable,"git":git,"instructions":instructions})
         }).collect())
+    }
+
+    pub fn project_snapshot(&self, store: &Store, id: &str) -> Result<ProjectSnapshot> {
+        store.require_project()?;
+        let root = self.root(store.workspace_id(), id, false)?;
+        let mut files = Vec::new();
+        let mut remaining = MAX_PROJECT_BYTES;
+        let mut entries = 8192;
+        collect_project_files(
+            &root.dir,
+            Path::new(""),
+            &mut Vec::new(),
+            &mut files,
+            &mut remaining,
+            &mut entries,
+            0,
+        )?;
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        let commit = root.repository().ok().and_then(|repo| {
+            repo.head()
+                .ok()
+                .and_then(|head| head.target().map(|id| id.to_string()))
+        });
+        Ok(ProjectSnapshot { files, commit })
+    }
+
+    pub fn project_definitions(&self, store: &Store) -> Vec<Value> {
+        if store.require_project().is_err() {
+            return Vec::new();
+        }
+        let roots = self
+            .roots
+            .iter()
+            .filter(|root| root.config.workspace_id == store.workspace_id())
+            .map(|root| root.config.id.as_str())
+            .collect::<Vec<_>>();
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        let root = json!({"type":"string","enum":roots});
+        vec![
+            schema(
+                "project_tree",
+                "List authorized source paths and checksums from the current project",
+                json!({"root":root,"offset":{"type":"integer"}}),
+                &["root"],
+            ),
+            schema(
+                "project_search",
+                "Search current scoped code and documentation for words or symbols",
+                json!({"root":root,"query":{"type":"string"}}),
+                &["root", "query"],
+            ),
+            schema(
+                "project_read",
+                "Read a bounded line range from an authorized current source file",
+                json!({"root":root,"path":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"}}),
+                &["root", "path", "start", "end"],
+            ),
+        ]
+    }
+
+    pub fn project_source_tool(
+        &self,
+        store: &Store,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        let mut query = arguments.as_object().cloned().ok_or(StoreError::Invalid)?;
+        let root = query
+            .remove("root")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .ok_or(StoreError::Invalid)?;
+        let action = name.strip_prefix("project_").ok_or(StoreError::Invalid)?;
+        if query.insert("action".into(), json!(action)).is_some() {
+            return Err(StoreError::Invalid);
+        }
+        let query =
+            serde_json::from_value(Value::Object(query)).map_err(|_| StoreError::Invalid)?;
+        self.project_query(store, &root, query)
+    }
+
+    pub fn project_query(
+        &self,
+        store: &Store,
+        root: &str,
+        query: crate::project::SourceQuery,
+    ) -> Result<Value> {
+        let _guard = self.writes.lock().map_err(|_| StoreError::Database)?;
+        let snapshot = self.project_snapshot(store, root)?;
+        store.project_source(root, &snapshot, query)
     }
     fn root(&self, workspace: &str, id: &str, writable: bool) -> Result<&Root> {
         self.roots

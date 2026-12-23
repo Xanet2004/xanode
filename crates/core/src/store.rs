@@ -151,7 +151,7 @@ impl Store {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if integrity != "ok" || !(1..=12).contains(&version) {
+        if integrity != "ok" || !(1..=13).contains(&version) {
             return Err(StoreError::Database);
         }
         Ok(())
@@ -166,7 +166,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=12).contains(&version) {
+        } else if !(0..=13).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -235,6 +235,12 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/012_projects.sql"))?;
             tx.pragma_update(None, "user_version", 12)?;
+            tx.commit()?;
+        }
+        if version < 13 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/013_project_index.sql"))?;
+            tx.pragma_update(None, "user_version", 13)?;
             tx.commit()?;
         }
         // Interrupted attempts survive restart with their last durable partial content.
@@ -641,7 +647,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            12
+            13
         );
         assert!(Store::open(&path).is_err());
         drop(store);

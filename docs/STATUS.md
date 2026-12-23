@@ -21,7 +21,7 @@ Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), local devel
 | Ticket | Issue | Status |
 |---|---|---|
 | F07-01 | [#56](https://github.com/Xanet2004/xanode/issues/56) | Scoped project metadata, authorized roots, Git HEAD and project instructions, revision-bound durable tasks and decisions. Three focused Windows release tests passed (persistence, Git fixture, scoped API); both clients compile/typecheck. |
-| F07-02 | [#57](https://github.com/Xanet2004/xanode/issues/57) | Pending |
+| F07-02 | [#57](https://github.com/Xanet2004/xanode/issues/57) | Authorized bounded project source snapshots, nested gitignore matching, scoped checksum-incremental FTS, symbol/text search, paged tree and line-range evidence. Four focused Windows release tests and strict Core/server Clippy passed. |
 | F07-03 | [#58](https://github.com/Xanet2004/xanode/issues/58) | Pending |
 | F07-04 | [#59](https://github.com/Xanet2004/xanode/issues/59) | Pending |
 | F07-05 | [#60](https://github.com/Xanet2004/xanode/issues/60) | Pending |
