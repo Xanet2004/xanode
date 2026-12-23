@@ -48,6 +48,61 @@ pub struct DeviceFiles {
     writes: Mutex<()>,
 }
 
+fn validate_git_directory(dir: &Dir, budget: &mut usize, depth: usize) -> Result<()> {
+    if depth > 16 {
+        return Err(StoreError::Invalid);
+    }
+    for entry in dir.entries().map_err(io_error)? {
+        if *budget == 0 {
+            return Err(StoreError::Invalid);
+        }
+        *budget -= 1;
+        let entry = entry.map_err(io_error)?;
+        let name = entry.file_name();
+        let metadata = dir.symlink_metadata(&name).map_err(io_error)?;
+        if metadata.is_symlink() {
+            return Err(StoreError::Invalid);
+        }
+        if metadata.is_dir() {
+            validate_git_directory(
+                &dir.open_dir_nofollow(&name).map_err(io_error)?,
+                budget,
+                depth + 1,
+            )?;
+        } else if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(StoreError::Invalid);
+        }
+    }
+    Ok(())
+}
+
+impl Root {
+    fn repository(&self) -> Result<git2::Repository> {
+        let metadata = self.dir.open_dir_nofollow(".git").map_err(io_error)?;
+        let config = read(&metadata, "config")?
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if config.contains("[include")
+            || config.contains("worktree")
+            || metadata.symlink_metadata("commondir").is_ok()
+            || metadata.symlink_metadata("objects/info/alternates").is_ok()
+            || metadata
+                .symlink_metadata("objects/info/http-alternates")
+                .is_ok()
+        {
+            return Err(StoreError::Invalid);
+        }
+        validate_git_directory(&metadata, &mut 100_000, 0)?;
+        let actual = Dir::open_ambient_dir(&self.path, ambient_authority()).map_err(io_error)?;
+        let previous = self.dir.dir_metadata().map_err(io_error)?;
+        let current = actual.dir_metadata().map_err(io_error)?;
+        if previous.dev() != current.dev() || previous.ino() != current.ino() {
+            return Err(StoreError::Invalid);
+        }
+        git2::Repository::open_bare(self.path.join(".git")).map_err(|_| StoreError::Invalid)
+    }
+}
+
 fn io_error(_: std::io::Error) -> StoreError {
     StoreError::Invalid
 }
@@ -277,6 +332,18 @@ impl DeviceFiles {
             definitions.push(schema("file_delete","Propose deleting one existing bounded text file with its current checksum, backup and confirmation",json!({"root":{"type":"string","enum":writable},"path":{"type":"string"},"expected":{"type":"string"}}),&["root","path","expected"]));
         }
         definitions
+    }
+
+    pub fn project_roots(&self, store: &Store) -> Result<Vec<Value>> {
+        store.require_project()?;
+        Ok(self.roots.iter().filter(|root| root.config.workspace_id == store.workspace_id()).map(|root| {
+            let git = root.repository().ok().and_then(|repo| {
+                let head = repo.head().ok()?;
+                Some(json!({"branch":head.shorthand().ok(),"commit":head.target().map(|id| id.to_string())}))
+            });
+            let instructions = read(&root.dir, "AGENTS.md").ok().flatten();
+            json!({"id":root.config.id,"device":"local","writable":root.config.writable,"git":git,"instructions":instructions})
+        }).collect())
     }
     fn root(&self, workspace: &str, id: &str, writable: bool) -> Result<&Root> {
         self.roots

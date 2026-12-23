@@ -3,6 +3,8 @@ import { api, type ServerConnection } from './chat';
 
 interface Workspace { id: string; kind: string; title: string; archived: boolean }
 interface ArchiveStatus { configured: boolean; outbox: { pending: number; conflicts: number; verified: number; cached: number } }
+interface ProjectRoot { id: string; device: string; writable: boolean; git?: {branch: string; commit: string} | null; instructions?: string | null }
+interface ProjectSummary { roots: ProjectRoot[]; tasks: {id: string; title: string}[]; decisions: {id: string; text: string}[] }
 
 export default function WorkspacePanel({ online, connection, select }: { online: boolean; connection: ServerConnection; select: (id: string) => void }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -12,6 +14,7 @@ export default function WorkspacePanel({ online, connection, select }: { online:
   const [kind, setKind] = useState('project');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [project, setProject] = useState<{workspace:string; value:ProjectSummary} | null>(null);
   const current = connection.workspace || 'personal';
   const request = <T,>(path: string, method = 'GET', body?: unknown) => api<T>(path, method, body, undefined, connection);
   async function load() {
@@ -40,6 +43,11 @@ export default function WorkspacePanel({ online, connection, select }: { online:
       {workspaces.filter(w=>w.archived).map(w=><button key={w.id} disabled={busy} onClick={()=>void action(async()=>{await request(`/workspaces/${w.id}`,'POST',{title:w.title,archived:false});await load();})}>Restore {w.title}</button>)}
       <strong>Read access to other workspaces</strong>
       {workspaces.filter(w => !w.archived && w.id !== current).map(w => <label key={w.id}><input disabled={busy} type="checkbox" checked={grants.includes(w.id)} onChange={event => { const enabled=event.target.checked; void action(async () => { await request(`/workspaces/${current}/grants`,'POST',{target_id:w.id,enabled}); await load(); }); }} />{w.title}</label>)}
+      {selected?.kind==='project' && <><button disabled={busy} onClick={()=>void action(async()=>setProject({workspace:current,value:await request<ProjectSummary>('/project')}))}>Load project details</button>{project?.workspace===current&&<>
+        {project.value.roots.length===0&&<p>No authorized project roots configured.</p>}
+        {project.value.roots.map(root=><details key={root.id}><summary>{root.id} · {root.device} · {root.writable?'Writable':'Read only'}</summary><p>{root.git?`${root.git.branch} · ${root.git.commit}`:'Git metadata unavailable'}</p>{root.instructions&&<pre>{root.instructions}</pre>}</details>)}
+        <p>Tasks {project.value.tasks.length} · Decisions {project.value.decisions.length}</p>
+      </>}</>}
     </>}
     {status && <p>Archive {status.configured ? 'configured' : 'disabled'} · Pending {status.outbox.pending} · Conflicts {status.outbox.conflicts}</p>}
     {error && <p role="alert">{error}</p>}

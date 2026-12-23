@@ -61,6 +61,9 @@ impl Chat {
     pub fn store(&self) -> &Store {
         &self.1
     }
+    pub(crate) fn project_files(&self) -> Option<&xanode_core::device_files::DeviceFiles> {
+        self.0.device_files.get()
+    }
     pub fn workers(&self) -> crate::worker::Workers {
         self.0.workers.clone()
     }
@@ -1562,6 +1565,7 @@ pub fn routes(chat: Chat) -> Router {
                 .with_state(chat.clone()),
         )
         .merge(crate::workspace_api::routes(chat.clone()))
+        .merge(crate::project_api::routes(chat.clone()))
         .merge(crate::settings_api::routes(chat))
         .layer(middleware::from_fn(local_only))
 }

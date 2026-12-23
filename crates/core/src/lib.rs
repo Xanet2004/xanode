@@ -9,6 +9,7 @@ pub mod facts;
 pub mod mcp;
 pub mod memory;
 pub mod postgres_archive;
+pub mod project;
 pub mod provider;
 pub mod store;
 pub mod tools;

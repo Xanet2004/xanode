@@ -424,6 +424,7 @@ enum Update {
     Activity(String, Turn),
     Proposal(Value),
     Workspaces(Vec<Workspace>, Vec<String>, Value),
+    Project(Value),
     Drafts(String, Vec<(ImageAttachment, egui::ColorImage)>),
     Preview(String, String, egui::ColorImage),
 }
@@ -533,6 +534,7 @@ pub struct ChatApp {
     workspace_title: String,
     workspace_kind: String,
     storage_status: Value,
+    project_status: Value,
 }
 
 impl ChatApp {
@@ -562,6 +564,7 @@ impl ChatApp {
         self.workspace_open = false;
         self.workspace_title.clear();
         self.storage_status = Value::Null;
+        self.project_status = Value::Null;
         self.online = false;
         self.conversations.clear();
         self.models.clear();
@@ -656,6 +659,7 @@ impl ChatApp {
             workspace_title: String::new(),
             workspace_kind: "project".into(),
             storage_status: Value::Null,
+            project_status: Value::Null,
         }
     }
     fn spawn(
@@ -741,6 +745,7 @@ impl ChatApp {
         self.proposal = None;
         self.diagnostics_expanded.clear();
         self.workspace_grants.clear();
+        self.project_status = Value::Null;
         self.catalog(ctx);
         self.load_workspaces(ctx);
     }
@@ -776,6 +781,50 @@ impl ChatApp {
             });
         if selected != self.client.workspace {
             self.switch_workspace(ctx, selected);
+        }
+        if self
+            .workspaces
+            .iter()
+            .any(|workspace| workspace.id == self.client.workspace && workspace.kind == "project")
+        {
+            if ui
+                .add_enabled(enabled, egui::Button::new("Load project details"))
+                .clicked()
+            {
+                self.spawn(ctx, |client| {
+                    Ok(Update::Project(client.api("GET", "/project", None)?))
+                });
+            }
+            if let Some(roots) = self.project_status["roots"].as_array() {
+                if roots.is_empty() {
+                    ui.label("No authorized project roots configured.");
+                }
+                for root in roots {
+                    ui.collapsing(root["id"].as_str().unwrap_or("Project root"), |ui| {
+                        ui.label(format!(
+                            "{} · {}",
+                            root["device"].as_str().unwrap_or("Local"),
+                            if root["writable"] == true {
+                                "Writable"
+                            } else {
+                                "Read only"
+                            }
+                        ));
+                        if let Some(branch) = root["git"]["branch"].as_str() {
+                            ui.label(format!(
+                                "{} · {}",
+                                branch,
+                                root["git"]["commit"].as_str().unwrap_or("")
+                            ));
+                        } else {
+                            ui.label("Git metadata unavailable");
+                        }
+                        if let Some(instructions) = root["instructions"].as_str() {
+                            ui.label(instructions);
+                        }
+                    });
+                }
+            }
         }
         ui.separator();
         let label = ui.label("Workspace title").id;
@@ -1142,6 +1191,7 @@ impl ChatApp {
                         self.switch_workspace(ctx, "personal".into());
                     }
                 }
+                Update::Project(status) => self.project_status = status,
                 Update::Diagnostic(id, value) => {
                     self.diagnostics.insert(id, value);
                 }

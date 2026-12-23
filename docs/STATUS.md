@@ -1,6 +1,6 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-23 · Phase v0.6.0 (tools, permissions and activity), published.
+Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), local development.
 
 | Field | Status |
 |---|---|
@@ -10,11 +10,24 @@ Last reviewed: 2026-12-23 · Phase v0.6.0 (tools, permissions and activity), pub
 | Last locally implemented milestone | v0.6.0 tools, permissions, activity and memory reliability |
 | Milestone implementation | v0.6.0 published; completed tickets closed, optional F06-06 and physical acceptance deferred |
 | Release gate | v0.6.0 Windows/MSVC, Ubuntu and repository-quality CI passed on the exact released commit ([run](https://github.com/Xanet2004/xanode/actions/runs/51200479021)) |
-| Next step | v0.7.0 project and coding mode; deferred physical acceptance |
+| Next step | Implement and verify the v0.7.0 project and coding mode tickets locally; deferred physical acceptance |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, egui and React; Tauri fallback retained |
 | Application tests | 66 Rust release tests (including actual TLS PostgreSQL, Docker sandbox/MCP and loopback TLS Device Agent), eleven web unit tests, four preflight tests, strict Clippy and release builds passed after F06-10. Hosted Windows/MSVC, Linux and browser smoke passed. Prior v0.6 native UI smoke passed. |
 | Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.6.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0) |
+
+## v0.7.0 — project and coding mode (local development)
+
+| Ticket | Issue | Status |
+|---|---|---|
+| F07-01 | [#56](https://github.com/Xanet2004/xanode/issues/56) | Scoped project metadata, authorized roots, Git HEAD and project instructions, revision-bound durable tasks and decisions. Three focused Windows release tests passed (persistence, Git fixture, scoped API); both clients compile/typecheck. |
+| F07-02 | [#57](https://github.com/Xanet2004/xanode/issues/57) | Pending |
+| F07-03 | [#58](https://github.com/Xanet2004/xanode/issues/58) | Pending |
+| F07-04 | [#59](https://github.com/Xanet2004/xanode/issues/59) | Pending |
+| F07-05 | [#60](https://github.com/Xanet2004/xanode/issues/60) | Pending |
+| F07-06 | [#61](https://github.com/Xanet2004/xanode/issues/61) | Pending |
+| F07-07 | [#62](https://github.com/Xanet2004/xanode/issues/62) | Pending |
+| F07-08 | [#63](https://github.com/Xanet2004/xanode/issues/63) | Pending |
 
 ## v0.6.0 — tools, permissions and activity (published)
 

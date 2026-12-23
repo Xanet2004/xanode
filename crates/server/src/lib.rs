@@ -8,6 +8,7 @@ pub mod auth;
 pub mod chat;
 pub mod device_agent;
 mod memory_api;
+mod project_api;
 pub mod remote;
 mod settings_api;
 pub mod terminal;
