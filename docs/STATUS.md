@@ -23,7 +23,7 @@ Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), local devel
 | F07-01 | [#56](https://github.com/Xanet2004/xanode/issues/56) | Scoped project metadata, authorized roots, Git HEAD and project instructions, revision-bound durable tasks and decisions. Three focused Windows release tests passed (persistence, Git fixture, scoped API); both clients compile/typecheck. |
 | F07-02 | [#57](https://github.com/Xanet2004/xanode/issues/57) | Authorized bounded project source snapshots, nested gitignore matching, scoped checksum-incremental FTS, symbol/text search, paged tree and line-range evidence. Four focused Windows release tests and strict Core/server Clippy passed. |
 | F07-03 | [#58](https://github.com/Xanet2004/xanode/issues/58) | Scoped Git HEAD comparison and unified diff, Core-confirmed task plans and exact snapshot-bound isolated command execution with durable actual results. Five focused Windows release tests passed, including actual Docker failing/passing tests and strict Clippy. |
-| F07-04 | [#59](https://github.com/Xanet2004/xanode/issues/59) | Pending |
+| F07-04 | [#59](https://github.com/Xanet2004/xanode/issues/59) | Hermes pinned source and OpenCode permission/agent/MCP documentation reviewed. Native Core broker selected; optional external runtime trial deferred because the restricted model channel and fail-closed authorization boundary are not verified. |
 | F07-05 | [#60](https://github.com/Xanet2004/xanode/issues/60) | Pending |
 | F07-06 | [#61](https://github.com/Xanet2004/xanode/issues/61) | Pending |
 | F07-07 | [#62](https://github.com/Xanet2004/xanode/issues/62) | Pending |
