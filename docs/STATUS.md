@@ -1,22 +1,22 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), local candidate verified.
+Last reviewed: 2026-12-23 · Phase v0.7.0 (project and coding mode), published.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
-| Last released version | [v0.6.0](https://github.com/Xanet2004/xanode/releases/tag/v0.6.0) |
-| Released commit | `3255ecbb0af2c1fa5e22ec847ba8dd6331386986` (annotated tag) |
+| Last released version | [v0.7.0](https://github.com/Xanet2004/xanode/releases/tag/v0.7.0) |
+| Released commit | `1f888a1c668cd9b9fbfdcb8ac5d7051040e97989` (annotated tag) |
 | Last locally implemented milestone | v0.7.0 scoped projects, reviewed coding tasks and text attachments |
-| Milestone implementation | v0.7.0 locally implemented and verified against the mandatory synthetic workflow; hosted publication and physical acceptance pending |
-| Release gate | v0.7.0 hosted Windows/MSVC, Ubuntu and repository-quality CI pending owner authorization to push. Prior v0.6.0 passed ([run](https://github.com/Xanet2004/xanode/actions/runs/51200479021)). |
-| Next step | Owner acceptance and authorization to publish v0.7.0; deferred physical acceptance |
+| Milestone implementation | v0.7.0 published after mandatory synthetic workflow and hosted checks; physical acceptance deferred |
+| Release gate | v0.7.0 Windows/MSVC, Ubuntu and repository-quality CI passed on the exact released commit ([run](https://github.com/Xanet2004/xanode/actions/runs/51376950464)) |
+| Next step | Approved product planning and local v0.8.0 voice milestone; deferred physical acceptance |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, scoped project metadata and source indexing, reviewed sandbox tests, text attachments, egui and React; Tauri fallback retained |
 | Application tests | 73 Rust release tests, 12 web unit tests, four preflight tests, three live Edge scenarios, native UI smoke, strict Clippy and release builds passed locally. Actual TLS PostgreSQL/pgvector, Docker terminal/MCP/project and loopback TLS Device Agent were exercised. |
-| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.6.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI and Android runtime pending |
+| Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.7.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0) |
 
-## v0.7.0 — project and coding mode (local candidate)
+## v0.7.0 — project and coding mode (published)
 
 | Ticket | Issue | Status |
 |---|---|---|
@@ -39,7 +39,7 @@ Windows GNU verification: 73 optimized Rust tests (35 Core, eight native and 30 
 
 The local Windows GNU portable archive was rebuilt and each of the four extracted executables verified against the optimized build. SHA-256: `6ca6e6bd0a735f1cf319a4950b9bc828a563b752e32fcf4ae797b5e1041cc655`. The package includes the project guide, web bundle and the Highlight.js redistribution license. Generated artifacts are outside the repository. See [installation](installation.md) and [project development](project-development.md).
 
-Pending: hosted Windows/MSVC and Linux CI, Tauri fallback verification for this candidate, physical NAS/Synology and OpenVPN, actual Strata tools/vision, Linux GUI/Wayland, Android, native file manager launch, native coding panel and physical attachment interaction. The optional OpenCode runtime trial remains deferred behind the existing authorization gate. No production user database or physical NAS was accessed. Issues #56–#63 remain open until the corresponding commits are published and remote checks pass. No v0.7.0 push, tag or release is authorized yet.
+Pending: physical NAS/Synology and OpenVPN, actual Strata tools/vision, Linux GUI/Wayland, Android, native file manager launch, native coding panel and physical attachment interaction. The optional OpenCode runtime trial remains deferred behind the existing authorization gate. No production user database or physical NAS was accessed. The owner authorized publication. Hosted Foundations CI run 51376950464 passed all three jobs (Windows/MSVC, Ubuntu 24.04 and repository quality), including the Tauri fallback workspace checks and Linux Docker project fixture. Main was fast-forwarded and the annotated tag points to the exact checked commit. Issues #56–#63 and milestone 8 were closed. The source-only [GitHub release](https://github.com/Xanet2004/xanode/releases/tag/v0.7.0) is published. No generated binaries are attached.
 ## v0.6.0 — tools, permissions and activity (published)
 
 The [v0.6.0 milestone](https://github.com/Xanet2004/xanode/milestone/7) was published at `3255ecb` after all mandatory checks passed. See [ADR-028](09-decisiones-riesgos.md), ADR-029 and [tools development](tools-development.md).
