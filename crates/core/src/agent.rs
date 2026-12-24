@@ -1,0 +1,561 @@
+//! Scoped task graphs built on the existing durable project-task records.
+use crate::{
+    devices::now,
+    store::{Store, StoreError},
+};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, StoreError>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    #[default]
+    Pending,
+    Running,
+    Blocked,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    pub max_steps: usize,
+    pub max_attempts: u8,
+    pub max_seconds: u64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_steps: 12,
+            max_attempts: 2,
+            max_seconds: 300,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepSpec {
+    pub id: String,
+    pub title: String,
+    pub instruction: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub required_tool: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub spec: StepSpec,
+    pub state: TaskState,
+    pub attempts: u8,
+    pub turn_id: Option<String>,
+    pub request_id: Option<String>,
+    pub error: Option<String>,
+}
+impl From<StepSpec> for Step {
+    fn from(spec: StepSpec) -> Self {
+        Self {
+            spec,
+            state: TaskState::Pending,
+            attempts: 0,
+            turn_id: None,
+            request_id: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanDraft {
+    pub title: String,
+    pub objective: String,
+    pub conversation_id: String,
+    pub profile_id: String,
+    pub steps: Vec<StepSpec>,
+    #[serde(default)]
+    pub limits: Limits,
+    #[serde(default)]
+    pub existing_task: Option<ExistingTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExistingTask {
+    pub id: String,
+    pub revision: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentPlan {
+    pub id: String,
+    pub title: String,
+    pub objective: String,
+    pub conversation_id: String,
+    pub profile_id: String,
+    pub source_turn_id: Option<String>,
+    pub legacy_plan: Option<String>,
+    pub revision: i64,
+    pub state: TaskState,
+    pub steps: Vec<Step>,
+    pub limits: Limits,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlanEvent {
+    pub revision: i64,
+    pub kind: String,
+    pub step_id: Option<String>,
+    pub created_at: i64,
+    pub plan: AgentPlan,
+}
+
+fn text(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max && !value.contains('\0')
+}
+fn key(value: &str) -> bool {
+    text(value, 64)
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+impl PlanDraft {
+    pub fn validate(&self) -> Result<()> {
+        if !text(&self.title, 200)
+            || !text(&self.objective, 8192)
+            || !text(&self.conversation_id, 64)
+            || !text(&self.profile_id, 128)
+            || !(1..=32).contains(&self.limits.max_steps)
+            || !(1..=3).contains(&self.limits.max_attempts)
+            || !(10..=1800).contains(&self.limits.max_seconds)
+            || self.steps.is_empty()
+            || self.steps.len() > self.limits.max_steps
+        {
+            return Err(StoreError::Invalid);
+        }
+        let by_id: HashMap<_, _> = self
+            .steps
+            .iter()
+            .map(|step| (step.id.as_str(), step))
+            .collect();
+        if by_id.len() != self.steps.len() {
+            return Err(StoreError::Invalid);
+        }
+        let parents: HashSet<_> = self
+            .steps
+            .iter()
+            .filter_map(|step| step.parent.as_deref())
+            .collect();
+        for step in &self.steps {
+            if !key(&step.id)
+                || !text(&step.title, 200)
+                || !text(&step.instruction, 2048)
+                || step
+                    .parent
+                    .as_ref()
+                    .is_some_and(|parent| !by_id.contains_key(parent.as_str()))
+                || step.required_tool.as_ref().is_some_and(|name| !key(name))
+                || step.dependencies.len() > self.steps.len()
+                || step.dependencies.iter().collect::<HashSet<_>>().len() != step.dependencies.len()
+                || step
+                    .dependencies
+                    .iter()
+                    .any(|id| !by_id.contains_key(id.as_str()) || parents.contains(id.as_str()))
+                || (parents.contains(step.id.as_str())
+                    && (!step.dependencies.is_empty() || step.required_tool.is_some()))
+            {
+                return Err(StoreError::Invalid);
+            }
+            let mut seen = HashSet::new();
+            let mut current = Some(step.id.as_str());
+            while let Some(id) = current {
+                if !seen.insert(id) {
+                    return Err(StoreError::Invalid);
+                }
+                current = by_id[id].parent.as_deref();
+            }
+        }
+        // A dependency must be an executable leaf; topological elimination rejects cycles.
+        let mut visited = HashSet::new();
+        while visited.len() < self.steps.len() {
+            let before = visited.len();
+            for step in &self.steps {
+                if step
+                    .dependencies
+                    .iter()
+                    .all(|dependency| visited.contains(dependency.as_str()))
+                {
+                    visited.insert(step.id.as_str());
+                }
+            }
+            if visited.len() == before {
+                return Err(StoreError::Invalid);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn decode(value: &str) -> Result<AgentPlan> {
+    serde_json::from_str(value).map_err(|_| StoreError::Database)
+}
+fn encode(plan: &AgentPlan) -> Result<String> {
+    serde_json::to_string(plan).map_err(|_| StoreError::Database)
+}
+
+fn load(tx: &Connection, workspace: &str, id: &str) -> Result<AgentPlan> {
+    let data: String = tx.query_row("SELECT orchestration FROM project_tasks WHERE workspace_id=?1 AND id=?2 AND orchestration IS NOT NULL", params![workspace,id], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?;
+    decode(&data)
+}
+
+fn event(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    plan: &AgentPlan,
+    kind: &str,
+    step: Option<&str>,
+    snapshot: &str,
+) -> Result<()> {
+    tx.execute("INSERT INTO agent_plan_revisions(plan_id,workspace_id,revision,kind,step_id,snapshot,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![plan.id,workspace,plan.revision,kind,step,snapshot,plan.updated_at])?;
+    Ok(())
+}
+
+fn save(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    plan: &mut AgentPlan,
+    kind: &str,
+    step: Option<&str>,
+) -> Result<()> {
+    let previous = plan.revision;
+    plan.revision += 1;
+    plan.updated_at = now();
+    let snapshot = encode(plan)?;
+    let updated = tx.execute("UPDATE project_tasks SET title=?1,plan=?2,revision=?3,updated_at=?4,orchestration=?5 WHERE id=?6 AND workspace_id=?7 AND revision=?8",params![plan.title,plan.objective,plan.revision,plan.updated_at,snapshot,plan.id,workspace,previous])?;
+    if updated != 1 {
+        return Err(StoreError::Conflict);
+    }
+    event(tx, workspace, plan, kind, step, &snapshot)
+}
+
+impl Store {
+    pub fn create_agent_plan(
+        &self,
+        draft: PlanDraft,
+        source_turn: Option<&str>,
+    ) -> Result<AgentPlan> {
+        draft.validate()?;
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let allowed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND workspace_id=?2 AND deleted_at IS NULL)",params![draft.conversation_id,self.workspace_id()],|row| row.get(0))?;
+        if !allowed {
+            return Err(StoreError::NotFound);
+        }
+        if let Some(turn) = source_turn {
+            let matches: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND conversation_id=?2)",
+                params![turn, draft.conversation_id],
+                |row| row.get(0),
+            )?;
+            if !matches {
+                return Err(StoreError::NotFound);
+            }
+        }
+        let mut plan = AgentPlan {
+            id: Uuid::new_v4().to_string(),
+            title: draft.title,
+            objective: draft.objective,
+            conversation_id: draft.conversation_id,
+            profile_id: draft.profile_id,
+            source_turn_id: source_turn.map(str::to_owned),
+            legacy_plan: None,
+            revision: 1,
+            state: TaskState::Pending,
+            steps: draft.steps.into_iter().map(Step::from).collect(),
+            limits: draft.limits,
+            updated_at: now(),
+        };
+        if let Some(existing) = draft.existing_task {
+            let previous: String = tx.query_row("SELECT plan FROM project_tasks WHERE workspace_id=?1 AND id=?2 AND revision=?3 AND orchestration IS NULL",params![self.workspace_id(),existing.id,existing.revision],|row|row.get(0)).optional()?.ok_or(StoreError::Conflict)?;
+            plan.id = existing.id;
+            plan.revision = existing.revision;
+            plan.legacy_plan = Some(previous);
+            save(&tx, self.workspace_id(), &mut plan, "adopted", None)?;
+        } else {
+            let snapshot = encode(&plan)?;
+            tx.execute("INSERT INTO project_tasks(id,workspace_id,title,plan,revision,created_at,updated_at,orchestration) VALUES(?1,?2,?3,?4,1,?5,?5,?6)",params![plan.id,self.workspace_id(),plan.title,plan.objective,plan.updated_at,snapshot])?;
+            event(&tx, self.workspace_id(), &plan, "created", None, &snapshot)?;
+        }
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    pub fn agent_plan(&self, id: &str) -> Result<AgentPlan> {
+        let db = self.db()?;
+        load(&db, self.workspace_id(), id)
+    }
+
+    pub fn agent_plans(&self) -> Result<Vec<AgentPlan>> {
+        let db = self.db()?;
+        let mut query = db.prepare("SELECT orchestration FROM project_tasks WHERE workspace_id=?1 AND orchestration IS NOT NULL ORDER BY updated_at DESC,id LIMIT 100")?;
+        query
+            .query_map([self.workspace_id()], |row| row.get::<_, String>(0))?
+            .map(|row| decode(&row?))
+            .collect()
+    }
+
+    pub fn agent_events(&self, id: &str, after: i64) -> Result<Vec<PlanEvent>> {
+        let db = self.db()?;
+        load(&db, self.workspace_id(), id)?;
+        let mut query = db.prepare("SELECT revision,kind,step_id,snapshot,created_at FROM agent_plan_revisions WHERE workspace_id=?1 AND plan_id=?2 AND revision>?3 ORDER BY revision LIMIT 100")?;
+        query
+            .query_map(params![self.workspace_id(), id, after], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get(4)?,
+                ))
+            })?
+            .map(|row| {
+                let (revision, kind, step_id, snapshot, created_at) = row?;
+                Ok(PlanEvent {
+                    revision,
+                    kind,
+                    step_id,
+                    created_at,
+                    plan: decode(&snapshot)?,
+                })
+            })
+            .collect()
+    }
+
+    pub fn replan_agent(&self, id: &str, revision: i64, draft: PlanDraft) -> Result<AgentPlan> {
+        draft.validate()?;
+        self.change_agent_plan(id, revision, "replanned", None, |plan| {
+            if plan.state == TaskState::Running
+                || draft.existing_task.is_some()
+                || plan.conversation_id != draft.conversation_id
+                || plan.profile_id != draft.profile_id
+            {
+                return Err(StoreError::Conflict);
+            }
+            for previous in &plan.steps {
+                if previous.attempts > 0 && !draft.steps.iter().any(|step| step == &previous.spec) {
+                    return Err(StoreError::Conflict);
+                }
+            }
+            let old = std::mem::take(&mut plan.steps);
+            plan.steps = draft
+                .steps
+                .into_iter()
+                .map(|spec| {
+                    old.iter()
+                        .find(|step| step.spec == spec)
+                        .cloned()
+                        .unwrap_or_else(|| Step::from(spec))
+                })
+                .collect();
+            plan.title = draft.title;
+            plan.objective = draft.objective;
+            plan.limits = draft.limits;
+            plan.state = TaskState::Pending;
+            Ok(())
+        })
+    }
+
+    /// Core-authorized state transitions share one optimistic transaction and revision ledger.
+    pub fn change_agent_plan(
+        &self,
+        id: &str,
+        revision: i64,
+        kind: &str,
+        step: Option<&str>,
+        change: impl FnOnce(&mut AgentPlan) -> Result<()>,
+    ) -> Result<AgentPlan> {
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let mut plan = load(&tx, self.workspace_id(), id)?;
+        if plan.revision != revision {
+            return Err(StoreError::Conflict);
+        }
+        change(&mut plan)?;
+        save(&tx, self.workspace_id(), &mut plan, kind, step)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+}
+
+/// A v0.8.1 restart records interrupted progress without automatically replaying work.
+pub(crate) fn recover_interrupted_plans(db: &mut Connection) -> Result<()> {
+    let plans = {
+        let mut query = db.prepare(
+            "SELECT workspace_id,orchestration FROM project_tasks WHERE orchestration IS NOT NULL",
+        )?;
+        query
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let tx = db.transaction()?;
+    for (workspace, snapshot) in plans {
+        let mut plan = decode(&snapshot)?;
+        if plan.state == TaskState::Running {
+            plan.state = TaskState::Blocked;
+            for step in &mut plan.steps {
+                if step.state == TaskState::Running {
+                    step.state = TaskState::Blocked;
+                    step.error = Some("core_restarted".into());
+                }
+            }
+            save(&tx, &workspace, &mut plan, "interrupted", None)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn spec(id: &str, parent: Option<&str>, deps: &[&str]) -> StepSpec {
+        StepSpec {
+            id: id.into(),
+            title: id.into(),
+            instruction: "Synthetic task".into(),
+            parent: parent.map(str::to_owned),
+            dependencies: deps.iter().map(|s| s.to_string()).collect(),
+            required_tool: None,
+        }
+    }
+    fn draft(conversation: &str) -> PlanDraft {
+        PlanDraft {
+            title: "Synthetic plan".into(),
+            objective: "Prepare synthetic report".into(),
+            conversation_id: conversation.into(),
+            profile_id: "mock".into(),
+            steps: vec![
+                spec("group", None, &[]),
+                spec("read", Some("group"), &[]),
+                spec("write", Some("group"), &["read"]),
+            ],
+            limits: Limits::default(),
+            existing_task: None,
+        }
+    }
+    #[test]
+    fn graph_rejects_cycles_and_unknown_references() {
+        let mut plan = draft("conversation");
+        assert!(plan.validate().is_ok());
+        plan.steps[1].dependencies = vec!["write".into()];
+        assert!(plan.validate().is_err());
+        plan.steps[1].dependencies.clear();
+        plan.steps[0].parent = Some("read".into());
+        assert!(plan.validate().is_err());
+        plan.steps[0].parent = None;
+        plan.steps[2].dependencies = vec!["other".into()];
+        assert!(plan.validate().is_err());
+    }
+    #[test]
+    fn durable_scoped_plan_and_revision_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.sqlite");
+        let store = Store::open(&path).unwrap();
+        let conversation = store.create_conversation("Synthetic", "mock").unwrap();
+        let plan = store
+            .create_agent_plan(draft(&conversation.id), None)
+            .unwrap();
+        let other = store.create_workspace("project", "Other").unwrap();
+        let other = store.for_workspace(&other.id).unwrap();
+        assert!(other.agent_plan(&plan.id).is_err());
+        assert!(other.agent_events(&plan.id, 0).is_err());
+        assert!(
+            other
+                .create_agent_plan(draft(&conversation.id), None)
+                .is_err()
+        );
+        let running = store
+            .change_agent_plan(&plan.id, 1, "running", Some("read"), |plan| {
+                plan.state = TaskState::Running;
+                plan.steps[1].state = TaskState::Running;
+                plan.steps[1].attempts = 1;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            store
+                .replan_agent(&plan.id, 1, draft(&conversation.id))
+                .is_err()
+        );
+        drop(other);
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        let recovered = reopened.agent_plan(&plan.id).unwrap();
+        assert_eq!(recovered.state, TaskState::Blocked);
+        assert_eq!(recovered.steps[1].error.as_deref(), Some("core_restarted"));
+        assert_eq!(recovered.revision, running.revision + 1);
+        assert_eq!(reopened.agent_events(&plan.id, 0).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn migration_preserves_and_adopts_legacy_project_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.sqlite");
+        let store = Store::open(&path).unwrap();
+        let project = store
+            .create_workspace("project", "Synthetic project")
+            .unwrap();
+        let scoped = store.for_workspace(&project.id).unwrap();
+        let legacy = scoped
+            .create_project_task(&crate::project::TaskInput {
+                title: "Legacy task".into(),
+                plan: "Original plan text".into(),
+            })
+            .unwrap();
+        let conversation = scoped.create_conversation("Synthetic", "mock").unwrap();
+        drop(scoped);
+        drop(store);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE agent_plan_revisions; ALTER TABLE project_tasks DROP COLUMN orchestration; PRAGMA user_version=15;").unwrap();
+        drop(db);
+        let store = Store::open(&path).unwrap();
+        let scoped = store.for_workspace(&project.id).unwrap();
+        assert_eq!(scoped.project_tasks().unwrap()[0].plan, legacy.plan);
+        let mut input = draft(&conversation.id);
+        input.existing_task = Some(ExistingTask {
+            id: legacy.id.clone(),
+            revision: legacy.revision,
+        });
+        let plan = scoped.create_agent_plan(input, None).unwrap();
+        assert_eq!(plan.id, legacy.id);
+        assert_eq!(plan.legacy_plan.as_deref(), Some("Original plan text"));
+        assert_eq!(scoped.project_tasks().unwrap().len(), 1);
+        assert_eq!(scoped.agent_events(&plan.id, 0).unwrap()[0].kind, "adopted");
+        assert!(
+            scoped
+                .update_project_task(
+                    &plan.id,
+                    plan.revision,
+                    &crate::project::TaskInput {
+                        title: "Overwritten".into(),
+                        plan: String::new()
+                    }
+                )
+                .is_err()
+        );
+    }
+}

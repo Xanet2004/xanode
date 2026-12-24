@@ -445,7 +445,7 @@ impl Store {
         {
             return Err(StoreError::Invalid);
         }
-        let rows = self.db()?.execute("UPDATE project_tasks SET title=?1,plan=?2,revision=revision+1,updated_at=?3 WHERE workspace_id=?4 AND id=?5 AND revision=?6", params![input.title.trim(),input.plan,now(),self.workspace_id(),id,revision])?;
+        let rows = self.db()?.execute("UPDATE project_tasks SET title=?1,plan=?2,revision=revision+1,updated_at=?3 WHERE workspace_id=?4 AND id=?5 AND revision=?6 AND orchestration IS NULL", params![input.title.trim(),input.plan,now(),self.workspace_id(),id,revision])?;
         if rows != 1 {
             return Err(StoreError::Conflict);
         }
