@@ -197,7 +197,7 @@ mod tests {
                 .status(),
             StatusCode::FORBIDDEN
         );
-        let voice = chat.voice_permit().unwrap();
+        let voice = chat.voice_permit().ok().expect("Voice lease");
         assert_eq!(
             router
                 .clone()
