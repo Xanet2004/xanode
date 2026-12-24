@@ -28,7 +28,7 @@ Los componentes externos son candidatos, no instalaciones ni garantías. Verific
 
 ### Shared agent planning (future extensions)
 
-Reuse the v0.7 project task API and F10 durable job ledger; support hierarchical subtasks, dependencies, revisioned replanning and factual chronological progress for substantive work. F11-07 adds scoped checkpoints, context reconstruction, limits and recovery; F12-07 adds scheduled obligations and assistant execution using the same API. Avoid planning for trivial conversation. Core state, original evidence and actual tool receipts survive compaction; model suggestions never authorize actions. Evaluate pinned Hermes and OpenCode before implementing these extensions.
+Reuse the v0.7 project task API in F081-01–05; support hierarchical subtasks, dependencies, revisioned replanning, bounded execution and factual chronological progress for substantive work. F082-01–04 adds scoped checkpoints, context reconstruction and resumable recovery; F083-01–04 adds reviewed coding/change evidence. F10-01 and F12-07 integrate GPU jobs and scheduled obligations using the same API. Avoid planning for trivial conversation. Core state, original evidence and actual tool receipts survive compaction; model suggestions never authorize actions. Evaluate pinned Hermes and OpenCode before implementing these extensions.
 
 ## Voz de baja latencia (0.8)
 

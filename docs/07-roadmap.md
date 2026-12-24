@@ -149,9 +149,12 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 | Version | Milestone | Tickets |
 |---|---|---|
 | v0.8.0 | [9](https://github.com/Xanet2004/xanode/milestone/9) | F08-01–07 (#64–69, #112) |
+| v0.8.1 | [16](https://github.com/Xanet2004/xanode/milestone/16) | F081-01–05 (#83, #113, #115, #114, #120) |
+| v0.8.2 | [17](https://github.com/Xanet2004/xanode/milestone/17) | F082-01–04 (#90, #118, #116, #117) |
+| v0.8.3 | [18](https://github.com/Xanet2004/xanode/milestone/18) | F083-01–04 (#119, #121, #123, #122) |
 | v0.9.0 | [10](https://github.com/Xanet2004/xanode/milestone/10) | F09-01–05 (#70–74) |
-| v0.10.0 | [11](https://github.com/Xanet2004/xanode/milestone/11) | F10-01–09 (#75–83) |
-| v0.11.0 | [12](https://github.com/Xanet2004/xanode/milestone/12) | F11-01–07 (#84–90) |
+| v0.10.0 | [11](https://github.com/Xanet2004/xanode/milestone/11) | F10-01–08 (#75–82) |
+| v0.11.0 | [12](https://github.com/Xanet2004/xanode/milestone/12) | F11-01–06 (#84–89) |
 | v0.12.0 | [13](https://github.com/Xanet2004/xanode/milestone/13) | F12-01–07 (#91–97) |
 | v0.13.0 | [14](https://github.com/Xanet2004/xanode/milestone/14) | F13-01–06 (#98–103) |
 | v1.0.0 | [15](https://github.com/Xanet2004/xanode/milestone/15) | F14-01–08 (#104–111) |
@@ -174,10 +177,40 @@ Voice profile IDs are reusable in future stories. Keep the existing local voice 
 
 **Salida:** llamada breve real con voz local, interrupción funcional, permiso denegado manejado, sin grabaciones residuales, métrica publicada. Objetivo 0.5–2 s aspiracional; si no se alcanza, registrar bottleneck/perfil y decisión antes de declarar calidad. No ambient automático aún.
 
+## v0.8.1 — Universal agent orchestration
+
+**Depends on:** 0.7, 0.8; F-35, F-36 (execution bounds only), NF-09/10/12/15/16.
+
+- [F081-01] Extend the existing scoped project-task storage with one persistent plan/task graph, stable hierarchy/dependencies, revision history and actual states. Moved from F10-09 (#83); do not duplicate legacy project tasks.
+- [F081-02] Core-owned execution through existing providers and permission gates, actual results and errors, bounded retries/time/steps, cancellation and repeated-work detection. Unknown or irreversible actions never retry automatically; a result must have evidence.
+- [F081-03] Conditional model-assisted planning for complex requests, validated dynamic replanning with revision checks and preserved completed work. Simple chat and searches bypass planning. Workers cannot grant themselves authority.
+- [F081-04] Scoped durable task/event API, live state and reconnect, minimal expandable egui/React task tree showing actual pending/running/blocked/completed/failed/cancelled states and run/cancel actions. No invented percentages or elapsed work.
+- [F081-05] Migration, restart visibility, scope denial, dependencies, execution/cancellation/retry/loop fixtures, both clients and local portable acceptance. Prepare stable IDs and receipts for checkpoints; do not implement resumable working context yet.
+
+**Exit:** a scoped multi-step plan actually executes through the Core, records evidence and revisions, exposes progress to both clients and survives UI reconnect. Existing project and chat workflows remain usable. Distributed orchestration is a later extension.
+
+## v0.8.2 — Automatic context compaction and resumable execution (planned)
+
+**Depends on:** 0.8.1; F-06/36, NF-08/09/11/15.
+
+- [F082-01] Checkpointed execution and scoped contextual reconstruction, moved from F11-07 (#90). Preserve original transcripts, sources, verified receipts, unfinished tasks, errors and constraints; separate working context from durable knowledge.
+- [F082-02] Actual effective context/completion reasons, budgets for system, history, memories, tools, images and output. Automatic pre-exhaustion compaction of derivative evidence with provenance/revisions, selective retrieval, bounded recovery of provider context-limit errors.
+- [F082-03] Pause/resume/cancel, durable checkpoints, restart and compatible model switching, temporary network/provider failure recovery, bounded execution/retry/resources and stall detection. Never replay an unverified irreversible action.
+- [F082-04] Real multi-step programming acceptance with intentionally constrained 8K–16K profiles; test Qwen3 4B, 9B and offloaded 35B only when available. Verify restart, provider/model switch, progress, evidence and resource limits. Renewable context is a bounded working mechanism.
+
+## v0.8.3 — Advanced coding-agent experience (planned)
+
+**Depends on:** 0.7, 0.8.1, 0.8.2; F-12/13/43.
+
+- [F083-01] Extend scoped source indexing and project understanding, shared tasks/checkpoints, file create/read/edit/rename/delete, authorized dependency installation, terminal/build/test/lint and correction loops. Review pinned Hermes/OpenCode adapters under ADR-023.
+- [F083-02] Capture actual filesystem and Git changes: create/modify/delete/rename, added/removed lines, unified and optional side-by-side diffs, executed commands and test receipts, incomplete tasks and errors. Preserve pre-existing changes.
+- [F083-03] Open changed files, review granular differences, safely accept/reject or revert agent-owned changes and commit only with explicit authorization. Preserve unrelated edits and exact before images.
+- [F083-04] Verify realistic isolated multi-step coding with a dirty fixture, reviewed changes, test/fix cycle, task/checkpoint recovery and authorized Git. Keep functional lightweight UI; editor polish belongs to v1.0.
+
 ## v0.9.0 · Audio contextual e iniciativa
 
 **Resultado:** sonidos como contexto y comentarios oportunos opcionales, sin interrumpir constantemente.
-**Depende:** 0.8. F-16/17/33.
+**Depende:** 0.8; sequence follows 0.8.3. F-16/17/33.
 
 - [F09-01] PoC YAMNet CPU para clips etiquetados, catálogo clases realmente disponibles, threshold/smoothing, precisión/confusión (respirar vs ruido).
 - [F09-02] Event bus audio con timestamp/confidence/TTL, dedupe y límites; no generar tokens por cada frame. Distinguir audio ambiental de habla y del TTS propio.
@@ -192,7 +225,7 @@ Shared voice profiles and environmental events remain workspace-configurable; in
 ## v0.10.0 · ComfyUI y gestor de recursos
 
 **Resultado:** imágenes desde chat y trabajos en GPU local/remota, vídeos si workflows/hardware compatibles.
-**Depende:** 0.4/0.5/0.6/0.2. F-18/19/20/32, NF-07/15.
+**Depende:** 0.4/0.5/0.6/0.2/0.8.1. F-18/19/20/32, NF-07/15.
 
 - [F10-01] Cola durable job/attempt, idempotencia, progress/cancel/reconcile, heartbeat recursos, scheduler prioridad y reserva GPU single-heavy; mock de crash/unknown.
 - [F10-02] Adapter lifecycle de Strata/Ollama, detectar VRAM real, unload/stop/reload allowlisted, preservar turno/contexto, no matar proceso ajeno. Probar fallback sin GPU.
@@ -202,14 +235,14 @@ Shared voice profiles and environmental events remain workspace-configurable; in
 - [F10-06] Test con conversación → generar → recuperar chat, error OOM/timeouts, GPU ocupada, cancel, caída worker, duplicado y NAS inconexo. Validar RTX 5050 y opcional GTX 1660; vídeo únicamente si workflow cabe, no descargar modelos nuevos sin autorización.
 - [F10-07] UI cola/nodos/VRAM, selección worker, progreso, pausa/cancel, prioridad llamada y configuración de fallback.
 - [F10-08] Render generated images directly in the originating conversation with provenance and scoped attachment access. Include approved reusable workflows for portraits/references, historical scene illustrations, albums, backgrounds, expressions, outfits and optional image/video assets; on-demand first and non-blocking background generation/cache only when enabled.
-- [F10-09] Build the shared Core task/plan and event contract on durable job attempts and project tasks: hierarchical dependencies, revisioned replanning, factual progress/errors, verified completion and limits. Defer checkpointed agent context to F11-07; trivial requests bypass planning.
+F10-01 extends the shared F081 plan/event contract with GPU job reservations and attempts. Media jobs preserve scoped assets, workflow versions and seeds, optionally delegate to authorized computers and allow per-story/per-feature controls. Do not unload unrelated models or modify unapproved custom nodes. F10-09 moved to F081-01.
 
 **Salida:** una imagen local con workflow existente aprobado, progreso y resultado archivado, sin co-residencia peligrosa, regreso a conversación, recuperación fallo. Vídeo muestra compatibilidad/limitación y no promete generación si hardware insuficiente.
 
 ## v0.11.0 · Modo privado de ficción
 
 **Resultado:** simulador de historias persistente, voces por personaje e imágenes opcionales; vault aislado.
-**Depende:** 0.4/0.8/0.9/0.10. F-21/22/33/34.
+**Depende:** 0.4/0.8/0.8.1/0.8.2/0.9/0.10. F-21/22/33/34.
 
 - [F11-01] Completar DB/índice/assets privados cifrados con gestión clave, PIN/lock/auto-lock, restore vault, caché/log/notif separados; threat model y test acceso fuera.
 - [F11-02] Character sheet, world/event/state, relaciones/ropa/ubicación ficticia, conocimientos por actor, canon vs rumor y edición/retcon. Fixtures de dos personajes.
@@ -217,7 +250,7 @@ Shared voice profiles and environmental events remain workspace-configurable; in
 - [F11-04] Voz por personaje/perfil, adjuntar imagen, render escena opcional (programación y presupuesto), archivo privado y prioridad de llamada.
 - [F11-05] UI acceso discreto/PIN, no modo en historial general, desactivar voz/ambient/iniciativa/media, salida rápida a pantalla normal sin prometer ocultación perfecta.
 - [F11-06] Test historia continúa tras restart y retcon, personaje B desconoce secreto A, ningún índice/push/búsqueda fuera filtra actividad, prohibición conectores externos por default.
-- [F11-07] Implement shared agent checkpoints, pause/resume/cancel, restart recovery, loop/stall detection and bounded context reconstruction from original scoped evidence. Reuse plans and job receipts; review pinned Hermes/OpenCode before implementation. Apply to narrative and extend coding workflows without separate runtimes.
+F11-07 moved to F082-01. Integrate the shared checkpoint/plan API into F11-03/06 without separate narrative runtimes. Allow explicit shared world/character libraries, guided profile questionnaires, flexible lists, reusable voice/expression references, manual/automatic/mixed fictional time, source-linked reversible state changes with optional activity indicators, director intensity/frequency and view filters. Preserve protagonist agency, actor-specific secrets, inactive character state, private lock/quiet surfaces, original history and logical scope isolation. Future dedicated character/narrator/state models use the same authoritative story state.
 
 ADR-025 and ADR-031 acceptance for F11-02/03/06 additionally covers multiple conversations per story/universe, story and conversation-specific memory, original history, lorebooks/pinned memories, context budget visibility, editable structured profile fields and templates, per-character knowledge/beliefs/rumors/secrets, player/protagonist separation, disclosure modes, active-character retrieval, scene/location cards, in-world clock/date and elapsed time, routines/consequences, reversible source-linked events and temporary state, an interactive labeled directional relationship graph, optional narrative director, branching/save points/retcons and model switching with immutable lineage. Optional export, diaries, illustrations, backgrounds, albums and suggested replies reuse existing scoped storage and media; distributed multi-model orchestration is a later extension. No cross-scope roleplay access is enabled by default.
 
@@ -235,6 +268,8 @@ ADR-025 and ADR-031 acceptance for F11-02/03/06 additionally covers multiple con
 - [F12-05] Automatizaciones de ejemplo (evento próximo, email importante, tarea de interés, resumen diario); no acciones externas sin aprobación. Test horario/Doze futuro, cambios de hora y apagado/reinicio.
 - [F12-06] Diseño/piloto de importación Timeline si datos exportables disponibles; de no serlo, registrar limitación; sin seguimiento de ubicación sin opt-in. No depender de WhatsApp/Telegram.
 - [F12-07] Reuse the shared task/event contract for confirmed obligations, optional follow-ups and daily agenda preparation, verified travel estimates, actionable reminders and offline synchronization; preserve source provenance and read-only connector defaults.
+
+F12-01/02/05 also cover one-time and recurring agent jobs, appointment conflict/deadline extraction, birthday and optional gift reminders, reschedule/done/snooze/dismiss/decline, optional escalation as deadlines approach, preparation/departure margins and the last useful reminder. Respect configured cadence, quiet hours, deduplication and evidence-backed obligations; Android offline reminder behavior remains F13-04/05.
 
 **Salida:** recordatorio sobrevive restart y no se duplica, evento próximo visible, conector read-only autorizado y revocable demostrado (mocks siempre, prueba real solo autorizada), sin alertas privadas ni correo enviado sin permiso. Apagado Core explícitamente limita novedades.
 

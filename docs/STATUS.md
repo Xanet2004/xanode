@@ -1,6 +1,6 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-24 · v0.8.0 published; physical acceptance deferred.
+Last reviewed: 2026-12-24 · v0.8.1 local development; v0.8.0 published.
 
 | Field | Status |
 |---|---|
@@ -10,11 +10,25 @@ Last reviewed: 2026-12-24 · v0.8.0 published; physical acceptance deferred.
 | Last locally implemented milestone | v0.8.0 voice and version-aware launcher; physical call acceptance remains pending |
 | Milestone implementation | Local scoped speech, streaming response, cancellation, optional text-only retention and safe portable lifecycle verified with synthetic PCM and isolated launcher fixtures |
 | Release gate | Windows/MSVC, Ubuntu and repository quality passed on the exact released commit ([run 51482313049](https://github.com/Xanet2004/xanode/actions/runs/51482313049)); source-only release and milestone closed with owner-approved physical acceptance deferral |
-| Next step | Reconcile the approved intermediate milestones and implement v0.8.1 locally |
+| Next step | Implement F081-01–05 locally; v0.8.2 and later remain planning only |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, scoped project metadata and source indexing, reviewed sandbox tests, text attachments, optional local voice worker, egui and React; Tauri fallback retained |
 | Application tests | 85 Rust release tests, 12 web unit tests, four preflight tests, three live Edge scenarios, native UI and launcher smoke, strict Clippy and release builds passed locally. Prior actual TLS PostgreSQL/pgvector, Docker terminal/MCP/project, loopback TLS Device Agent and separately enabled real speech/provider fixtures remain recorded below. |
 | Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.8.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI/audio and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0), Faster Whisper Tiny/Kokoro and Qwen3 4B synthetic voice round trip (v0.8.0) |
+
+## v0.8.1 — universal orchestration (local development)
+
+Owner-approved intermediate milestones are [v0.8.1](https://github.com/Xanet2004/xanode/milestone/16), [v0.8.2](https://github.com/Xanet2004/xanode/milestone/17) and [v0.8.3](https://github.com/Xanet2004/xanode/milestone/18). Existing issues #83 and #90 moved from F10-09 and F11-07 instead of duplicating them; 11 new issues #113–123 cover the remaining scope. The roadmap, ADR-030–032, requirements and [traceability matrix](requirements-traceability.md) preserve later media, narrative, assistant, Android, accessibility and extensions. Only F081-01–05 are authorized for implementation now.
+
+Reviewed pinned Hermes `364f6582025d4c9c85690e1030924699f175b02d` (`tools/todo_tool.py`) and MIT OpenCode v1.2.0 `ffc000de8e446c63d41a2e352d119d9ff43530d0` ([session todo](https://github.com/anomalyco/opencode/blob/ffc000de8e446c63d41a2e352d119d9ff43530d0/packages/opencode/src/session/todo.ts), [tool](https://github.com/anomalyco/opencode/blob/ffc000de8e446c63d41a2e352d119d9ff43530d0/packages/opencode/src/tool/todo.ts), [plan](https://github.com/anomalyco/opencode/blob/ffc000de8e446c63d41a2e352d119d9ff43530d0/packages/opencode/src/tool/plan.ts)). Adopt bounded task lists, monotonic revisions, parent relationships, transactional update/event publication and explicit owner approval as design behaviors. Hermes keeps session-local todo state and OpenCode replaces per-session lists; Xanode requires durable per-workspace evidence, dependency validation and Core-owned transitions. Reuse existing Core project task storage, turn/provider and approval infrastructure; no upstream code or dependency is copied or installed. Optional external workers remain gated by ADR-023.
+
+| Ticket | Issue | Status |
+|---|---|---|
+| F081-01 | [#83](https://github.com/Xanet2004/xanode/issues/83) | Planned: scoped durable plans, graph, revisions and migration |
+| F081-02 | [#113](https://github.com/Xanet2004/xanode/issues/113) | Planned: bounded execution, evidence, cancel and retry gates |
+| F081-03 | [#115](https://github.com/Xanet2004/xanode/issues/115) | Planned: conditional planning, revision-safe replanning and loop guards |
+| F081-04 | [#114](https://github.com/Xanet2004/xanode/issues/114) | Planned: scoped event API and minimal egui/React task tree |
+| F081-05 | [#120](https://github.com/Xanet2004/xanode/issues/120) | Planned: acceptance, quality and local portable build |
 
 ## v0.8.0 — voice and portable lifecycle (published)
 
