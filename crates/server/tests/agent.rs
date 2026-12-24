@@ -142,6 +142,36 @@ async fn actual_task_turns_dependencies_receipts_and_scope() {
             .len(),
         4
     );
+    let mut revision = draft(&conversation.id, None);
+    revision["steps"][1]["instruction"] = json!("Change already executed evidence");
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            &format!("{path}/replan"),
+            "personal",
+            json!({"revision":finished.revision,"draft":revision})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let mut revision = draft(&conversation.id, None);
+    revision["steps"].as_array_mut().unwrap().push(json!({"id":"third","title":"Extra review","instruction":"Draft a review","parent":"group","dependencies":["second"]}));
+    let (status, replanned) = request(
+        &router,
+        "POST",
+        &format!("{path}/replan"),
+        "personal",
+        json!({"revision":finished.revision,"draft":revision}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replanned["state"], "pending");
+    assert_eq!(
+        replanned["steps"][1]["turn_id"],
+        finished.steps[1].turn_id.as_deref().unwrap()
+    );
     chat.shutdown().await;
 }
 
@@ -378,4 +408,91 @@ async fn transient_provider_retries_are_bounded_and_dependencies_remain_blocked(
     );
     assert_eq!(finished.steps[2].attempts, 0);
     chat.shutdown().await;
+}
+
+#[tokio::test]
+async fn provider_plans_substantial_requests_and_replans_without_running_tasks() {
+    use axum::{
+        Json,
+        routing::{get, post},
+    };
+    use std::sync::{Arc, Mutex};
+    use xanode_core::provider::Kind;
+    let plan_ref = Arc::new(Mutex::new(None::<(String, i64)>));
+    let state = plan_ref.clone();
+    let provider=Router::new()
+        .route("/api/tags",get(||async{Json(json!({"models":[{"name":"fixture"}]}))}))
+        .route("/api/show",post(||async{Json(json!({"capabilities":["completion","tools"]}))}))
+        .route("/api/chat",post(move |Json(body):Json<Value>|{let state=state.clone();async move {
+            let last=body["messages"].as_array().unwrap().last().unwrap();
+            let tools=body["tools"].as_array().cloned().unwrap_or_default();
+            let has_plan=tools.iter().any(|tool|tool["function"]["name"]=="agent_plan");
+            let has_replan=tools.iter().any(|tool|tool["function"]["name"]=="agent_replan");
+            let message=if last["role"]=="tool"{let actual:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert_eq!(actual["success"],true);json!({"content":"A verified plan is ready for owner execution."})}
+                else if last["content"].as_str().unwrap_or_default().contains("Hello") {assert!(!has_plan);json!({"content":"Hello fixture"})}
+                else if let Some((id,revision))=state.lock().unwrap().clone(){assert!(has_replan);json!({"tool_calls":[{"function":{"name":"agent_replan","arguments":{"plan_id":id,"revision":revision,"title":"Updated plan","objective":"Write and review report","steps":[{"id":"draft","title":"Draft","instruction":"Draft report"},{"id":"review","title":"Review","instruction":"Review draft","dependencies":["draft"]}]}}}]})}
+                else {assert!(has_plan);json!({"tool_calls":[{"function":{"name":"agent_plan","arguments":{"title":"Synthetic report","objective":"Write report","steps":[{"id":"draft","title":"Draft","instruction":"Draft report"}]}}}]})};
+            ([("content-type","application/x-ndjson")],format!("{}\n{}\n",json!({"message":message,"done":false}),json!({"done":true,"eval_count":3,"prompt_eval_count":100})))
+        }}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let profile = Profile {
+        kind: Kind::Ollama,
+        endpoint,
+        context_tokens: 16384,
+        max_output_tokens: 4096,
+        ..Profile::mock()
+    };
+    let store = Store::memory().unwrap();
+    let chat = Chat::new(store.clone(), vec![profile]).unwrap();
+    let router = router_with_chat(chat.clone());
+    let conversation = store.create_conversation("Synthetic", "mock").unwrap();
+    let path = format!("/v1/conversations/{}/turns", conversation.id);
+    for (index, text) in [
+        "Hello",
+        "Investigate the issue and document the proposed corrections",
+        "Revise the plan to add a review step",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (status, _) = request(
+            &router,
+            "POST",
+            &path,
+            "personal",
+            json!({"client_message_id":id,"profile_id":"mock","text":text}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let turn = timeout(Duration::from_secs(8), async {
+            loop {
+                let turn = store.turn(&id).unwrap();
+                if turn.status != "partial" {
+                    break turn;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(turn.status, "committed", "{:?}", turn.error);
+        let plans = store.agent_plans().unwrap();
+        if index == 0 {
+            assert!(plans.is_empty());
+        } else {
+            assert_eq!(plans.len(), 1);
+            let plan = &plans[0];
+            assert_eq!(plan.state, TaskState::Pending);
+            assert!(plan.steps.iter().all(|step| step.attempts == 0));
+            assert_eq!(plan.last_proposal_turn_id.as_deref(), Some(id.as_str()));
+            *plan_ref.lock().unwrap() = Some((plan.id.clone(), plan.revision));
+            assert_eq!(plan.revision, index as i64);
+        }
+    }
+    assert_eq!(store.agent_plans().unwrap()[0].steps.len(), 2);
+    chat.shutdown().await;
+    provider.abort();
 }

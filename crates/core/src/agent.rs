@@ -104,6 +104,8 @@ pub struct AgentPlan {
     pub conversation_id: String,
     pub profile_id: String,
     pub source_turn_id: Option<String>,
+    #[serde(default)]
+    pub last_proposal_turn_id: Option<String>,
     pub legacy_plan: Option<String>,
     pub revision: i64,
     pub state: TaskState,
@@ -392,6 +394,10 @@ impl Store {
             if !matches {
                 return Err(StoreError::NotFound);
             }
+            let existing: Option<String> = tx.query_row("SELECT orchestration FROM project_tasks WHERE workspace_id=?1 AND json_extract(orchestration,'$.source_turn_id')=?2",params![self.workspace_id(),turn],|row|row.get(0)).optional()?;
+            if let Some(snapshot) = existing {
+                return decode(&snapshot);
+            }
         }
         let mut plan = AgentPlan {
             id: Uuid::new_v4().to_string(),
@@ -400,6 +406,7 @@ impl Store {
             conversation_id: draft.conversation_id,
             profile_id: draft.profile_id,
             source_turn_id: source_turn.map(str::to_owned),
+            last_proposal_turn_id: source_turn.map(str::to_owned),
             legacy_plan: None,
             revision: 1,
             state: TaskState::Pending,
@@ -436,6 +443,17 @@ impl Store {
             .collect()
     }
 
+    pub fn agent_plans_for_conversation(&self, conversation: &str) -> Result<Vec<AgentPlan>> {
+        let db = self.db()?;
+        let mut query=db.prepare("SELECT orchestration FROM project_tasks WHERE workspace_id=?1 AND json_extract(orchestration,'$.conversation_id')=?2 ORDER BY updated_at DESC,id LIMIT 100")?;
+        query
+            .query_map(params![self.workspace_id(), conversation], |row| {
+                row.get::<_, String>(0)
+            })?
+            .map(|row| decode(&row?))
+            .collect()
+    }
+
     pub fn agent_events(&self, id: &str, after: i64) -> Result<Vec<PlanEvent>> {
         let db = self.db()?;
         load(&db, self.workspace_id(), id)?;
@@ -464,7 +482,22 @@ impl Store {
     }
 
     pub fn replan_agent(&self, id: &str, revision: i64, draft: PlanDraft) -> Result<AgentPlan> {
+        self.replan_agent_from_turn(id, revision, draft, None)
+    }
+
+    pub fn replan_agent_from_turn(
+        &self,
+        id: &str,
+        revision: i64,
+        draft: PlanDraft,
+        source_turn: Option<&str>,
+    ) -> Result<AgentPlan> {
         draft.validate()?;
+        if let Some(turn) = source_turn
+            && self.turn(turn)?.conversation_id != draft.conversation_id
+        {
+            return Err(StoreError::NotFound);
+        }
         self.change_agent_plan(id, revision, "replanned", None, |plan| {
             if plan.state == TaskState::Running
                 || draft.existing_task.is_some()
@@ -473,9 +506,31 @@ impl Store {
             {
                 return Err(StoreError::Conflict);
             }
+            if source_turn.is_some() && plan.last_proposal_turn_id.as_deref() == source_turn {
+                return Err(StoreError::Conflict);
+            }
+            if plan.title == draft.title
+                && plan.objective == draft.objective
+                && plan.limits == draft.limits
+                && plan
+                    .steps
+                    .iter()
+                    .map(|step| &step.spec)
+                    .eq(draft.steps.iter())
+            {
+                return Err(StoreError::Conflict);
+            }
             for previous in &plan.steps {
                 if previous.attempts > 0 && !draft.steps.iter().any(|step| step == &previous.spec) {
-                    return Err(StoreError::Conflict);
+                    // A revised plan may discard an abandoned read-only attempt, but cannot
+                    // repurpose its ID or silently discard completion/uncertain action evidence.
+                    if previous.state == TaskState::Completed
+                        || previous.spec.required_tool.is_some()
+                        || previous.error.as_deref() == Some("execution_state_unknown")
+                        || draft.steps.iter().any(|step| step.id == previous.spec.id)
+                    {
+                        return Err(StoreError::Conflict);
+                    }
                 }
             }
             let old = std::mem::take(&mut plan.steps);
@@ -484,7 +539,7 @@ impl Store {
                 .into_iter()
                 .map(|spec| {
                     old.iter()
-                        .find(|step| step.spec == spec)
+                        .find(|step| step.spec == spec && step.attempts > 0)
                         .cloned()
                         .unwrap_or_else(|| Step::from(spec))
                 })
@@ -492,7 +547,19 @@ impl Store {
             plan.title = draft.title;
             plan.objective = draft.objective;
             plan.limits = draft.limits;
-            plan.state = TaskState::Pending;
+            plan.last_proposal_turn_id = source_turn.map(str::to_owned);
+            plan.refresh_groups();
+            plan.state = if plan
+                .steps
+                .iter()
+                .all(|step| step.state == TaskState::Completed)
+            {
+                TaskState::Completed
+            } else if plan.ready_step().is_some() {
+                TaskState::Pending
+            } else {
+                TaskState::Blocked
+            };
             Ok(())
         })
     }
