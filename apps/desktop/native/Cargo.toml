@@ -1,4 +1,5 @@
 [package]
+build = "../../../scripts/build-info.rs"
 name = "xanode-desktop"
 version.workspace = true
 edition.workspace = true

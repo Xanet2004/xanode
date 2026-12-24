@@ -693,6 +693,11 @@ impl Chat {
             tracing::warn!("Timed out waiting for cancelled turns to finish");
         }
     }
+    pub(crate) async fn lifecycle_busy(&self) -> bool {
+        !self.0.active.lock().await.is_empty()
+            || self.0.voice_gate.available_permits() == 0
+            || self.0.project_gate.try_lock().is_err()
+    }
     pub(crate) fn profile(&self, id: &str) -> Result<Profile, ApiError> {
         self.profiles()?
             .into_iter()

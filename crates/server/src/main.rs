@@ -8,6 +8,10 @@ async fn main() -> ExitCode {
     fmt().json().with_target(false).init();
 
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
+    if arguments.first().is_some_and(|arg| arg == "--version") {
+        println!("{}", xanode_server::build_info(false));
+        return ExitCode::SUCCESS;
+    }
     if arguments
         .first()
         .is_some_and(|arg| arg == "--verify-snapshot")
@@ -78,6 +82,10 @@ async fn main() -> ExitCode {
     };
     if std::fs::create_dir_all(&data_dir).is_err() {
         tracing::error!("Unable to prepare local storage");
+        return ExitCode::FAILURE;
+    }
+    if let Err(message) = xanode_server::lifecycle::prepare_storage(&data_dir) {
+        tracing::error!(message);
         return ExitCode::FAILURE;
     }
     let chat = match xanode_core::store::Store::open(&data_dir.join("xanode.sqlite"))
@@ -167,10 +175,34 @@ async fn main() -> ExitCode {
         tracing::error!("Invalid remote device root configuration");
         return ExitCode::FAILURE;
     }
+    let managed = arguments.iter().any(|arg| arg == "--managed") && config.remote.is_none();
+    let lifecycle = match xanode_server::lifecycle::Lifecycle::new(
+        &data_dir,
+        managed,
+        chat.clone(),
+        auth.clone(),
+    ) {
+        Ok(value) => value,
+        Err(message) => {
+            tracing::error!(message);
+            return ExitCode::FAILURE;
+        }
+    };
+    if xanode_server::lifecycle::record_version(&data_dir).is_err() {
+        tracing::error!("Unable to record the local Core version");
+        return ExitCode::FAILURE;
+    }
     tracing::info!("Core started");
-    if xanode_server::remote::serve(listener, chat, auth, config.remote, shutdown_signal())
-        .await
-        .is_err()
+    if xanode_server::remote::serve_managed(
+        listener,
+        chat,
+        auth,
+        config.remote,
+        shutdown_signal(),
+        Some(lifecycle),
+    )
+    .await
+    .is_err()
     {
         tracing::error!("Core stopped with an error");
         return ExitCode::FAILURE;

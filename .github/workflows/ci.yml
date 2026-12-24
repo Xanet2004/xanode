@@ -95,6 +95,11 @@ jobs:
           cargo test --workspace --locked
           cargo build --workspace --locked
           cargo build -p xanode-desktop -p xanode-server --release --locked
+      - name: Portable launcher lifecycle smoke
+        shell: pwsh
+        run: |
+          $desktop = if ($IsWindows) { 'target/release/xanode-desktop.exe' } else { 'target/release/xanode-desktop' }
+          python scripts/launcher-smoke.py --desktop $desktop
       - name: Linux isolated terminal, MCP and project fixtures
         if: runner.os == 'Linux'
         run: |

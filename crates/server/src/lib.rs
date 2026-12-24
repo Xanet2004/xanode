@@ -7,6 +7,7 @@ mod attachment_api;
 pub mod auth;
 pub mod chat;
 pub mod device_agent;
+pub mod lifecycle;
 mod memory_api;
 mod project_api;
 pub mod remote;
@@ -39,6 +40,10 @@ async fn health() -> Json<Health> {
         status: "ok",
         version: env!("CARGO_PKG_VERSION"),
     })
+}
+
+pub fn build_info(managed: bool) -> serde_json::Value {
+    serde_json::json!({"service":"xanode-core","version":env!("CARGO_PKG_VERSION"),"build":env!("XANODE_BUILD_ID"),"managed":managed})
 }
 
 async fn not_found() -> (StatusCode, Json<ApiError>) {

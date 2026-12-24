@@ -49,6 +49,12 @@ pub struct Broker {
 }
 type ApiResult<T> = Result<T, StatusCode>;
 impl Broker {
+    pub(crate) fn busy(&self) -> bool {
+        self.jobs.lock().map_or(true, |jobs| {
+            jobs.values()
+                .any(|entry| entry.result.is_none() && entry.job.expires_at > now())
+        })
+    }
     pub fn configure(&self, grants: Vec<RemoteRootGrant>) -> ApiResult<()> {
         if grants.len() > 64
             || grants.iter().any(|g| {

@@ -140,6 +140,10 @@ The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes 
 - **0.12–0.13:** proveedor búsqueda (costes/cuotas), cuentas/scopes Google, FCM opt-in, intervalos y notificaciones, Android reales.
 - **1.0:** migración Windows→Linux, recuperación y estabilidad; no afirmar capacidades no probadas.
 
+### ADR-034 — Version-aware local Core lifecycle (accepted)
+
+Portable clients verify the adjacent executable and running Core version before connecting. A version match permits reuse; an older Core may be replaced only when it explicitly supports local managed shutdown, presents the Xanode identity, and accepts an OS-local management credential. The Core refuses shutdown while a request, generation, project operation, voice call or device job is active. Legacy and remotely managed instances require explicit operator shutdown. Unknown port occupants are never terminated. A verified SQLite snapshot precedes a version transition and a local version marker prevents newer launchers or Cores from opening a previously upgraded installation with an older version. Existing configuration and credentials remain in the OS-local directories; serde defaults handle new compatible settings. The Core remains independent of the client lifecycle.
+
 ### Plantilla para una ADR nueva
 - ID, fecha, título:
 - Estado: propuesta / aceptada / sustituida / rechazada

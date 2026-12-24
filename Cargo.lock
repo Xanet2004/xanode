@@ -8132,6 +8132,7 @@ dependencies = [
  "image",
  "rcgen",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "subtle",

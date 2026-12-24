@@ -2049,7 +2049,7 @@ impl eframe::App for ChatApp {
         if !online
             && matches!(
                 self.health.connection(),
-                Connection::Offline | Connection::InvalidResponse
+                Connection::Offline | Connection::InvalidResponse | Connection::Incompatible(_)
             )
         {
             self.online = false;
@@ -2318,13 +2318,16 @@ impl eframe::App for ChatApp {
                 let status = match self.health.connection() {
                     Connection::Checking => "Checking",
                     Connection::Online(_) => "Online",
+                    Connection::Incompatible(_) => "Incompatible Core",
                     Connection::Offline => "Offline",
                     Connection::InvalidResponse => "Error",
                 };
                 theme.status(ui, status, self.online);
-                if let Connection::Online(version) = self.health.connection() {
-                    ui.label(version);
+                ui.label(format!("Desktop {}", env!("CARGO_PKG_VERSION"))).on_hover_text(env!("XANODE_BUILD_ID"));
+                if let Connection::Online(version) | Connection::Incompatible(version) = self.health.connection() {
+                    ui.label(format!("Core {version}"));
                 }
+                if crate::launcher::local_address(&self.client.origin).is_some() && ui.button("Stop local Core").clicked() { crate::launcher::stop_local_core(); }
                 if theme.action(ui, "Refresh status").clicked() {
                     self.health.refresh(&ctx);
                 }
@@ -2349,6 +2352,10 @@ impl eframe::App for ChatApp {
                     );
                 }
             });
+            if crate::launcher::local_address(&self.client.origin).is_some() {
+                let status = crate::launcher::status();
+                if !status.is_empty() { ui.label(status); }
+            }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 if ui

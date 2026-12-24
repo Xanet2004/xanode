@@ -81,6 +81,17 @@ pub async fn serve(
     remote: Option<RemoteConfig>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
+    serve_managed(local, chat, auth, remote, shutdown, None).await
+}
+
+pub async fn serve_managed(
+    local: TcpListener,
+    chat: Chat,
+    auth: Auth,
+    remote: Option<RemoteConfig>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    lifecycle: Option<crate::lifecycle::Lifecycle>,
+) -> io::Result<()> {
     if !local.local_addr()?.ip().is_loopback() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -112,6 +123,9 @@ pub async fn serve(
                 "/assets",
                 tower_http::services::ServeDir::new(web.join("assets")),
             );
+    }
+    if let Some(lifecycle) = lifecycle {
+        local_router = lifecycle.attach(local_router);
     }
     let remote_server = if let Some(config) = remote {
         let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(

@@ -5,8 +5,9 @@ import { copy } from './messages';
 import ChatPanel from './ChatPanel';
 import MemoryPanel from './MemoryPanel';
 import WorkspacePanel from './WorkspacePanel';
+import packageInfo from '../package.json';
 
-type Connection = { state: 'checking' | 'offline' } | { state: 'online'; health: Health };
+type Connection = { state: 'checking' | 'offline' } | { state: 'online' | 'incompatible'; health: Health };
 
 export default function App() {
   const [connection, setConnection] = useState<Connection>({ state: 'checking' });
@@ -34,7 +35,7 @@ export default function App() {
       const timeout = setTimeout(() => requestController.abort(), 3000);
       try {
         const health = await fetchHealth(requestController.signal, fetch, healthEndpoint);
-        if (active) setConnection({ state: 'online', health });
+        if (active) setConnection({ state: health.version === packageInfo.version ? 'online' : 'incompatible', health });
       } catch {
         if (active) setConnection({ state: 'offline' });
       } finally {
@@ -76,7 +77,8 @@ export default function App() {
         </div>
         <dl className="details">
           <div><dt>{copy.endpoint}</dt><dd><code>{healthEndpoint}</code></dd></div>
-          <div><dt>{copy.version}</dt><dd>{connection.state === 'online' ? connection.health.version : '—'}</dd></div>
+          <div><dt>Client version</dt><dd>{packageInfo.version}</dd></div>
+          <div><dt>{copy.version}</dt><dd>{'health' in connection ? connection.health.version : '—'}</dd></div>
         </dl>
         <button type="button" onClick={() => setRefresh((value) => value + 1)}>{copy.refresh}</button>
       </section>

@@ -14,6 +14,7 @@ pub(crate) fn tls_config() -> ureq::tls::TlsConfig {
 pub enum Connection {
     Checking,
     Online(String),
+    Incompatible(String),
     Offline,
     InvalidResponse,
 }

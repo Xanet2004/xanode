@@ -4,7 +4,7 @@ mod voice;
 pub use chat::ChatApp;
 mod launcher;
 pub mod theme;
-pub use launcher::start_local_core;
+pub use launcher::{check_local_core, start_local_core};
 
 use eframe::egui::{self, RichText};
 pub use health::{Connection, ENDPOINT};
@@ -92,7 +92,12 @@ impl eframe::App for HealthApp {
                 Err(mpsc::TryRecvError::Empty) => None,
             };
             if let Some(result) = result {
-                self.connection = result;
+                self.connection = match result {
+                    Connection::Online(version) if version != env!("CARGO_PKG_VERSION") => {
+                        Connection::Incompatible(version)
+                    }
+                    result => result,
+                };
                 self.pending = None;
                 self.next_poll = Instant::now() + POLL_INTERVAL;
             }
@@ -154,6 +159,9 @@ impl HealthApp {
                             Connection::Online(_) => {
                                 ("Online", "The local Xanode Core is responding.")
                             }
+                            Connection::Incompatible(_) => {
+                                ("Incompatible", "Install matching client and Core versions.")
+                            }
                             Connection::Offline => (
                                 "Offline",
                                 "Start the local Core and refresh the connection.",
@@ -175,7 +183,9 @@ impl HealthApp {
                         ui.add(egui::Label::new(RichText::new(ENDPOINT).monospace()).wrap());
                         ui.label(RichText::new("Core version").color(self.theme.muted()));
                         ui.label(match &self.connection {
-                            Connection::Online(version) => version.as_str(),
+                            Connection::Online(version) | Connection::Incompatible(version) => {
+                                version.as_str()
+                            }
                             _ => "Unavailable",
                         });
                         ui.add_space(8.);

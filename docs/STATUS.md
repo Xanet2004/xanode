@@ -18,6 +18,8 @@ Last reviewed: 2026-12-23 · Phase v0.8.0 (voice), local development.
 
 ## Approved product planning and v0.8.0 (local development)
 
+F08-07 (release launcher correction): the previous portable launcher treated any listener on the default port as reusable, while clients accepted any valid semantic version. The lifecycle-aware launcher now checks package/build identity, refuses incompatible and unidentified listeners, requests credential-bound managed shutdown only when idle, and leaves legacy and remote-managed Cores for explicit operator shutdown. Version transitions create verified SQLite snapshots and reject a newer recorded storage version. A focused launcher smoke scenario and authenticated shutdown/revision tests are prepared; final candidate verification and publication remain pending.
+
 The owner approved ADR-030–032 and requirements F-35–41. The roadmap retains its version order, adds shared durable agent plans at F10-09, checkpointed execution at F11-07, proactive shared workflows at F12-07 and long-running acceptance at F14-08. Narrative, media, notifications and accessible UI extensions remain in their designated phases. The existing storage and Core authorization decisions remain binding. SillyTavern, Character Card V2 and RisuAI were reviewed as design/interoperability references without copying source or schemas.
 
 Created seven future milestones and 48 issues (#64–111) in GitHub, with no duplicates. No implementation past v0.8.0 is authorized. Current local voice tickets are [#64–69](https://github.com/Xanet2004/xanode/milestone/9). Existing v0.8.0 acceptance and physical limitations remain in the roadmap.
