@@ -51,7 +51,7 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
     await ready();
     await page.getByRole('button', { name: 'Refresh status' }).click();
     await expect(page.locator('.connection').getByRole('status')).toContainText('Online');
-    await expect(page.getByText(fixture.version, { exact: true })).toBeVisible();
+    await expect(page.getByText(fixture.version, { exact: true }).last()).toBeVisible();
     await page.getByRole('textbox', { name: 'Conversation title' }).fill('First synthetic conversation');
     await page.getByRole('button', { name: 'New conversation', exact: true }).click();
     const voicePanel=page.getByRole('region',{name:'Voice call'});

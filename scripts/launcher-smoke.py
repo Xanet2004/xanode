@@ -33,8 +33,13 @@ def main():
                    XANODE_DESKTOP_SERVER_FILE=str(selected))
 
         def launch(expected):
-            result = subprocess.run([str(desktop), "--check-core"], env=env, timeout=60, capture_output=True)
-            assert result.returncode == expected, result.stderr.decode(errors="replace")
+            # A detached Windows Core can inherit a pipe handle from its launcher.
+            # Use a fixture file so the parent's wait never depends on pipe EOF.
+            output = data / "launcher-output.log"
+            with output.open("ab") as log:
+                result = subprocess.run([str(desktop), "--check-core"], env=env, timeout=60,
+                                        stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            assert result.returncode == expected, output.read_text(errors="replace")
 
         def request(path, token=None):
             headers = {"Authorization": f"Bearer {token}"} if token else {}

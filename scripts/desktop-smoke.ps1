@@ -122,7 +122,9 @@ try {
     if (-not $ready) { throw 'Core did not start.' }
     Invoke-Button 'Refresh status'
     $null = Wait-Element 'Online'
-    $null = Wait-Element ((Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package.json') -Raw | ConvertFrom-Json).version)
+    $version = (Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package.json') -Raw | ConvertFrom-Json).version
+    $null = Wait-Element "Core $version"
+    $null = Wait-Element "Desktop $version"
     Set-Message 'Synthetic native conversation' 'Title'
     Invoke-Button 'New conversation'
     Invoke-Button 'Start call'
