@@ -148,7 +148,7 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 
 | Version | Milestone | Tickets |
 |---|---|---|
-| v0.8.0 | [9](https://github.com/Xanet2004/xanode/milestone/9) | F08-01–06 (#64–69) |
+| v0.8.0 | [9](https://github.com/Xanet2004/xanode/milestone/9) | F08-01–07 (#64–69, #112) |
 | v0.9.0 | [10](https://github.com/Xanet2004/xanode/milestone/10) | F09-01–05 (#70–74) |
 | v0.10.0 | [11](https://github.com/Xanet2004/xanode/milestone/11) | F10-01–09 (#75–83) |
 | v0.11.0 | [12](https://github.com/Xanet2004/xanode/milestone/12) | F11-01–07 (#84–90) |
@@ -168,6 +168,7 @@ Planning these issues does not authorize implementation or publication ahead of 
 - [F08-04] Barge-in: stop reproductor, cancelar upstream, drop old frames, reconciliar historial, eco. UI mute/hangup y estado listening/thinking/speaking.
 - [F08-05] Integrar scopes y persistencia de transcripción opt-config, ausencia de audio bruto por defecto; desconexión y cierre sesión liberan mic.
 - [F08-06] Benchmark caliente/frío en hardware (primer audio, turn end, p50/p95, CPU, RSS, interrupción), test 10+ turnos y pausas, registrar fallos y alternativas.
+- [F08-07] Version-aware portable launch: verify package, client and Core versions; reuse compatible Cores, safely stop only authenticated idle managed instances, refuse conflicts and downgrades, preserve data/configuration with verified SQLite backups and show actionable diagnostics. Hosted Windows/Linux launcher regression required.
 
 Voice profile IDs are reusable in future stories. Keep the existing local voice acceptance, privacy, optional transcript and explicit microphone gates.
 
