@@ -121,6 +121,112 @@ pub struct PlanEvent {
     pub plan: AgentPlan,
 }
 
+impl AgentPlan {
+    pub fn is_group(&self, id: &str) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step.spec.parent.as_deref() == Some(id))
+    }
+
+    pub fn ready_step(&self) -> Option<String> {
+        self.steps
+            .iter()
+            .find(|step| {
+                step.state == TaskState::Pending
+                    && !self.is_group(&step.spec.id)
+                    && step.attempts < self.limits.max_attempts
+                    && step.spec.dependencies.iter().all(|id| {
+                        self.steps.iter().any(|candidate| {
+                            candidate.spec.id == *id && candidate.state == TaskState::Completed
+                        })
+                    })
+            })
+            .map(|step| step.spec.id.clone())
+    }
+
+    pub fn refresh_groups(&mut self) {
+        // A bounded acyclic hierarchy converges after at most its number of nodes.
+        for _ in 0..self.steps.len() {
+            let mut changed = false;
+            for index in 0..self.steps.len() {
+                let id = &self.steps[index].spec.id;
+                let children: Vec<_> = self
+                    .steps
+                    .iter()
+                    .filter(|step| step.spec.parent.as_deref() == Some(id))
+                    .map(|step| step.state)
+                    .collect();
+                if children.is_empty() {
+                    continue;
+                }
+                let state = if children.iter().all(|state| *state == TaskState::Completed) {
+                    TaskState::Completed
+                } else if children.contains(&TaskState::Running) {
+                    TaskState::Running
+                } else if children.contains(&TaskState::Failed) {
+                    TaskState::Failed
+                } else if children.contains(&TaskState::Blocked) {
+                    TaskState::Blocked
+                } else if children.contains(&TaskState::Pending) {
+                    TaskState::Pending
+                } else {
+                    TaskState::Cancelled
+                };
+                changed |= self.steps[index].state != state;
+                self.steps[index].state = state;
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    pub fn finish_execution(&mut self, cancelled: bool, deadline: bool) {
+        let groups: HashSet<_> = self
+            .steps
+            .iter()
+            .filter_map(|step| step.spec.parent.clone())
+            .collect();
+        for step in &mut self.steps {
+            if !groups.contains(&step.spec.id) && step.state == TaskState::Pending {
+                step.state = if cancelled {
+                    TaskState::Cancelled
+                } else {
+                    TaskState::Blocked
+                };
+                step.error = Some(
+                    if cancelled {
+                        "cancelled"
+                    } else if deadline {
+                        "execution_deadline"
+                    } else {
+                        "dependency_not_completed"
+                    }
+                    .into(),
+                );
+            }
+        }
+        self.refresh_groups();
+        self.state = if self
+            .steps
+            .iter()
+            .all(|step| step.state == TaskState::Completed)
+        {
+            TaskState::Completed
+        } else if cancelled {
+            TaskState::Cancelled
+        } else if self
+            .steps
+            .iter()
+            .any(|step| step.state == TaskState::Failed)
+        {
+            TaskState::Failed
+        } else {
+            TaskState::Blocked
+        };
+    }
+}
+
 fn text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.contains('\0')
 }
@@ -251,6 +357,20 @@ fn save(
 }
 
 impl Store {
+    /// Only actual completed Core tool requests can satisfy a tool-backed step.
+    pub fn agent_tool_receipt(&self, turn: &str, name: &str) -> Result<Option<String>> {
+        let db = self.db()?;
+        let mut query = db.prepare("SELECT id,status FROM tool_requests WHERE workspace_id=?1 AND turn_id=?2 AND name=?3 ORDER BY rowid")?;
+        let requests = query
+            .query_map(params![self.workspace_id(), turn, name], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(match requests.as_slice() {
+            [(id, status)] if status == "completed" => Some(id.clone()),
+            _ => None,
+        })
+    }
     pub fn create_agent_plan(
         &self,
         draft: PlanDraft,

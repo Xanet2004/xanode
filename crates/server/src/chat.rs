@@ -34,6 +34,7 @@ pub struct Chat(Arc<Inner>, Store);
 struct Inner {
     providers: Providers,
     active: Mutex<HashMap<String, Active>>,
+    agent_runs: Mutex<HashMap<String, CancellationToken>>,
     shutdown: CancellationToken,
     workers: crate::worker::Workers,
     memory_config: MemoryConfig,
@@ -56,6 +57,37 @@ struct Inner {
 struct Active {
     updates: watch::Receiver<Turn>,
     cancel: CancellationToken,
+}
+
+enum TurnPurpose {
+    User,
+    Agent { required_tool: Option<String> },
+}
+impl TurnPurpose {
+    fn allows_tool(&self, name: &str) -> bool {
+        match self {
+            Self::User => true,
+            Self::Agent { required_tool } => {
+                required_tool.as_deref() == Some(name)
+                    || matches!(
+                        name,
+                        "memory_search"
+                            | "memory_get"
+                            | "memory_list"
+                            | "file_list"
+                            | "file_read"
+                            | "file_search"
+                            | "skill_read"
+                            | "project_status"
+                            | "project_tasks"
+                            | "project_tree"
+                            | "project_search"
+                            | "project_read"
+                            | "project_diff"
+                    )
+            }
+        }
+    }
 }
 
 impl Chat {
@@ -101,6 +133,7 @@ impl Chat {
             Arc::new(Inner {
                 providers: Providers::new()?,
                 active: Mutex::new(HashMap::new()),
+                agent_runs: Mutex::new(HashMap::new()),
                 shutdown: CancellationToken::new(),
                 workers: crate::worker::Workers::default(),
                 memory_config,
@@ -683,7 +716,9 @@ impl Chat {
     pub async fn shutdown(&self) {
         self.0.shutdown.cancel();
         if tokio::time::timeout(Duration::from_secs(5), async {
-            while !self.0.active.lock().await.is_empty() {
+            while !self.0.active.lock().await.is_empty()
+                || !self.0.agent_runs.lock().await.is_empty()
+            {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -695,6 +730,7 @@ impl Chat {
     }
     pub(crate) async fn lifecycle_busy(&self) -> bool {
         !self.0.active.lock().await.is_empty()
+            || !self.0.agent_runs.lock().await.is_empty()
             || self.0.voice_gate.available_permits() == 0
             || self.0.project_gate.try_lock().is_err()
     }
@@ -843,6 +879,44 @@ impl Chat {
         }
     }
     async fn start(&self, id: &str, input: NewTurn) -> Result<Turn, ApiError> {
+        self.start_with_purpose(id, input, TurnPurpose::User).await
+    }
+
+    pub(crate) async fn start_agent_turn(
+        &self,
+        id: &str,
+        input: NewTurn,
+        required_tool: Option<String>,
+    ) -> Result<Turn, ApiError> {
+        self.start_with_purpose(id, input, TurnPurpose::Agent { required_tool })
+            .await
+    }
+
+    pub(crate) fn agent_runs(&self) -> &Mutex<HashMap<String, CancellationToken>> {
+        &self.0.agent_runs
+    }
+
+    pub(crate) async fn agent_turn_updates(&self, id: &str) -> Option<watch::Receiver<Turn>> {
+        self.0
+            .active
+            .lock()
+            .await
+            .get(id)
+            .map(|active| active.updates.clone())
+    }
+
+    pub(crate) async fn cancel_agent_turn(&self, id: &str) {
+        if let Some(active) = self.0.active.lock().await.get(id) {
+            active.cancel.cancel();
+        }
+    }
+
+    async fn start_with_purpose(
+        &self,
+        id: &str,
+        input: NewTurn,
+        purpose: TurnPurpose,
+    ) -> Result<Turn, ApiError> {
         let profile = self.profile(&input.profile_id)?;
         let mut active = self.0.active.lock().await;
         if self.0.shutdown.is_cancelled() {
@@ -867,7 +941,7 @@ impl Chat {
                 let chat = self.clone();
                 let initial = turn.clone();
                 tokio::spawn(async move {
-                    chat.run(initial, profile, sender, cancel).await;
+                    chat.run(initial, profile, sender, cancel, purpose).await;
                 });
                 Ok(turn)
             }
@@ -879,8 +953,10 @@ impl Chat {
         mut profile: Profile,
         sender: watch::Sender<Turn>,
         cancel: CancellationToken,
+        purpose: TurnPurpose,
     ) {
         let mut explicit_write = false;
+        let mut task_action_requested = false;
         let mut failed_mutations = std::collections::BTreeMap::<String, String>::new();
         let mut verified_mutations = Vec::new();
         let result=async {
@@ -924,6 +1000,8 @@ impl Chat {
                 if self.1.require_project().is_ok(){definitions.extend(xanode_core::project::workflow_definitions(&self.project_commands()));}
                 if self.0.terminal.get().is_some()&&let Some(servers)=self.0.mcp_containers.get(){let scoped=servers.iter().filter(|s|s.workspace_id==self.1.workspace_id()).map(|s|s.id.as_str()).collect::<Vec<_>>();if !scoped.is_empty(){definitions.extend([json!({"type":"function","function":{"name":"mcp_list","description":"List allowed tools on an isolated MCP server after owner approval","parameters":{"type":"object","properties":{"server":{"type":"string","enum":scoped}},"required":["server"],"additionalProperties":false}}}),json!({"type":"function","function":{"name":"mcp_call","description":"Call an allowed isolated MCP tool with its exact documented arguments after owner approval","parameters":{"type":"object","properties":{"server":{"type":"string","enum":scoped},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool","arguments"],"additionalProperties":false}}})]);}}
             }
+            definitions.retain(|definition|definition["function"]["name"].as_str().is_some_and(|name|purpose.allows_tool(name)));
+            if let TurnPurpose::Agent{required_tool:Some(name)}=&purpose && !definitions.iter().any(|definition|definition["function"]["name"]==name.as_str()){return Err("task_tool_unavailable");}
             let schema_budget=if definitions.is_empty(){0}else{json!(definitions).to_string().len()+128};
             let mut system=self.system_message(&profile);
             if !definitions.is_empty(){
@@ -953,7 +1031,7 @@ impl Chat {
             let (mut context,direct_answer)=self.context(&turn,budget.checked_sub(reserved+file_context.len()).ok_or("context_limit")?,&cancel).await?;
             let diagnostic=self.memory().diagnostic(&turn.id).map_err(|_|"storage_error")?;
             self.activity(&mut turn,&sender,"memory",&diagnostic.decision,None)?;
-            if attachments.is_empty() && let Some(answer)=direct_answer{
+            if attachments.is_empty() && !matches!(&purpose,TurnPurpose::Agent{required_tool:Some(_)}) && let Some(answer)=direct_answer{
                 turn.text=answer;
                 self.activity(&mut turn,&sender,"memory","verified_fact",None)?;
                 return Ok(());
@@ -1034,6 +1112,11 @@ impl Chat {
             if result_budget<256{return Err("context_limit");}
             let mut results=Vec::new();
             for call in &calls {
+                if !definitions.iter().any(|definition|definition["function"]["name"]==call.name.as_str()) {results.push(json!({"error":"tool_not_available"}));continue;}
+                if matches!(&purpose,TurnPurpose::Agent{required_tool:Some(name)} if name==&call.name) {
+                    if task_action_requested { results.push(json!({"error":"task_action_already_requested"}));continue; }
+                    task_action_requested=true;
+                }
                 let target=call.arguments["id"].as_str().map(str::to_owned).unwrap_or_else(||xanode_core::archive::checksum(&call.arguments.to_string()));
                 let key=format!("{}:{target}",call.name);
                 if denied_mutations.contains(&key){return Err("permission_denied_or_expired");}
@@ -2007,6 +2090,7 @@ pub fn routes(chat: Chat) -> Router {
         )
         .merge(crate::workspace_api::routes(chat.clone()))
         .merge(crate::project_api::routes(chat.clone()))
+        .merge(crate::agent_api::routes(chat.clone()))
         .merge(crate::voice_api::routes(chat.clone()))
         .merge(crate::settings_api::routes(chat))
         .layer(middleware::from_fn(local_only))

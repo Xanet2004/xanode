@@ -3,6 +3,7 @@ use serde::Serialize;
 use std::{future::Future, io};
 use tokio::net::TcpListener;
 use uuid::Uuid;
+mod agent_api;
 mod attachment_api;
 pub mod auth;
 pub mod chat;

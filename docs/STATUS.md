@@ -25,7 +25,7 @@ Reviewed pinned Hermes `364f6582025d4c9c85690e1030924699f175b02d` (`tools/todo_t
 | Ticket | Issue | Status |
 |---|---|---|
 | F081-01 | [#83](https://github.com/Xanet2004/xanode/issues/83) | Migration 016 extends existing project task rows with scoped orchestration and immutable revision snapshots; validated hierarchy/dependencies, old task adoption, optimistic revisions and interrupted status. Three focused release tests passed (cycles/scope/restart and migration/adoption) and strict Core Clippy passed. |
-| F081-02 | [#113](https://github.com/Xanet2004/xanode/issues/113) | Planned: bounded execution, evidence, cancel and retry gates |
+| F081-02 | [#113](https://github.com/Xanet2004/xanode/issues/113) | Core executes eligible leaves through existing scoped chat/provider and approval infrastructure; records actual turn and completed tool request IDs, dependency failure, cancellation and deadline, read-only transient retries only, no automatic retry of required operations. Four release integration tests and strict server Clippy passed (actual mock turns, scope, missing tool/cancel, HTTP Ollama fixture with approved/denied memory receipt, bounded offline retries). Targeted cancellation regression passed again after pre-start cancellation check. |
 | F081-03 | [#115](https://github.com/Xanet2004/xanode/issues/115) | Planned: conditional planning, revision-safe replanning and loop guards |
 | F081-04 | [#114](https://github.com/Xanet2004/xanode/issues/114) | Planned: scoped event API and minimal egui/React task tree |
 | F081-05 | [#120](https://github.com/Xanet2004/xanode/issues/120) | Planned: acceptance, quality and local portable build |
