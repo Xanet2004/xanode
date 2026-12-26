@@ -122,6 +122,51 @@ async fn actual_task_turns_dependencies_receipts_and_scope() {
         assert!(turn.text.contains("deterministic local mock response"));
     }
     let events = store.agent_events(id, 0).unwrap();
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("{path}/stream?after=1"))
+                .header("x-xanode-workspace", "personal")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let stream = String::from_utf8(
+        to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(
+        stream.matches("event: plan.revision").count(),
+        events.len() - 1
+    );
+    assert!(stream.contains("turn_attached") && stream.contains("event: plan.idle"));
+    assert_eq!(
+        request(
+            &router,
+            "GET",
+            &format!("{path}/stream?after=1"),
+            &other.id,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, filtered) = request(
+        &router,
+        "GET",
+        &format!("/v1/agent/plans?conversation={}", conversation.id),
+        "personal",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(filtered[0]["revision"], finished.revision);
     let first_done = events
         .iter()
         .position(|event| {

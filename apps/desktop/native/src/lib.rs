@@ -1,3 +1,4 @@
+mod agent_panel;
 mod chat;
 mod health;
 mod voice;

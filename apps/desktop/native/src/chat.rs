@@ -487,6 +487,7 @@ enum Update {
     Proposal(Value),
     Workspaces(Vec<Workspace>, Vec<String>, Value),
     Project(Value),
+    AgentPlans(String, Result<Vec<crate::agent_panel::Plan>>, bool),
     ProjectDiff(Value),
     ProjectTestPreview(Value),
     VoiceCatalog(crate::voice::VoiceCatalog),
@@ -635,6 +636,7 @@ pub struct ChatApp {
     workspace_kind: String,
     storage_status: Value,
     project_status: Value,
+    agent: crate::agent_panel::Panel,
     project_draft: ProjectDraft,
 }
 
@@ -669,6 +671,7 @@ impl ChatApp {
         self.workspace_title.clear();
         self.storage_status = Value::Null;
         self.project_status = Value::Null;
+        self.agent = Default::default();
         self.project_draft = ProjectDraft::default();
         self.online = false;
         self.conversations.clear();
@@ -771,6 +774,7 @@ impl ChatApp {
             workspace_kind: "project".into(),
             storage_status: Value::Null,
             project_status: Value::Null,
+            agent: Default::default(),
             project_draft: ProjectDraft::default(),
         }
     }
@@ -839,6 +843,7 @@ impl ChatApp {
         self.sender = sender;
         self.receiver = receiver;
         self.client.workspace = id;
+        self.agent = Default::default();
         self.conversations.clear();
         self.selected.clear();
         self.messages.clear();
@@ -1289,6 +1294,7 @@ impl ChatApp {
         });
     }
     fn select(&mut self, ctx: &egui::Context, id: String) {
+        self.agent = Default::default();
         self.voice_call = None;
         self.voice_preview = None;
         self.stop_stream();
@@ -1444,6 +1450,7 @@ impl ChatApp {
     }
     fn send(&mut self, ctx: &egui::Context, retry: Option<String>) {
         if self.busy
+            || self.agent.running()
             || self.voice_call.as_ref().is_some_and(|call| !call.finished)
             || self.selected.is_empty()
             || self.profile.is_empty()
@@ -1571,6 +1578,13 @@ impl ChatApp {
                     }
                 }
                 Update::VoicePreview(_, _) => {}
+                Update::AgentPlans(conversation, result, created)
+                    if self.selected == conversation =>
+                {
+                    if self.agent.received(result, created) {
+                        self.history(ctx, conversation, None);
+                    }
+                }
                 Update::Project(status) => {
                     self.project_draft.icon = status["preferences"]["icon"]
                         .as_str()
@@ -2222,6 +2236,7 @@ impl eframe::App for ChatApp {
                                     }
                                     let enabled = self.online
                                         && !self.busy
+                                        && !self.agent.running()
                                         && self
                                             .voice_call
                                             .as_ref()
@@ -2577,7 +2592,23 @@ impl eframe::App for ChatApp {
                 ));
             }
             if self.client.token.is_empty() && (self.client.origin.starts_with("http://127.0.0.1:") || self.client.origin.starts_with("http://localhost:")) {
-                self.render_voice(ui,&ctx,self.online && !self.busy && partial.is_none());
+                self.render_voice(ui,&ctx,self.online && !self.busy && partial.is_none()&&!self.agent.running());
+                if self.online {
+                    let enabled=!self.busy&&partial.is_none()&&self.voice_call.as_ref().is_none_or(|call|call.finished);
+                    let action=self.agent.render(ui,enabled,&self.selected,&self.profile);
+                    if action.is_some() || self.agent.due() {
+                        self.agent.requesting();
+                        let conversation=self.selected.clone();
+                        self.spawn(&ctx,move|client|{
+                            let created=action.as_ref().is_some_and(|(path,_)|path=="/agent/plans");
+                            let result=(|| {
+                                if let Some((path,body))=action {client.api::<Value>("POST",&path,Some(body))?;}
+                                client.api("GET",&format!("/agent/plans?conversation={conversation}"),None)
+                            })();
+                            Ok(Update::AgentPlans(conversation,result,created))
+                        });
+                    }
+                }
             }
             ui.horizontal(|ui| {
                 if self.before.is_some() && ui.button("Load older").clicked() {

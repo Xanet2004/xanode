@@ -4,6 +4,10 @@ use axum::{
     Json, Router,
     extract::{Path, Query},
     http::StatusCode,
+    response::{
+        IntoResponse, Sse,
+        sse::{Event, KeepAlive},
+    },
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -33,8 +37,19 @@ struct Cursor {
     after: i64,
 }
 
-async fn list(ScopedChat(chat): ScopedChat) -> Result<Json<Vec<AgentPlan>>, ApiError> {
-    Ok(Json(chat.store().agent_plans()?))
+#[derive(Deserialize)]
+struct Filter {
+    conversation: Option<String>,
+}
+
+async fn list(
+    ScopedChat(chat): ScopedChat,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Vec<AgentPlan>>, ApiError> {
+    Ok(Json(match filter.conversation {
+        Some(id) => chat.store().agent_plans_for_conversation(&id)?,
+        None => chat.store().agent_plans()?,
+    }))
 }
 async fn create(
     ScopedChat(chat): ScopedChat,
@@ -69,6 +84,37 @@ async fn events(
     Query(cursor): Query<Cursor>,
 ) -> Result<Json<Vec<xanode_core::agent::PlanEvent>>, ApiError> {
     Ok(Json(chat.store().agent_events(&id, cursor.after)?))
+}
+
+async fn stream(
+    ScopedChat(chat): ScopedChat,
+    Path(id): Path<String>,
+    Query(cursor): Query<Cursor>,
+) -> Result<impl IntoResponse, ApiError> {
+    let initial = chat.store().agent_plan(&id)?;
+    if cursor.after < 0 || cursor.after > initial.revision {
+        return Err(StoreError::Invalid.into());
+    }
+    let shutdown = chat.voice_shutdown();
+    let events = async_stream::stream! {
+        let mut after=cursor.after;
+        loop {
+            let Ok(page)=chat.store().agent_events(&id,after) else {return;};
+            for record in page {
+                after=record.revision;
+                let Ok(event)=Event::default().event("plan.revision").id(after.to_string()).json_data(&record) else{return;};
+                yield Ok::<_,std::convert::Infallible>(event);
+            }
+            let Ok(current)=chat.store().agent_plan(&id) else{return;};
+            if after<current.revision {continue;}
+            if current.state!=TaskState::Running {
+                yield Ok(Event::default().event("plan.idle").data(after.to_string()));
+                break;
+            }
+            tokio::select!{_=shutdown.cancelled()=>return,_=tokio::time::sleep(Duration::from_millis(250))=>{}}
+        }
+    };
+    Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(10))))
 }
 
 async fn run(
@@ -295,6 +341,14 @@ async fn execute(
             .await;
         let (state, error, receipt, retry, has_turn) = match result {
             Ok(turn) => {
+                // Clients can now attach the ordinary turn stream, including owner approvals.
+                plan = chat.store().change_agent_plan(
+                    &plan.id,
+                    plan.revision,
+                    "turn_attached",
+                    Some(&id),
+                    |_| Ok(()),
+                )?;
                 let turn = wait_turn(chat, turn, cancel, deadline).await?;
                 let receipt = match &step.spec.required_tool {
                     Some(name) => chat.store().agent_tool_receipt(&turn.id, name)?,
@@ -437,5 +491,6 @@ pub fn routes(chat: Chat) -> Router {
         .route("/v1/agent/plans/{id}/run", post(run))
         .route("/v1/agent/plans/{id}/cancel", post(cancel))
         .route("/v1/agent/plans/{id}/events", get(events))
+        .route("/v1/agent/plans/{id}/stream", get(stream))
         .with_state(chat)
 }

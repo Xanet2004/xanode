@@ -199,6 +199,21 @@ test('real Core lifecycle and persistent mock chat are reflected by the browser'
       await expect(page.getByRole('button',{name:'Stop',exact:true})).toHaveCount(0,{timeout:10000});
       await expect(composer).toHaveValue('');
     }
+    const tasks=page.locator('.agent-plans');
+    await tasks.locator('summary').first().click();
+    await tasks.getByText('New plan',{exact:true}).click();
+    await tasks.getByLabel('Plan title').fill('Synthetic web plan');
+    await tasks.getByLabel('Text tasks, one per line').fill('Draft synthetic text\nCheck the synthetic draft');
+    await tasks.getByRole('button',{name:'Save plan'}).click();
+    await tasks.getByText(/Synthetic web plan · pending/).click();
+    await tasks.getByRole('button',{name:'Run plan'}).click();
+    await expect(tasks.getByText(/Synthetic web plan · completed/)).toBeVisible({timeout:15000});
+    await tasks.getByText(/Synthetic web plan · completed/).click();
+    await expect(tasks.getByText('Check the synthetic draft · completed')).toBeVisible();
+    await page.reload();
+    await page.getByRole('button',{name:'First synthetic conversation',exact:true}).click();
+    await tasks.locator('summary').first().click();
+    await expect(tasks.getByText(/Synthetic web plan · completed/)).toBeVisible();
   } finally {
     await stopServer(server);
     await rm(data, { recursive: true, force: true });

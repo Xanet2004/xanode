@@ -193,6 +193,30 @@ try {
         $imageData = [Convert]::ToBase64String($buffer.ToArray())
     } finally { $graphics.Dispose(); $bitmap.Dispose(); $buffer.Dispose() }
     $conversation = @(Invoke-RestMethod "$origin/v1/conversations")[0].id
+    $draftPlan = @{title='Native fixture plan';objective='Prepare synthetic output';conversation_id=$conversation;profile_id='mock';steps=@(
+        @{id='group';title='Native group';instruction='Group output'},
+        @{id='draft';title='Native draft';instruction='Return a synthetic draft';parent='group'}
+    )} | ConvertTo-Json -Depth 6
+    $plan = Invoke-RestMethod "$origin/v1/agent/plans" -Method Post -ContentType 'application/json' -Body $draftPlan
+    $snapshot = @(Invoke-RestMethod "$origin/v1/agent/plans?conversation=$conversation")
+    if ($snapshot[0].id -ne $plan.id) { throw 'Scoped native plan fixture is unavailable.' }
+    Invoke-Button 'Agent tasks'
+    Invoke-Button 'Refresh plans'
+    $null = Wait-Element 'Native fixture plan · pending · r1'
+    Invoke-Button 'Native fixture plan · pending · r1'
+    Invoke-Button 'Run plan'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $actual = Invoke-RestMethod "$origin/v1/agent/plans/$($plan.id)"
+        if ($actual.state -eq 'completed') { break }
+        Start-Sleep -Milliseconds 100
+    } while ($clock.Elapsed.TotalSeconds -lt 12)
+    if ($actual.state -ne 'completed' -or !$actual.steps[1].turn_id) { throw 'Native plan execution did not produce evidence.' }
+    $null = Wait-Element "Native fixture plan · completed · r$($actual.revision)"
+    if ($null -eq (Find-Element 'Native group · completed')) { Invoke-Button "Native fixture plan · completed · r$($actual.revision)" }
+    if ($null -eq (Find-Element 'Native draft · completed')) { Invoke-Button 'Native group · completed' }
+    $null = Wait-Element 'Native draft · completed'
+    Invoke-Button 'Agent tasks'
     $attachmentPath = "$origin/v1/conversations/$conversation/attachments"
     $imageBody = @{mime='image/png';data=$imageData} | ConvertTo-Json -Compress
     $null = Wait-Element '+'
@@ -227,7 +251,7 @@ try {
     $history = Invoke-RestMethod "$origin/v1/conversations"
     if ($history.Count -ne 1) { throw 'Saved native conversation was not restored.' }
     $messages = Invoke-RestMethod "$origin/v1/conversations/$($history[0].id)/messages"
-    if ($messages.messages.Count -ne 4 -or $messages.messages[1].status -ne 'committed' -or $messages.messages[2].attachments.Count -ne 1 -or $messages.messages[3].error -ne 'vision_unavailable') { throw 'Native chat and image history were not restored.' }
+    if ($messages.messages.Count -ne 6 -or $messages.messages[1].status -ne 'committed' -or $messages.messages[3].status -ne 'committed' -or $messages.messages[4].attachments.Count -ne 1 -or $messages.messages[5].error -ne 'vision_unavailable') { throw 'Native chat, plan and image history were not restored.' }
     $memory = Invoke-RestMethod "$origin/v1/memory"
     if ($memory.items.Count -ne 1 -or $memory.items[0].text -ne 'Synthetic native memory') { throw 'Native memory was not restored.' }
     Write-Output 'Native UI smoke passed: labels, themes, resize, refresh, chat, disabled voice fallback, project navigation, memory, image preview/removal and unsupported model error, restart persistence, offline/reconnect, Core independence.'

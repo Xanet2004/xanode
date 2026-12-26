@@ -256,3 +256,20 @@ Conversation attachment uploads accept an optional safe base `filename` for supp
 `GET /v1/voice` exposes optional speech/TTS configuration and stable voice profiles. `POST /v1/voice/preview` takes a configured voice ID and speed percentage (50–200), returns actual base64 mono signed PCM at 24 kHz, and never opens a microphone. `GET /v1/voice/call` upgrades a loopback-owner WebSocket. The first JSON message is `start` with workspace, conversation, model profile, explicit microphone permission, opt-in transcript retention, voice profile, speed, optional language and automatic-turn flag. Binary input is at most 6,400 bytes per 16 kHz mono signed PCM frame; malformed, excessive or out-of-scope requests fail closed.
 
 Core events include `ready`, `status`, partial/final `transcript`, sequenced `audio` (turn ID, sequence, text, base64 PCM and sample rate), `completed`, `interrupted`, `turn_error` and `error`. Client controls are `end_turn`, `interrupt`, `played` (exact turn and sequence) and `hangup`. The Core validates playback acknowledgement order, retains acknowledged text only if consent was selected, cancels and drops stale audio on interruption, and releases the call on disconnect or shutdown. Remote device tokens and the TLS listener cannot invoke these routes. The WebSocket transport is the bounded local fallback; WebRTC/Opus and physical-device acceptance remain pending.
+
+## Local owner task graph (v0.8.1)
+
+All routes below require the local owner and honor `X-Xanode-Workspace`. They are absent from the remote router. The Core validates graphs, revisions and execution limits. A proposal grants no permission to run it. A model can propose a plan for substantive requests when its provider supports tools; ordinary questions bypass this step. Manual graphs use the same schema.
+
+| Route | Request and result |
+|---|---|
+| GET /v1/agent/plans | Latest scoped snapshots, optionally filtered by `?conversation=<id>` |
+| POST /v1/agent/plans | `{title,objective,conversation_id,profile_id,steps,limits?,existing_task?}` creates a pending plan or adopts an exact prior project-task ID/revision |
+| GET /v1/agent/plans/{id} | Current graph, evidence references, actual statuses and revision |
+| POST /v1/agent/plans/{id}/replan | `{revision,draft}`; stale/running/no-op proposals and loss of completed or uncertain operation evidence are rejected |
+| POST /v1/agent/plans/{id}/run | `{revision}`; explicit owner action starts bounded execution and returns 202. Existing one-use approvals remain mandatory. |
+| POST /v1/agent/plans/{id}/cancel | `{revision}`; a live call signals cancellation. Observe the actual resulting state before reporting it. |
+| GET /v1/agent/plans/{id}/events?after=0 | Ordered revision snapshots after the specified cursor, up to 100 per page |
+| GET /v1/agent/plans/{id}/stream?after=0 | SSE replay/live `plan.revision` with revision ID and durable snapshot, then `plan.idle` when caught up and inactive. Reconnect after the last applied revision; ignore duplicates. |
+
+Each step supplies a stable `id`, `title`, `instruction`, optional `parent`, leaf `dependencies` and optional `required_tool`. Groups aggregate their children. Limits are 1–32 graph nodes, 1–3 attempts and 10–1,800 seconds per run. Draft completion means a committed nonempty text turn; external action completion additionally requires exactly one completed Core request for the named tool. Turn and tool IDs refer to the normal conversation and approval history. Denial, ambiguous results and interruptions are never evidence of success. Revisions preserve earlier errors and receipts. On restart interrupted work becomes blocked; no automatic replay or context checkpoint is implemented. Both UIs reload conversation-scoped snapshots and use the existing chat stream for approvals and results. React follows running SSE revisions and the native client polls actual snapshots while active.

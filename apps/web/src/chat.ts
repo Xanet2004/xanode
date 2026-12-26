@@ -43,6 +43,10 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
 }
 
 export function turnStream(id: string, connection = local) {
+  return scopedStream(`/turns/${encodeURIComponent(id)}/stream`, connection);
+}
+
+export function scopedStream(path: string, connection: ServerConnection) {
   const controller = new AbortController();
   const listeners = new Map<string, (event: MessageEvent<string>) => void>();
   const stream = {
@@ -56,7 +60,7 @@ export function turnStream(id: string, connection = local) {
         const headers = new Headers({ Accept: 'text/event-stream' });
         if (connection.token) headers.set('Authorization', `Bearer ${connection.token}`);
         if (connection.workspace) headers.set('X-Xanode-Workspace', connection.workspace);
-        const response = await fetch(`${connection.origin}/v1/turns/${encodeURIComponent(id)}/stream`, { headers, signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' });
+        const response = await fetch(`${connection.origin}/v1${path}`, { headers, signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' });
         if (response.status === 401 || response.status === 403 || response.status === 404) { stream.onerror(); return; }
         if (!response.ok || !response.body) throw new Error('Stream unavailable');
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
