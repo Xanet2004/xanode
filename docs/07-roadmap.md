@@ -20,7 +20,7 @@ Estado inicial: **ninguna fase implementada**. Las versiones son hitos previstos
 - [F00-07] Reassess architecture and Hermes Agent reuse: audit a pinned stable upstream release, map all requirements, evaluate backend and UI alternatives, run isolated mock/resource tests, review security and licensing gates, and present a proposed ADR and revised roadmap for owner approval. Preserve production and defer migration and the next milestone.
 - [F00-08] Adopt owner-approved ADR-023 and conditionally accepted ADR-024; implement native egui health client, preserve browser and Tauri fallback, verify visuals, interaction, resources and full foundation suite, then obtain publication approval and hosted Windows/Linux CI before milestone closure.
 
-Approved reuse sequence (ADR-023): review Hermes source before each relevant ticket. Start with provider/profile and skill metadata in 0.1, without executing tools. In 0.2 define and verify worker isolation, protocol and fail-closed broker with mocks. In 0.3 evaluate selective retrieval/context adapters. In 0.6 require adversarial isolation, authorization, dependency licensing and actual resource tests before executable agent, skill, MCP or computer tools. Progressively evaluate coding/delegation (0.7), voice (0.8), ComfyUI (0.10), Google/scheduling (0.12) and plugins in their original milestones. Core retains all writes, credentials, memory, permissions and workspace isolation. Hermes installation is optional. Preserve every requirement and existing ticket acceptance criterion.
+Approved reuse sequence (ADR-023): review Hermes source before each relevant ticket. Start with provider/profile and skill metadata in 0.1, without executing tools. In 0.2 define and verify worker isolation, protocol and fail-closed broker with mocks. In 0.3 evaluate selective retrieval/context adapters. In 0.6 require adversarial isolation, authorization, dependency licensing and actual resource tests before executable agent, skill, MCP or computer tools. Progressively evaluate coding/delegation (0.7), voice (0.8), ComfyUI (0.12), Google/scheduling (0.10) and plugins in their original milestones. Core retains all writes, credentials, memory, permissions and workspace isolation. Hermes installation is optional. Preserve every requirement and existing ticket acceptance criterion.
 
 **Exit:** a clean checkout builds in hosted Windows and Linux CI; /health responds and native desktop/browser show online/offline states; no tracked secrets or generated artifacts. Local smoke, resource and platform results are documented. Retain the Tauri and browser fallback if native desktop acceptance fails on a platform and record the blocker before packaging. The owner must approve visuals and publication. Chat remains in v0.1.0.
 
@@ -152,11 +152,12 @@ Implementation decision ADR-026: the optional pinned sqlite-vec partition probe 
 | v0.8.1 | [16](https://github.com/Xanet2004/xanode/milestone/16) | F081-01–05 (#83, #113, #115, #114, #120) |
 | v0.8.2 | [17](https://github.com/Xanet2004/xanode/milestone/17) | F082-01–04 (#90, #118, #116, #117) |
 | v0.8.3 | [18](https://github.com/Xanet2004/xanode/milestone/18) | F083-01–04 (#119, #121, #123, #122) |
-| v0.9.0 | [10](https://github.com/Xanet2004/xanode/milestone/10) | F09-01–05 (#70–74) |
-| v0.10.0 | [11](https://github.com/Xanet2004/xanode/milestone/11) | F10-01–08 (#75–82) |
-| v0.11.0 | [12](https://github.com/Xanet2004/xanode/milestone/12) | F11-01–06 (#84–89) |
-| v0.12.0 | [13](https://github.com/Xanet2004/xanode/milestone/13) | F12-01–07 (#91–97) |
-| v0.13.0 | [14](https://github.com/Xanet2004/xanode/milestone/14) | F13-01–06 (#98–103) |
+| v0.9.0 | [12](https://github.com/Xanet2004/xanode/milestone/12) | F09-01–03, 05–06 (#84–86, #88–89) |
+| v0.9.1 | [19](https://github.com/Xanet2004/xanode/milestone/19) | F091-01–04 (#124–126, #87) |
+| v0.10.0 | [13](https://github.com/Xanet2004/xanode/milestone/13) | F10-01–07 (#91–97) |
+| v0.11.0 | [14](https://github.com/Xanet2004/xanode/milestone/14) | F11-01–06 (#98–103) |
+| v0.12.0 | [11](https://github.com/Xanet2004/xanode/milestone/11) | F12-01–08 (#75–82) |
+| v0.13.0 | [10](https://github.com/Xanet2004/xanode/milestone/10) | F13-01–06 (#70–74, #127) |
 | v1.0.0 | [15](https://github.com/Xanet2004/xanode/milestone/15) | F14-01–08 (#104–111) |
 
 Planning these issues does not authorize implementation or publication ahead of their existing phase gates.
@@ -207,87 +208,109 @@ Voice profile IDs are reusable in future stories. Keep the existing local voice 
 - [F083-03] Open changed files, review granular differences, safely accept/reject or revert agent-owned changes and commit only with explicit authorization. Preserve unrelated edits and exact before images.
 - [F083-04] Verify realistic isolated multi-step coding with a dirty fixture, reviewed changes, test/fix cycle, task/checkpoint recovery and authorized Git. Keep functional lightweight UI; editor polish belongs to v1.0.
 
-## v0.9.0 · Audio contextual e iniciativa
+Verify an isolated React, Spring Boot and PostgreSQL application with existing uncommitted changes. Require planning, implementation, authorized build/test, diagnosis, correction and safe rollback with limited context and minimal intervention. Report observed operations only.
+
+## v0.9.0 · Modo privado de ficción
+
+**Resultado:** simulador de historias persistente, independent of rendering or character speech; vault aislado.
+**Depends on:** 0.4/0.8/0.8.1/0.8.2/0.8.3. F-21/22/33/34.
+
+- [F09-01] Completar DB/índice/assets privados cifrados con gestión clave, PIN/lock/auto-lock, restore vault, caché/log/notif separados; threat model y test acceso fuera.
+- [F09-02] Character sheet, world/event/state, relaciones/ropa/ubicación ficticia, conocimientos por actor, canon vs rumor y edición/retcon. Fixtures de dos personajes.
+- [F09-03] Orquestador escena (narrador opcional, turnos individuales/grupo, iniciativa limitada), contexto filtrado por personaje; memoria episódica y structured state. Estilo y límites configurables.
+- [F09-05] UI acceso discreto/PIN, no modo en historial general, desactivar voz/ambient/iniciativa/media, salida rápida a pantalla normal sin prometer ocultación perfecta.
+- [F09-06] Test historia continúa tras restart y retcon, personaje B desconoce secreto A, ningún índice/push/búsqueda fuera filtra actividad, prohibición conectores externos por default.
+F11-07 moved to F082-01. Integrate the shared checkpoint/plan API into F09-03/F09-06 without separate narrative runtimes. Allow explicit shared world/character libraries, guided profile questionnaires, flexible lists, reusable voice/expression references, manual/automatic/mixed fictional time, source-linked reversible state changes with optional activity indicators, director intensity/frequency and view filters. Preserve protagonist agency, actor-specific secrets, inactive character state, private lock/quiet surfaces, original history and logical scope isolation. Future dedicated character/narrator/state models use the same authoritative story state.
+
+ADR-025 and ADR-031 acceptance for F09-02/03/06 additionally covers multiple conversations per story/universe, story and conversation-specific memory, original history, lorebooks/pinned memories, context budget visibility, editable structured profile fields and templates, per-character knowledge/beliefs/rumors/secrets, player/protagonist separation, disclosure modes, active-character retrieval, scene/location cards, in-world clock/date and elapsed time, routines/consequences, reversible source-linked events and temporary state, an interactive labeled directional relationship graph, optional narrative director, branching/save points/retcons and model switching with immutable lineage. Optional export, diaries, illustrations, backgrounds, albums and suggested replies reuse existing scoped storage and media; distributed multi-model orchestration is a later extension. No cross-scope roleplay access is enabled by default.
+
+**Salida:** historia persistente coherente, prueba aislamiento/lock/backup, toggles, no media dependency. Si vault no supera seguridad, la fase no se publica.
+
+Store fictional date, elapsed time, transient emotions and physical state alongside permanent traits. Link chapter, scene, location, participants and ordered events to messages and reversible revisions. Reconstruct selectively across model switches from canonical records and actor-visible evidence. Test private access, restart and retcons with rendering disabled. Advanced dynamics below consume this state.
+
+## v0.9.1 — Advanced narrative dynamics and immersion
+
+**Depends on:** v0.9.0. F-21/22/38/39. Media adapters are optional.
+
+- [F091-01] Guided creation, progressive disclosure, viewpoint and omniscience controls. Test secrets in first-person and narrator views.
+- [F091-02] Directional relationship graphs with evidence-linked histories, routines, commitments, consequences and a configurable narrative director. Verify plausible unexpected events respect chronology, frequency and player agency.
+- [F091-03] Reusable worlds and lorebooks, optional replies and saved alternate timelines with immutable lineage. Verify selective activation and branch isolation.
+- [F091-04] Voz por personaje/perfil, adjuntar imagen, render escena opcional (programación y presupuesto), archivo privado y prioridad de llamada.
+
+Use existing consented voices. Defer actual image generation to F12 and distributed actors, narrators and directors to v1.x. Verify continuity with all optional workers disabled.
+
+## v0.10.0 · Asistente, integraciones y automatizaciones
+
+**Resultado:** asistente proactivo con tareas, agenda, consultas autorizadas, avisos útiles y fuentes.
+**Depends on:** 0.4/0.6/0.7/0.8.2/0.9.1. F-23/24/25 parcial/33.
+
+- [F10-01] Scheduler durable + outbox, one-shot/recurrent, TZ, next_run, dedupe/idempotencia, retries, quiet hours, snooze, catch-up sin inundar; no LLM idle.
+- [F10-02] UI bandeja, tareas, prioridad, intereses, horarios y “motivo”; aviso in-app, offline explicito.
+- [F10-03] OAuth Google: scopes mínimos, secure store, revocación; mocks, Gmail read-only search/incremental, Calendar list, Drive opt-in. Confirmación precisa para enviar/modificar. Probar con cuenta de prueba consentida, nunca cuenta real en CI.
+- [F10-04] Fuente web/RSS/API permitida con fecha/URL, cuotas, intervalos y dedupe; summarization solo ante novedad/perfil; no almacenar todo Internet. Permitir consulta manual.
+- [F10-05] Automatizaciones de ejemplo (evento próximo, email importante, tarea de interés, resumen diario); no acciones externas sin aprobación. Test horario/Doze futuro, cambios de hora y apagado/reinicio.
+- [F10-06] Diseño/piloto de importación Timeline si datos exportables disponibles; de no serlo, registrar limitación; sin seguimiento de ubicación sin opt-in. No depender de WhatsApp/Telegram.
+- [F10-07] Reuse the shared task/event contract for confirmed obligations, optional follow-ups and daily agenda preparation, verified travel estimates, actionable reminders and offline synchronization; preserve source provenance and read-only connector defaults.
+
+F10-01/02/05 also cover one-time and recurring agent jobs, appointment conflict/deadline extraction, birthday and optional gift reminders, reschedule/done/snooze/dismiss/decline, optional escalation as deadlines approach, preparation/departure margins and the last useful reminder. Respect configured cadence, quiet hours, deduplication and evidence-backed obligations; Android offline reminder behavior remains F11-04/05.
+
+**Salida:** recordatorio sobrevive restart y no se duplica, evento próximo visible, conector read-only autorizado y revocable demostrado (mocks siempre, prueba real solo autorizada), sin alertas privadas ni correo enviado sin permiso. Apagado Core explícitamente limita novedades.
+
+Use official least-privilege Gmail and Calendar APIs, durable recurrence, source-linked agenda reviews and user-approved periodic research. Provide persistent attention-friendly reminders with quiet periods and frequency caps. Avoid keeping inference resident between jobs.
+
+## v0.11.0 · Android y notificaciones
+
+**Resultado:** chat y llamadas en Android por conexión segura, bandeja y push, recordatorios ya sincronizados.
+**Depends on:** 0.2/0.8/0.10. F-26; NF-01/08/10/13.
+
+- [F11-01] Tauri 2 build Android, revisar SDK/webview/permisos, UI responsive y reusar tipos/UI. PoC login/emparejamiento.
+- [F11-02] Chat SSE/reconexión/estado offline/cache mínimo, adjuntar desde picker/cámara con permiso; servidor remoto por VPN.
+- [F11-03] Voz WebRTC, audio focus/background solo en llamada iniciada y permitido por SO, mute/hangup; screen lock y permisos; fallback PTT.
+- [F11-04] FCM opt-in mediante plugin/Kotlin, token vinculado a device, payload opaco y backend sender, notifs in-app/directas; sin contenido privado. Programar recordatorios locales aceptados, gestionar Doze/permiso notificación.
+- [F11-05] Revocar dispositivo + cache purge/bloqueo, prueba WiFi/4G/VPN caída, app en background/locked, notificación genérica, Core apagado, expiración token.
+- [F11-06] Empaquetar APK de prueba firmado con clave privada fuera de Git, manual instalación/actualización y rollback.
+
+Android notifications include synchronized Done, Snooze and Dismiss/Will not do actions and honest offline limitations.
+
+**Salida:** prueba en teléfono Android real, chat remoto y llamada autorizada, aviso llega con pantalla bloqueada según sistema, evento ya sincronizado offline probado, revocación bloquea. Si FCM no activado, mostrar alternativa in-app y limitación; no asegurar avisos en cada dispositivo sin prueba.
+
+Verify actionable offline cached reminders and explicit disconnect states over LAN and VPN without disclosing notification contents.
+
+## v0.12.0 · ComfyUI y gestor de recursos
+
+**Resultado:** imágenes desde chat y trabajos en GPU local/remota, vídeos si workflows/hardware compatibles.
+**Depends on:** 0.4/0.5/0.6/0.2/0.8.1/0.11. F-18/19/20/32, NF-07/15.
+
+- [F12-01] Cola durable job/attempt, idempotencia, progress/cancel/reconcile, heartbeat recursos, scheduler prioridad y reserva GPU single-heavy; mock de crash/unknown.
+- [F12-02] Adapter lifecycle de Strata/Ollama, detectar VRAM real, unload/stop/reload allowlisted, preservar turno/contexto, no matar proceso ajeno. Probar fallback sin GPU.
+- [F12-03] ComfyUI local existente: catalogar workflows/modelos/nodos y metadata; adapter /prompt + WS, history/results, /free si soportado, sandbox perfiles. Workflow fixture pequeño aprobado.
+- [F12-04] Asistente media selecciona template, completa schema parámetros, muestra estimates, ejecuta bajo permiso, archiva output/hash/seed y referencias.
+- [F12-05] Borrador de workflow nuevo con nodos permitidos, validación y prueba pequeña, no instalar/download automático.
+- [F12-06] Test con conversación → generar → recuperar chat, error OOM/timeouts, GPU ocupada, cancel, caída worker, duplicado y NAS inconexo. Validar RTX 5050 y opcional GTX 1660; vídeo únicamente si workflow cabe, no descargar modelos nuevos sin autorización.
+- [F12-07] UI cola/nodos/VRAM, selección worker, progreso, pausa/cancel, prioridad llamada y configuración de fallback.
+- [F12-08] Render generated images directly in the originating conversation with provenance and scoped attachment access. Include approved reusable workflows for portraits/references, historical scene illustrations, albums, backgrounds, expressions, outfits and optional image/video assets; on-demand first and non-blocking background generation/cache only when enabled.
+F12-01 extends the shared F081 plan/event contract with GPU job reservations and attempts. Media jobs preserve scoped assets, workflow versions and seeds, optionally delegate to authorized computers and allow per-story/per-feature controls. Do not unload unrelated models or modify unapproved custom nodes. F10-09 moved to F081-01.
+
+**Salida:** una imagen local con workflow existente aprobado, progreso y resultado archivado, sin co-residencia peligrosa, regreso a conversación, recuperación fallo. Vídeo muestra compatibilidad/limitación y no promete generación si hardware insuficiente.
+
+Allow asynchronous cached portraits, albums, backgrounds, expressions and individual message renders from historical state. Coordinate unloading and restoration only where supported. Chat and stories must work without ComfyUI.
+
+## v0.13.0 · Audio contextual e iniciativa
 
 **Resultado:** sonidos como contexto y comentarios oportunos opcionales, sin interrumpir constantemente.
-**Depende:** 0.8; sequence follows 0.8.3. F-16/17/33.
+**Depends on:** 0.8/0.12. F-16/17/33.
 
-- [F09-01] PoC YAMNet CPU para clips etiquetados, catálogo clases realmente disponibles, threshold/smoothing, precisión/confusión (respirar vs ruido).
-- [F09-02] Event bus audio con timestamp/confidence/TTL, dedupe y límites; no generar tokens por cada frame. Distinguir audio ambiental de habla y del TTS propio.
-- [F09-03] Policy iniciativa por workspace: off, context-only, proactive; cooldown, budget, quiet/mute y prioridad a habla; test tormenta de clicks.
-- [F09-04] UI ajustes y diagnóstico agregados sin audio bruto; evaluar clips grabados con consentimiento, falsa detección y latencia coexistiendo con STT.
-- [F09-05] Confirmar comportamiento sin modelo disponible, cancel y sin acceso privado cruzado.
+- [F13-01] PoC YAMNet CPU para clips etiquetados, catálogo clases realmente disponibles, threshold/smoothing, precisión/confusión (respirar vs ruido).
+- [F13-02] Event bus audio con timestamp/confidence/TTL, dedupe y límites; no generar tokens por cada frame. Distinguir audio ambiental de habla y del TTS propio.
+- [F13-03] Policy iniciativa por workspace: off, context-only, proactive; cooldown, budget, quiet/mute y prioridad a habla; test tormenta de clicks.
+- [F13-04] UI ajustes y diagnóstico agregados sin audio bruto; evaluar clips grabados con consentimiento, falsa detección y latencia coexistiendo con STT.
+- [F13-05] Confirmar comportamiento sin modelo disponible, cancel y sin acceso privado cruzado.
 
 Shared voice profiles and environmental events remain workspace-configurable; initiative is opt-in and bounded.
 
 **Salida:** reconocer clases seleccionadas con incertidumbre y pruebas, contexto relevante llega al turno, no comentarios repetidos en ráfaga, desactivado se detiene. No afirmar emociones/identidad por sonido.
 
-## v0.10.0 · ComfyUI y gestor de recursos
-
-**Resultado:** imágenes desde chat y trabajos en GPU local/remota, vídeos si workflows/hardware compatibles.
-**Depende:** 0.4/0.5/0.6/0.2/0.8.1. F-18/19/20/32, NF-07/15.
-
-- [F10-01] Cola durable job/attempt, idempotencia, progress/cancel/reconcile, heartbeat recursos, scheduler prioridad y reserva GPU single-heavy; mock de crash/unknown.
-- [F10-02] Adapter lifecycle de Strata/Ollama, detectar VRAM real, unload/stop/reload allowlisted, preservar turno/contexto, no matar proceso ajeno. Probar fallback sin GPU.
-- [F10-03] ComfyUI local existente: catalogar workflows/modelos/nodos y metadata; adapter /prompt + WS, history/results, /free si soportado, sandbox perfiles. Workflow fixture pequeño aprobado.
-- [F10-04] Asistente media selecciona template, completa schema parámetros, muestra estimates, ejecuta bajo permiso, archiva output/hash/seed y referencias.
-- [F10-05] Borrador de workflow nuevo con nodos permitidos, validación y prueba pequeña, no instalar/download automático.
-- [F10-06] Test con conversación → generar → recuperar chat, error OOM/timeouts, GPU ocupada, cancel, caída worker, duplicado y NAS inconexo. Validar RTX 5050 y opcional GTX 1660; vídeo únicamente si workflow cabe, no descargar modelos nuevos sin autorización.
-- [F10-07] UI cola/nodos/VRAM, selección worker, progreso, pausa/cancel, prioridad llamada y configuración de fallback.
-- [F10-08] Render generated images directly in the originating conversation with provenance and scoped attachment access. Include approved reusable workflows for portraits/references, historical scene illustrations, albums, backgrounds, expressions, outfits and optional image/video assets; on-demand first and non-blocking background generation/cache only when enabled.
-F10-01 extends the shared F081 plan/event contract with GPU job reservations and attempts. Media jobs preserve scoped assets, workflow versions and seeds, optionally delegate to authorized computers and allow per-story/per-feature controls. Do not unload unrelated models or modify unapproved custom nodes. F10-09 moved to F081-01.
-
-**Salida:** una imagen local con workflow existente aprobado, progreso y resultado archivado, sin co-residencia peligrosa, regreso a conversación, recuperación fallo. Vídeo muestra compatibilidad/limitación y no promete generación si hardware insuficiente.
-
-## v0.11.0 · Modo privado de ficción
-
-**Resultado:** simulador de historias persistente, voces por personaje e imágenes opcionales; vault aislado.
-**Depende:** 0.4/0.8/0.8.1/0.8.2/0.9/0.10. F-21/22/33/34.
-
-- [F11-01] Completar DB/índice/assets privados cifrados con gestión clave, PIN/lock/auto-lock, restore vault, caché/log/notif separados; threat model y test acceso fuera.
-- [F11-02] Character sheet, world/event/state, relaciones/ropa/ubicación ficticia, conocimientos por actor, canon vs rumor y edición/retcon. Fixtures de dos personajes.
-- [F11-03] Orquestador escena (narrador opcional, turnos individuales/grupo, iniciativa limitada), contexto filtrado por personaje; memoria episódica y structured state. Estilo y límites configurables.
-- [F11-04] Voz por personaje/perfil, adjuntar imagen, render escena opcional (programación y presupuesto), archivo privado y prioridad de llamada.
-- [F11-05] UI acceso discreto/PIN, no modo en historial general, desactivar voz/ambient/iniciativa/media, salida rápida a pantalla normal sin prometer ocultación perfecta.
-- [F11-06] Test historia continúa tras restart y retcon, personaje B desconoce secreto A, ningún índice/push/búsqueda fuera filtra actividad, prohibición conectores externos por default.
-F11-07 moved to F082-01. Integrate the shared checkpoint/plan API into F11-03/06 without separate narrative runtimes. Allow explicit shared world/character libraries, guided profile questionnaires, flexible lists, reusable voice/expression references, manual/automatic/mixed fictional time, source-linked reversible state changes with optional activity indicators, director intensity/frequency and view filters. Preserve protagonist agency, actor-specific secrets, inactive character state, private lock/quiet surfaces, original history and logical scope isolation. Future dedicated character/narrator/state models use the same authoritative story state.
-
-ADR-025 and ADR-031 acceptance for F11-02/03/06 additionally covers multiple conversations per story/universe, story and conversation-specific memory, original history, lorebooks/pinned memories, context budget visibility, editable structured profile fields and templates, per-character knowledge/beliefs/rumors/secrets, player/protagonist separation, disclosure modes, active-character retrieval, scene/location cards, in-world clock/date and elapsed time, routines/consequences, reversible source-linked events and temporary state, an interactive labeled directional relationship graph, optional narrative director, branching/save points/retcons and model switching with immutable lineage. Optional export, diaries, illustrations, backgrounds, albums and suggested replies reuse existing scoped storage and media; distributed multi-model orchestration is a later extension. No cross-scope roleplay access is enabled by default.
-
-**Salida:** historia persistente coherente, prueba aislamiento/lock/backup, toggles, voz y media según workers. Si vault no supera seguridad, la fase no se publica.
-
-## v0.12.0 · Asistente, integraciones y automatizaciones
-
-**Resultado:** asistente proactivo con tareas, agenda, consultas autorizadas, avisos útiles y fuentes.
-**Depende:** 0.4/0.6/0.7. F-23/24/25 parcial/33.
-
-- [F12-01] Scheduler durable + outbox, one-shot/recurrent, TZ, next_run, dedupe/idempotencia, retries, quiet hours, snooze, catch-up sin inundar; no LLM idle.
-- [F12-02] UI bandeja, tareas, prioridad, intereses, horarios y “motivo”; aviso in-app, offline explicito.
-- [F12-03] OAuth Google: scopes mínimos, secure store, revocación; mocks, Gmail read-only search/incremental, Calendar list, Drive opt-in. Confirmación precisa para enviar/modificar. Probar con cuenta de prueba consentida, nunca cuenta real en CI.
-- [F12-04] Fuente web/RSS/API permitida con fecha/URL, cuotas, intervalos y dedupe; summarization solo ante novedad/perfil; no almacenar todo Internet. Permitir consulta manual.
-- [F12-05] Automatizaciones de ejemplo (evento próximo, email importante, tarea de interés, resumen diario); no acciones externas sin aprobación. Test horario/Doze futuro, cambios de hora y apagado/reinicio.
-- [F12-06] Diseño/piloto de importación Timeline si datos exportables disponibles; de no serlo, registrar limitación; sin seguimiento de ubicación sin opt-in. No depender de WhatsApp/Telegram.
-- [F12-07] Reuse the shared task/event contract for confirmed obligations, optional follow-ups and daily agenda preparation, verified travel estimates, actionable reminders and offline synchronization; preserve source provenance and read-only connector defaults.
-
-F12-01/02/05 also cover one-time and recurring agent jobs, appointment conflict/deadline extraction, birthday and optional gift reminders, reschedule/done/snooze/dismiss/decline, optional escalation as deadlines approach, preparation/departure margins and the last useful reminder. Respect configured cadence, quiet hours, deduplication and evidence-backed obligations; Android offline reminder behavior remains F13-04/05.
-
-**Salida:** recordatorio sobrevive restart y no se duplica, evento próximo visible, conector read-only autorizado y revocable demostrado (mocks siempre, prueba real solo autorizada), sin alertas privadas ni correo enviado sin permiso. Apagado Core explícitamente limita novedades.
-
-## v0.13.0 · Android y notificaciones
-
-**Resultado:** chat y llamadas en Android por conexión segura, bandeja y push, recordatorios ya sincronizados.
-**Depende:** 0.2/0.8/0.12. F-26; NF-01/08/10/13.
-
-- [F13-01] Tauri 2 build Android, revisar SDK/webview/permisos, UI responsive y reusar tipos/UI. PoC login/emparejamiento.
-- [F13-02] Chat SSE/reconexión/estado offline/cache mínimo, adjuntar desde picker/cámara con permiso; servidor remoto por VPN.
-- [F13-03] Voz WebRTC, audio focus/background solo en llamada iniciada y permitido por SO, mute/hangup; screen lock y permisos; fallback PTT.
-- [F13-04] FCM opt-in mediante plugin/Kotlin, token vinculado a device, payload opaco y backend sender, notifs in-app/directas; sin contenido privado. Programar recordatorios locales aceptados, gestionar Doze/permiso notificación.
-- [F13-05] Revocar dispositivo + cache purge/bloqueo, prueba WiFi/4G/VPN caída, app en background/locked, notificación genérica, Core apagado, expiración token.
-- [F13-06] Empaquetar APK de prueba firmado con clave privada fuera de Git, manual instalación/actualización y rollback.
-
-Android notifications include synchronized Done, Snooze and Dismiss/Will not do actions and honest offline limitations.
-
-**Salida:** prueba en teléfono Android real, chat remoto y llamada autorizada, aviso llega con pantalla bloqueada según sistema, evento ya sincronizado offline probado, revocación bloquea. Si FCM no activado, mostrar alternativa in-app y limitación; no asegurar avisos en cada dispositivo sin prueba.
+- [F13-06] Preserve calls, evaluate streaming recognition and synthesis, endpoints and interruption, consented profiles and physical duplex latency. Environmental recognition is optional, local and privacy-scoped.
 
 ## v1.0.0 · Estabilización y migración
 
@@ -305,6 +328,8 @@ Android notifications include synchronized Done, Snooze and Dismiss/Will not do 
 
 **Salida:** checklist README/producto muestra tests reales para requisitos M; restore y migración demostrados, aislamiento verificado y ningún blocker sin resolver. Si alguna plataforma o requisito M sigue sin prueba, publicar prerelease/notas de limitación, no certificar 1.0.
 
+Centralize settings, permission scope and revocation, shortcut configuration and non-intrusive prompts. Verify accessibility, consistency, project navigation, scene panels, attachments, chat formatting, collapsible tasks, performance and upgrade safety.
+
 ## v1.x · Extensiones futuras (no dependencias de v1)
 
 - [FX-01] SDK interno de módulos estabilizado + manifest/scopes/versiones; módulo demo fixture con registro y actualización.
@@ -314,6 +339,8 @@ Android notifications include synchronized Done, Snooze and Dismiss/Will not do 
 - [FX-05] Adaptador juegos: contrato de telemetría y eventos, NPC ficticios reactivos con contexto/ropa, permisos y cooldown. Solo juegos propios o mods permitidos, no replicar activos.
 - [FX-06] Re-evaluar pgvector, búsqueda ANN, almacenamiento a escala, múltiples usuarios y gateway siempre encendido solo con métricas y necesidad. No asumir NAS como compute.
 - [FX-07] Modelos voz/visión más avanzados, GPU nueva, workflows de vídeo pesados, idiomas y mayor offline; introducir por perfiles/capabilities sin migrar recuerdos.
+
+Advanced distributed agents remain optional extensions across the three product modes.
 
 ## Gestión de tickets y cambios
 

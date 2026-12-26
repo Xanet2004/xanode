@@ -80,7 +80,7 @@ The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes 
 
 ### ADR-030 — Shared durable agent plans and bounded continuity
 
-- Status: owner-approved product direction; the subsequent owner-approved sequence moves F10-09 into v0.8.1 (F081-01–05) and F11-07 into v0.8.2 (F082-01–04), with advanced coding in v0.8.3 (F083-01–04). Preserve later integration F10-01/F11-03/06/F12-07 and F14-08; no duplicate runtime or ticket.
+- Status: owner-approved product direction; the subsequent owner-approved sequence moves F10-09 into v0.8.1 (F081-01–05) and F11-07 into v0.8.2 (F082-01–04), with advanced coding in v0.8.3 (F083-01–04). Preserve later integration F12-01/F09-03/F09-06/F10-07 and F14-08; no duplicate runtime or ticket.
 - Build on v0.7 project tasks, Core approvals, durable job attempts and the existing scoped storage. Use a single task/event contract for coding, narrative and assistant domains, with parent/dependency identifiers, revisions, factual states, checkpoints and explicit cancellation, pause and restart reconciliation. Ordinary chat and simple retrieval bypass planning.
 - Use bounded context assembly and honest progress; keep source references, full original history and actual tool receipts. Compact derivative tool output and reconstruct from authorized, relevant records near the model budget. Retain the original evidence. Never claim a job succeeded without verified completion. Checkpoint Git only with owner-approved operations, and detect loops/stalls with configurable limits.
 - Evaluate pinned Hermes and OpenCode plan/agent components before implementation; ADR-023 and Core-only authorization remain binding. Validate 8K–16K profiles and the large offloaded 35B only when available; reliability is bounded by the model, hardware and task. Do not promise unlimited execution.
@@ -153,3 +153,9 @@ Portable clients verify the adjacent executable and running Core version before 
 - Consecuencias / compromisos:
 - Prueba de validación / criterio de reevaluación:
 - Requisitos y documentos afectados:
+
+### ADR-035 — Product priorities and shared continuity (accepted)
+
+Coding, persistent fiction and proactive assistance share the same scoped Core orchestration, renewal and authorization contract. Deliver F081, F082 and F083 first. ADR-031 now targets F09 for canonical state and F091 for optional dynamics. ADR-032 targets F10 scheduling and F11 delivery. F12 supplies optional media and F13 improves calls and sound recognition. Neither rendering nor ambient capture gates the story engine. ADR-033 calls remain available. F14 stabilizes the product before optional distributed execution in v1.x.
+
+Keep issue identities, old acceptance details and released milestones. For future tickets, old F09 becomes F13, F10 becomes F12, F11 becomes F09 (character media moves to F091-04), F12 becomes F10 and F13 becomes F11. The previously moved F10-09 and F11-07 retain their F081 and F082 identities. The active roadmap supersedes legacy scheduling references.

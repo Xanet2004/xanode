@@ -116,3 +116,7 @@ Distribución tensor-parallel de un LLM sobre Internet, entrenamiento de modelos
 ## Definición de éxito v1
 
 El usuario puede instalar Core y cliente en un ordenador compatible, conectar otro cliente por VPN, conversar y recuperar recuerdos apropiados, aislar workspaces, trabajar sobre un proyecto con permisos, hablar por voz, solicitar imágenes a ComfyUI, recibir avisos y restaurar datos desde copia. Se han probado interrumpir, desconectar, perder un worker, rechazar permisos, recuperar backup y cambiar de SO (o se documenta como bloqueo para declarar 1.0). Cada requisito M tiene prueba manual o automática referenciada en el roadmap.
+
+## Product target order (ADR-035)
+
+Prioritize coding and project delivery, persistent roleplay and proactive personal assistance. All three require bounded, renewable context and permission-controlled durable execution. F-12/13/35/36/43 gate coding. F-21/22/38/39 require isolated narrative state before optional immersion. F-23–26/40 require source-backed scheduling before mobile delivery. Media F-18–20/37 and audio refinements F-14–17 are optional to these workflows. The full acceptance details in the roadmap and prior specifications remain cumulative.
