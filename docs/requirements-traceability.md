@@ -21,8 +21,8 @@ This table tracks implementation and acceptance separately. See [requirements](0
 | F-27 | v0.4.0 F04-04–05; v1.0 F14-03–04; F08-07 | Partial | Verified SQLite and PostgreSQL backups; cross-platform full migration/recovery and signed distribution later |
 | F-28, F-29, F-30, F-31 | v1.x FX-02–05 | Optional | Fitness with owner-approved records, smart home with consent, camera evidence privacy, permitted game adapters |
 | F-32, F-33, F-34 | incremental F01-06/F04-06/F06-09/F08-05; F09-03; F11-05; F14-01–07 | Partial | Scoped settings, consent/revocation, truthful activity, correction/export and disabled-by-default optional features |
-| F-35 | v0.8.1 F081-01–05; F12-07 | Planned | Durable shared graph, revision history, dependencies, factual execution, cancellation, scoped event stream and UI reconnect |
-| F-36 | v0.8.1 F081-02–03; v0.8.2 F082-01–04; F14-08 | Planned | Bounded retries/stall control now; checkpointed reconstruction, immutable original evidence, safe resume and real small-context task later |
+| F-35 | v0.8.1 F081-01–05; F12-07 | Local shared graph verified; distributed execution pending | Core graph and server agent tests cover revisions, dependencies, receipts, cancellation and scoped replay. Edge and egui smoke tests cover the task tree. |
+| F-36 | v0.8.1 F081-02–03; v0.8.2 F082-01–04; F14-08 | Partial | Bounded retries, no-op rejection and execution limits tested locally. Checkpointed reconstruction, safe resume and real small-context acceptance remain planned. |
 | F-37 | v0.10.0 F10-08; F11-04 | Optional | Historical message scene, provenance, image/cache controls and nonblocking generation |
 | F-38, F-39 | v0.11.0 F11-01–06 | Planned; director/branching/distributed orchestration optional | Canonical timeline, histories and actor-specific knowledge, scene controls, editable profiles and reversible events |
 | F-40 | v0.12.0 F12-01–07; F13-04–05 | Planned | Source-based obligations, travel estimates, actionable reminders, quiet hours, privacy-safe offline delivery |

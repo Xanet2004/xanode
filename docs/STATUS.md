@@ -1,22 +1,26 @@
 # Project status and handoff
 
-Last reviewed: 2026-12-24 · v0.8.1 local development; v0.8.0 published.
+Last reviewed: 2026-12-26 · v0.8.1 local verification; v0.8.0 published.
 
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.8.0](https://github.com/Xanet2004/xanode/releases/tag/v0.8.0) |
 | Released commit | `a208cb805a32c90f6b6513e5109c2e7af14d39e4` (annotated tag) |
-| Last locally implemented milestone | v0.8.0 voice and version-aware launcher; physical call acceptance remains pending |
-| Milestone implementation | Local scoped speech, streaming response, cancellation, optional text-only retention and safe portable lifecycle verified with synthetic PCM and isolated launcher fixtures |
+| Last locally implemented milestone | v0.8.1 universal orchestration, local only |
+| Milestone implementation | Workspace-scoped plans, bounded Core execution, conditional proposals, revisions and task trees in both clients |
 | Release gate | Windows/MSVC, Ubuntu and repository quality passed on the exact released commit ([run 51482313049](https://github.com/Xanet2004/xanode/actions/runs/51482313049)); source-only release and milestone closed with owner-approved physical acceptance deferral |
-| Next step | Implement F081-01–05 locally; v0.8.2 and later remain planning only |
+| Next step | Owner portable acceptance and publication decision. Hosted v0.8.1 checks require a future push. v0.8.2 and later remain planning only. |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, scoped project metadata and source indexing, reviewed sandbox tests, text attachments, optional local voice worker, egui and React; Tauri fallback retained |
-| Application tests | 85 Rust release tests, 12 web unit tests, four preflight tests, three live Edge scenarios, native UI and launcher smoke, strict Clippy and release builds passed locally. Prior actual TLS PostgreSQL/pgvector, Docker terminal/MCP/project, loopback TLS Device Agent and separately enabled real speech/provider fixtures remain recorded below. |
+| Application tests | Local v0.8.1: 95 Rust release tests, 12 web unit tests, four preflight tests and three live Edge scenarios passed. See F081-05 for optional fixture coverage. |
 | Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.8.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI/audio and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0), Faster Whisper Tiny/Kokoro and Qwen3 4B synthetic voice round trip (v0.8.0) |
 
-## v0.8.1 — universal orchestration (local development)
+## v0.8.1 — universal orchestration (local candidate)
+
+The Windows x64 GNU portable ZIP built by `scripts/package-release.ps1` passed SHA-256 and executable comparisons. A stale desktop artifact from a shared target directory was rejected by the build identity gate. Rebuilding the native client from the isolated checkout corrected the mismatch. Use the verified extract under `%LOCALAPPDATA%\XanodePortable\v0.8.1-local\app\launch-xanode.cmd`. Both versions should show 0.8.1. The source branch, tag and release for this candidate have not been published.
+
+`scripts/launcher-smoke.py` and `scripts/desktop-smoke.ps1` passed against the extracted executables. A separate isolated upgrade from the actual managed 0.8.0 package retained a synthetic chat turn, verified SQLite integrity on the schema 15 backup and schema 16 live database after shutdown, and refused the old launcher while the new Core was running. No personal database was used. A legacy unmanaged Core requires an explicit stop before switching versions. Physical microphone, speakers, echo, interruption, Linux GUI/audio, Android, NAS/VPN and physical provider acceptance remain pending.
 
 Owner-approved intermediate milestones are [v0.8.1](https://github.com/Xanet2004/xanode/milestone/16), [v0.8.2](https://github.com/Xanet2004/xanode/milestone/17) and [v0.8.3](https://github.com/Xanet2004/xanode/milestone/18). Existing issues #83 and #90 moved from F10-09 and F11-07 instead of duplicating them; 11 new issues #113–123 cover the remaining scope. The roadmap, ADR-030–032, requirements and [traceability matrix](requirements-traceability.md) preserve later media, narrative, assistant, Android, accessibility and extensions. Only F081-01–05 are authorized for implementation now.
 
@@ -28,7 +32,9 @@ Reviewed pinned Hermes `364f6582025d4c9c85690e1030924699f175b02d` (`tools/todo_t
 | F081-02 | [#113](https://github.com/Xanet2004/xanode/issues/113) | Core executes eligible leaves through existing scoped chat/provider and approval infrastructure; records actual turn and completed tool request IDs, dependency failure, cancellation and deadline, read-only transient retries only, no automatic retry of required operations. Four release integration tests and strict server Clippy passed (actual mock turns, scope, missing tool/cancel, HTTP Ollama fixture with approved/denied memory receipt, bounded offline retries). Targeted cancellation regression passed again after pre-start cancellation check. |
 | F081-03 | [#115](https://github.com/Xanet2004/xanode/issues/115) | Bounded conditional plan/replan tools exposed to capable providers on substantial requests, no additional classifier/model call, simple chat bypass, one saved proposal per turn, validated idempotent scope/revision, no-op/attempted-evidence guards, and factual planning receipt. Plans await explicit owner Start. Five release integration tests and strict server Clippy passed, including HTTP provider plan/replan, simple bypass and preservation of completed receipts. Models without tool calling can use manual plan creation. |
 | F081-04 | [#114](https://github.com/Xanet2004/xanode/issues/114) | Scoped snapshots and durable SSE replay with conversation filtering, expandable native/React trees, factual states, limits, Run/Cancel, turn and tool receipt references. Five server integration tests including replay and scope denial passed. All three live Edge scenarios passed including execution and reload. The first native check found an inaccessible expansion action; explicit buttons fixed it and the full Windows UI Automation smoke passed including the hierarchy and execution. Web typecheck, lint, production build and strict Clippy passed. |
-| F081-05 | [#120](https://github.com/Xanet2004/xanode/issues/120) | Planned: acceptance, quality and local portable build |
+| F081-05 | [#120](https://github.com/Xanet2004/xanode/issues/120) | Local acceptance on Windows GNU at `ccaf106`. The conversation lease prevents concurrent plans, unrelated turns and deletion during execution. Replanning cannot convert a completed leaf into a group. |
+
+From the clean candidate, run `cargo test --release --locked -p xanode-core -p xanode-server -p xanode-desktop` with the local Docker and archive fixtures. The original fixture certificate expired. An isolated loopback PostgreSQL/pgvector instance with fresh test TLS certificates passed, as did the Docker project fixture. Real voice and model fixtures were not repeated. The planning tests used deterministic mock and HTTP provider fixtures. Formatting, strict release Clippy, preflight, web checks, dependency audit, workflow lint, clean source and history secret scans and Git integrity checks passed. The working directory scan also flagged generated Rust dependency metadata under ignored target directories. Those files are outside the candidate.
 
 ## v0.8.0 — voice and portable lifecycle (published)
 
