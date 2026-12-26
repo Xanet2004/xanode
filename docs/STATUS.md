@@ -20,6 +20,8 @@ Last reviewed: 2026-12-26 · v0.8.1 local verification; v0.8.0 published.
 
 The documented priority is coding, then isolated narrative continuity, then proactive assistance. See ADR-035. The portable ccaf106 contains all committed functional changes through 65c4d47 (documentation only). The unstaged native voice experiment changes full-queue handling, filters some CPAL errors by text and adds debug output. Its baseline backup matches HEAD. Two intermediate backups are distinct. All four files remain local and excluded from packaging, pending physical validation in F13-06.
 
+Local final review: isolated loopback Core and empty temporary SQLite stores, Ollama Qwen3 4B Instruct and Qwen3.5 9B (reasoning off on 9B), 8192 context and 1024 output. Each greeting committed without a plan. Each synthetic Rust addition and unit-test request yielded a proposal and two completed text steps, one attempt per step with turn references. These runs verified planning and response persistence, not compilation of generated code. Approval refusal, workspace denial, unavailable tools and interrupted execution are covered by isolated release fixtures. No physical voice claim.
+
 ## v0.8.1 — universal orchestration (local candidate)
 
 The Windows x64 GNU portable ZIP built by `scripts/package-release.ps1` passed SHA-256 and executable comparisons. A stale desktop artifact from a shared target directory was rejected by the build identity gate. Rebuilding the native client from the isolated checkout corrected the mismatch. Use the verified extract under `%LOCALAPPDATA%\XanodePortable\v0.8.1-local\app\launch-xanode.cmd`. Both versions should show 0.8.1. The source branch, tag and release for this candidate have not been published.
