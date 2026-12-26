@@ -1,5 +1,11 @@
 # Portable Xanode installation
 
+## Local v0.8.1 candidate
+
+Extract the complete package together. Use `launch-xanode.cmd` on Windows or `./launch-xanode.sh` on Linux. Wait for the desktop and Core labels to show 0.8.1. Complete outstanding work first. Legacy unmanaged servers require an explicit stop; a busy managed Core refuses replacement. The schema 016 upgrade preserves v0.7 project tasks and saves verified SQLite snapshots on version change. Keep the existing configuration and avoid opening upgraded storage with a legacy executable.
+
+Select or create a conversation and choose an available profile. Expand **Agent tasks** and **New plan**, enter a title and one text step per line, then save. Expand the pending plan to review its instructions and limits before choosing **Run plan**. The manual editor produces sequential text tasks. Tool-capable models can propose hierarchical plans when a substantial request warrants it. Inspect the graph before starting. External operations still need a scoped one-time approval. **Cancel plan** signals cancellation; wait for its recorded state. Conversation history contains the actual step outputs and approval activity. Opening the same conversation again recovers progress. Interrupted execution after a Core restart remains blocked for review; current software does not replay interrupted operations. Plans are local to the owner and selected workspace.
+
 ## Windows 11 x64
 
 1. Download the Windows x64/MSVC archive and its `.sha256` file from the approved release assets. Verify the archive using PowerShell `Get-FileHash <archive.zip> -Algorithm SHA256` and compare the reported hash with the checksum file.

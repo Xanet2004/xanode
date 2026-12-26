@@ -315,7 +315,7 @@ impl Store {
 
     pub fn delete_conversation(&self, id: &str) -> Result<()> {
         let db = self.db()?;
-        let changed = db.execute("UPDATE conversations SET deleted_at=?1 WHERE id=?2 AND workspace_id=?3 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM turns WHERE conversation_id=?2 AND status='partial')",
+        let changed = db.execute("UPDATE conversations SET deleted_at=?1 WHERE id=?2 AND workspace_id=?3 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM turns WHERE conversation_id=?2 AND status='partial') AND NOT EXISTS (SELECT 1 FROM project_tasks WHERE workspace_id=?3 AND json_extract(orchestration,'$.conversation_id')=?2 AND json_extract(orchestration,'$.state')='running')",
             params![now(), id, self.workspace_id()])?;
         if changed != 0 {
             return Ok(());
@@ -344,6 +344,14 @@ impl Store {
     }
 
     pub fn begin(&self, conversation: &str, input: &NewTurn) -> Result<Begin> {
+        self.begin_scoped(conversation, input, false)
+    }
+
+    pub fn begin_agent_step(&self, conversation: &str, input: &NewTurn) -> Result<Begin> {
+        self.begin_scoped(conversation, input, true)
+    }
+
+    fn begin_scoped(&self, conversation: &str, input: &NewTurn, agent: bool) -> Result<Begin> {
         if Uuid::parse_str(&input.client_message_id).is_err()
             || input.text.len() > 65536
             || (input.retry_of.is_none()
@@ -375,6 +383,22 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             return Ok(Begin::Existing(existing));
+        }
+        let reserved:Option<String>=tx.query_row(
+            "SELECT orchestration FROM project_tasks WHERE workspace_id=?1 AND json_extract(orchestration,'$.conversation_id')=?2 AND json_extract(orchestration,'$.state')='running' LIMIT 1",
+            params![self.workspace_id(),conversation],|row|row.get(0)).optional()?;
+        if agent {
+            let plan: crate::agent::AgentPlan =
+                serde_json::from_str(reserved.as_deref().ok_or(StoreError::Conflict)?)
+                    .map_err(|_| StoreError::Database)?;
+            if !plan.steps.iter().any(|step| {
+                step.state == crate::agent::TaskState::Running
+                    && step.turn_id.as_deref() == Some(&input.client_message_id)
+            }) {
+                return Err(StoreError::Conflict);
+            }
+        } else if reserved.is_some() {
+            return Err(StoreError::Conflict);
         }
         if tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='partial')",

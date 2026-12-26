@@ -177,7 +177,7 @@ impl Chat {
             )
         })
     }
-    pub(crate) fn voice_shutdown(&self) -> CancellationToken {
+    pub(crate) fn shutdown_token(&self) -> CancellationToken {
         self.0.shutdown.child_token()
     }
     pub(crate) fn profiles(&self) -> Result<Vec<Profile>, ApiError> {
@@ -926,7 +926,11 @@ impl Chat {
                 "The Core is shutting down.",
             ));
         }
-        match self.1.begin(id, &input)? {
+        let begin = match &purpose {
+            TurnPurpose::User => self.1.begin(id, &input)?,
+            TurnPurpose::Agent { .. } => self.1.begin_agent_step(id, &input)?,
+        };
+        match begin {
             Begin::Existing(turn) => Ok(turn),
             Begin::Started(turn) => {
                 let (sender, receiver) = watch::channel(turn.clone());

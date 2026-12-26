@@ -521,6 +521,14 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             for previous in &plan.steps {
+                if previous.attempts > 0
+                    && draft
+                        .steps
+                        .iter()
+                        .any(|step| step.parent.as_deref() == Some(&previous.spec.id))
+                {
+                    return Err(StoreError::Conflict);
+                }
                 if previous.attempts > 0 && !draft.steps.iter().any(|step| step == &previous.spec) {
                     // A revised plan may discard an abandoned read-only attempt, but cannot
                     // repurpose its ID or silently discard completion/uncertain action evidence.
@@ -579,7 +587,17 @@ impl Store {
         if plan.revision != revision {
             return Err(StoreError::Conflict);
         }
+        let was_running = plan.state == TaskState::Running;
         change(&mut plan)?;
+        if !was_running && plan.state == TaskState::Running {
+            if !crate::store::visible(&tx, &plan.conversation_id, self.workspace_id())? {
+                return Err(StoreError::NotFound);
+            }
+            let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='partial') OR EXISTS(SELECT 1 FROM project_tasks WHERE workspace_id=?2 AND json_extract(orchestration,'$.conversation_id')=?1 AND json_extract(orchestration,'$.state')='running')",params![plan.conversation_id,self.workspace_id()],|row|row.get(0))?;
+            if busy {
+                return Err(StoreError::Conflict);
+            }
+        }
         save(&tx, self.workspace_id(), &mut plan, kind, step)?;
         tx.commit()?;
         Ok(plan)
@@ -657,6 +675,71 @@ mod tests {
         plan.steps[2].dependencies = vec!["other".into()];
         assert!(plan.validate().is_err());
     }
+    #[test]
+    fn plan_lease_protects_conversation_and_completed_leaf_evidence() {
+        let store = Store::memory().unwrap();
+        let conversation = store.create_conversation("Synthetic", "mock").unwrap();
+        let mut input = draft(&conversation.id);
+        input.steps = vec![spec("single", None, &[])];
+        let first = store.create_agent_plan(input.clone(), None).unwrap();
+        let second = store.create_agent_plan(input.clone(), None).unwrap();
+        let claim = |plan: &mut AgentPlan| {
+            plan.state = TaskState::Running;
+            Ok(())
+        };
+        let running = store
+            .change_agent_plan(&first.id, first.revision, "execution_started", None, claim)
+            .unwrap();
+        assert!(
+            store
+                .change_agent_plan(
+                    &second.id,
+                    second.revision,
+                    "execution_started",
+                    None,
+                    claim
+                )
+                .is_err()
+        );
+        assert!(store.delete_conversation(&conversation.id).is_err());
+        let message = crate::store::NewTurn {
+            client_message_id: Uuid::new_v4().to_string(),
+            profile_id: "mock".into(),
+            text: "Synthetic".into(),
+            retry_of: None,
+            attachment_ids: vec![],
+        };
+        assert!(store.begin(&conversation.id, &message).is_err());
+        assert!(store.begin_agent_step(&conversation.id, &message).is_err());
+        let completed = store
+            .change_agent_plan(
+                &first.id,
+                running.revision,
+                "fixture_completed",
+                Some("single"),
+                |plan| {
+                    plan.steps[0].attempts = 1;
+                    plan.steps[0].state = TaskState::Completed;
+                    plan.steps[0].turn_id = Some(message.client_message_id.clone());
+                    plan.state = TaskState::Completed;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(
+            store
+                .replan_agent(&first.id, completed.revision, input.clone())
+                .is_err()
+        );
+        input.steps.push(spec("unrelated", Some("single"), &[]));
+        assert!(
+            store
+                .replan_agent(&first.id, completed.revision, input)
+                .is_err()
+        );
+        assert_eq!(store.agent_plan(&first.id).unwrap(), completed);
+    }
+
     #[test]
     fn durable_scoped_plan_and_revision_recovery() {
         let dir = tempfile::tempdir().unwrap();

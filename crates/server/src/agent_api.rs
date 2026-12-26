@@ -95,7 +95,7 @@ async fn stream(
     if cursor.after < 0 || cursor.after > initial.revision {
         return Err(StoreError::Invalid.into());
     }
-    let shutdown = chat.voice_shutdown();
+    let shutdown = chat.shutdown_token();
     let events = async_stream::stream! {
         let mut after=cursor.after;
         loop {
@@ -128,7 +128,7 @@ async fn run(
     if runs.contains_key(&id) || plan.ready_step().is_none() {
         return Err(StoreError::Conflict.into());
     }
-    let cancel = chat.voice_shutdown();
+    let cancel = chat.shutdown_token();
     if cancel.is_cancelled() {
         return Err(ApiError(
             StatusCode::SERVICE_UNAVAILABLE,

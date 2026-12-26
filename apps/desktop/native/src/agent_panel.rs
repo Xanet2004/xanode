@@ -74,6 +74,11 @@ fn tree(
                 }
                 if let Some(tool) = &step.spec.required_tool {
                     ui.small(format!("Required tool: {tool}"));
+                } else if !steps
+                    .iter()
+                    .any(|child| child.spec.parent.as_deref() == Some(&step.spec.id))
+                {
+                    ui.small("Text response only");
                 }
                 if let Some(error) = &step.error {
                     ui.label(error);

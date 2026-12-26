@@ -132,7 +132,7 @@ async fn preview(
         "Hello, this is a sample of my voice."
     };
     let audio = worker
-        .synthesize(text, &voice, input.speed, &chat.voice_shutdown())
+        .synthesize(text, &voice, input.speed, &chat.shutdown_token())
         .await
         .map_err(|_| unavailable())?;
     Ok(Json(json!({"audio":audio,"sample_rate":24_000})))
@@ -163,7 +163,7 @@ async fn connect(
 }
 
 async fn call(chat: &Chat, socket: &mut WebSocket) -> Result<(), &'static str> {
-    let shutdown = chat.voice_shutdown();
+    let shutdown = chat.shutdown_token();
     let first = tokio::select! {_=shutdown.cancelled()=>return Ok(()),value=tokio::time::timeout(Duration::from_secs(10),socket.recv())=>value.map_err(|_|"handshake_timeout")?};
     let Some(Ok(Message::Text(first))) = first else {
         return Err("invalid_handshake");

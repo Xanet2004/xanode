@@ -16,6 +16,7 @@ function Tree({ steps, parent }: { steps: Step[]; parent?: string }) {
       <small>{step.spec.instruction}</small>
       {!!step.spec.dependencies.length && <div>Requires: {step.spec.dependencies.join(', ')}</div>}
       {step.spec.required_tool && <div>Required tool: {step.spec.required_tool}</div>}
+      {!children && !step.spec.required_tool && <div>Text response only</div>}
       {step.error && <div role="status">{step.error}</div>}
       {!!step.attempts && <div>Attempts: {step.attempts}</div>}
       {step.turn_id && <div>Turn: <code>{step.turn_id}</code></div>}
