@@ -190,7 +190,7 @@ Voice profile IDs are reusable in future stories. Keep the existing local voice 
 
 **Exit:** a scoped multi-step plan actually executes through the Core, records evidence and revisions, exposes progress to both clients and survives UI reconnect. Existing project and chat workflows remain usable. Distributed orchestration is a later extension.
 
-## v0.8.2 — Automatic context compaction and resumable execution (planned)
+## v0.8.2 — Automatic context compaction and resumable execution (local candidate)
 
 **Depends on:** 0.8.1; F-06/36, NF-08/09/11/15.
 

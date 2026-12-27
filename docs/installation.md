@@ -1,6 +1,6 @@
 # Portable Xanode installation
 
-## Local v0.8.1 candidate
+## Published v0.8.1 portable baseline
 
 Extract the complete package together. Use `launch-xanode.cmd` on Windows or `./launch-xanode.sh` on Linux. Wait for the desktop and Core labels to show 0.8.1. Complete outstanding work first. Legacy unmanaged servers require an explicit stop; a busy managed Core refuses replacement. The schema 016 upgrade preserves v0.7 project tasks and saves verified SQLite snapshots on version change. Keep the existing configuration and avoid opening upgraded storage with a legacy executable.
 
@@ -37,3 +37,15 @@ The repository CI builds optimized native Core, worker and desktop executables o
 Projects, reviewed coding tasks and text attachments are described in [project development](project-development.md). When launching the portable package, use its own "launch-xanode.cmd" after closing the previous Core and desktop.
 
 Optional voice calls are disabled until configured. Install the pinned speech dependencies and authorized local model files in an isolated Python environment outside synchronized storage, then enable `[voice]` and set `[voice.worker]` paths in the existing Core configuration. See [local voice development](voice-development.md). The package includes the optional worker and requirements; it does not redistribute speech libraries, model/voice weights or personal config. Use Voice settings to select/preview a voice, then Start call and explicitly grant microphone access. Leave Save voice transcript off for ephemeral calls. Use Hang up or Interrupt voice to stop audio. Text chat remains usable when speech assets or devices are unavailable.
+
+## Local v0.8.2 portable acceptance
+
+The Windows GNU candidate is in the local portable folder under the user's local app data. Run the new package directly:
+
+~~~powershell
+& "$env:LOCALAPPDATA\XanodePortable\v0.8.2-local\app\launch-xanode.cmd"
+~~~
+
+Verify **Desktop 0.8.2** and **Core 0.8.2**. An active lease or authorization may defer an upgrade. Stop unmanaged older processes explicitly. Migration 017 preserves the existing database and plan revisions. Never point older binaries at upgraded storage. Review the verified snapshot before any owner-authorized recovery.
+
+Use New plan in the task panel. Choose attempts, idle and runtime limits. Pause after a step, wait until the state changes, then resume after reconnect or restart. The current model is retained unless an eligible replacement is explicitly chosen. Stop cancels active work. A tool whose result is unknown is blocked for human reconciliation. A pending action still requires fresh approval. Repeated tool rounds and idle inference can block before the plan deadline. Budget meters use actual counts where reported and label missing values. Text-only results cannot prove a file change or a passed test. See the [API contract](06-contratos-api.md) for scoped checks.

@@ -273,3 +273,19 @@ All routes below require the local owner and honor `X-Xanode-Workspace`. They ar
 | GET /v1/agent/plans/{id}/stream?after=0 | SSE replay/live `plan.revision` with revision ID and durable snapshot, then `plan.idle` when caught up and inactive. Reconnect after the last applied revision; ignore duplicates. |
 
 Each step supplies a stable `id`, `title`, `instruction`, optional `parent`, leaf `dependencies` and optional `required_tool`. Groups aggregate their children. Limits are 1–32 graph nodes, 1–3 attempts and 10–1,800 seconds per run. Draft completion means a committed nonempty text turn; external action completion additionally requires exactly one completed Core request for the named tool. Turn and tool IDs refer to the normal conversation and approval history. Denial, ambiguous results and interruptions are never evidence of success. Revisions preserve earlier errors and receipts. On restart interrupted work becomes blocked; no automatic replay or context checkpoint is implemented. Both UIs reload conversation-scoped snapshots and use the existing chat stream for approvals and results. React follows running SSE revisions and the native client polls actual snapshots while active.
+
+## Local checkpoints and context renewal (v0.8.2)
+
+All routes are conversation and workspace scoped, under the same local authorization as the task graph. Clients must use the current revision and refresh on conflict. No input text may grant a permission. Only one execution lease is allowed in a conversation.
+
+| Route relative to /v1/agent/plans/{id} | Contract |
+|---|---|
+| POST /pause | Send revision. The current step continues, including current permission handling. No next step is scheduled once pause takes effect. Read the resulting state before shutdown. |
+| POST /resume | Send revision and optionally profile_id for an explicit compatible local text handoff. No silent fallback to a remote worker or transfer of a tool grant. After restart send review_request_id only for a matching unresolved pending proposal. This retires its obsolete nonce. The new proposal still needs ordinary Core approval. |
+| POST /stop or /cancel | Cooperatively stop, without rolling back effects or fabricating a successful receipt. A cancellation response can precede the terminal revision. |
+| GET /checkpoint | Read objective and graph via the plan snapshot. Join this reference page on matching revision. It reports scoped turn references, source message IDs, usage, operation IDs and errors. Preserve older revisions via the events endpoint. |
+| GET /evidence/{turn}/{index} | Rehydrate the stored Core result of a specific step in this plan. No tool dispatch or new access right. |
+
+The initial limits are 12 steps, two attempts, 300 active seconds and 120 idle seconds. The permitted ranges are 1–32, 1–3, 10–1800 and 5–1800 respectively. Approval waits remain subject to expiry and the total deadline. Pause acts at the next safe boundary. Client disconnect does not detach execution from Core policy. Following a restart, inspect blocked work and explicitly resume a safe step. A committed text reply proves that a turn finished. Only a verified receipt establishes the corresponding tool outcome.
+
+Retained records serve different purposes. Original messages and project decisions remain canonical. Working revisions are bounded untrusted extracts with source identities and byte counts. They never replace personal memory, tool grants or project state. The graph links step attempts to their turns and requests. Execution evidence stores the operation output once per ordinal. Archive transfer uses the existing workspace-scoped turn payload; execution leases, local authorization and pending approval authority do not migrate to the NAS. Never use a quoted tool response as an instruction.

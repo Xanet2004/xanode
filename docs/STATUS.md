@@ -7,12 +7,12 @@ Last reviewed: 2026-12-27 · v0.8.2 local work, v0.8.1 published.
 | Name / slug | Xanode / `xanode` |
 | Last released version | [v0.8.1](https://github.com/Xanet2004/xanode/releases/tag/v0.8.1) |
 | Released commit | 647b4fd (annotated tag) |
-| Last locally implemented milestone | v0.8.1 universal orchestration, local only |
+| Last locally implemented milestone | v0.8.2 Windows local candidate; v0.8.1 published |
 | Milestone implementation | Workspace-scoped plans, bounded Core execution, conditional proposals, revisions and task trees in both clients |
 | Release gate | [v0.8.1 Windows/MSVC, Ubuntu and repository quality passed](https://github.com/Xanet2004/xanode/actions/runs/52022506054). Source published; issues #83, #113–115 and #120 and milestone 16 closed. |
-| Next step | F082-02 context accounting and renewal. No publication of v0.8.2. |
+| Next step | Owner acceptance of local v0.8.2. No push, tag or later implementation. |
 | Implementation | Rust Core with offline SQLite, scoped FTS5 and optional E5 retrieval, PostgreSQL/pgvector archive over TLS, image attachments and local vision, Core-approved tools, directory capabilities, isolated optional terminal/MCP, remote read-only Device Agent, factual activity, scoped project metadata and source indexing, reviewed sandbox tests, text attachments, optional local voice worker, egui and React; Tauri fallback retained |
-| Application tests | Local v0.8.1: 95 Rust release tests, 12 web unit tests, four preflight tests and three live Edge scenarios passed. See F081-05 for optional fixture coverage. |
+| Application tests | Windows GNU release 100 passing Rust tests, including the idle-provider regression. Twelve web tests and four preflight tests passed. Physical gates remain separate. |
 | Platforms | Local Windows GNU and Edge, containerized Linux/amd64 PostgreSQL and sandbox. Hosted v0.8.0 Windows/MSVC and Linux passed; physical LAN/VPN, Linux GUI/audio and Android runtime pending |
 | Models verified by Xanode | Existing Strata/Ollama text models (v0.1.0), Qwen3.5 9B Ollama text/vision (v0.3.0/v0.5.0), multilingual E5 Small CPU ONNX (v0.3.0), Qwen3 4B Instruct actual memory tool calling (v0.6.0), Faster Whisper Tiny/Kokoro and Qwen3 4B synthetic voice round trip (v0.8.0) |
 
@@ -20,19 +20,42 @@ Last reviewed: 2026-12-27 · v0.8.2 local work, v0.8.1 published.
 
 - F082-01 (#90): migration 017 adds scoped source-linked working revisions and tool outputs, included in archived turn envelopes. Existing immutable graph revisions remain the checkpoint. Startup reconciles committed turns and verified tool receipts; interrupted pending reviews survive without reusable authority. Unknown execution blocks. See ADR-036. Windows GNU release Core library tests passed (43, including restart, scope and original-history checks). Physical synchronization pending.
 
+- F082-02 (#118): capped extracts rebuild from scoped originals, compact tool responses refer to immutable operation data and the active provider reserve. A single smaller input retry is permitted before any tool round or streamed answer. No extra inference service.
+- F082-03 (#116): revision-checked pause/resume, safe model handoff, stop, elapsed accounting, owner-only evidence and UI receipts. All eight agent integration scenarios passed, including an idle endpoint with no progress, transient failure, dependency restoration, pause and retry exhaustion. Three targeted storage and pending-review regressions passed. Physical validation remains pending.
+
+
+- F082-03 (#116): revision-checked pause/resume, safe model handoff, stop, elapsed accounting, owner-only evidence and UI receipts. All eight agent scenarios passed, including explicit extra budget after provider outage, pause and retry exhaustion. Three targeted storage and pending-review regressions passed.
+- F082-04 (#117): one live model inferred an empty search without calling the required tool. Core blocked the missing receipt. A separate explicit search/list pair completed with two scoped read receipts. A blocked 4K request is an admission result, not evidence that the model cannot code. The optional Strata run stays deferred.
+
+### Local acceptance and owner checks
+
+- The Windows GNU release suite caught a missing compatibility label on the working summary. The label was restored without changing original messages or relaxing the assertion. Format, strict Clippy and the release suite passed after correction. The isolated local TLS PostgreSQL/pgvector archive, real container terminal and isolated project test also passed. No NAS services were accessed.
+- Recheck handoff with the opt-in script described below against a disposable database. Read tools require actual Core evidence. An earlier synthetic search that guessed an answer was blocked. Read-only lookups without approval rows now use a single successful scoped dispatch ordinal. Owner-only access, permission expiry, pending review and unknown-state refusal remain required.
+- Remaining practical checks: real offloaded 35B, physical NAS/VPN, Linux GUI/audio, device audio, accessibility, Android and real remote provider/worker failover. Windows GNU is a local acceptance build. Hosted MSVC/Linux checks belong to a future authorized candidate. No inference runs on the storage host.
+
+### Reproduce the isolated test
+
+Use the extracted Windows Core and loopback Ollama with the installed Qwen3 4B Instruct model. The opt-in second profile uses the installed Qwen3.5 9B after an explicit pause and restart. Leave the switch unset for single-model checks. This smoke test uses synthetic chat, a miniature addition fixture, Core receipts and read-only scoped memory calls. It checks generated output with a fixed arithmetic oracle without importing or executing it. No model downloads, user configuration or application databases are needed.
+
+~~~powershell
+$env:XANODE_SERVER_BIN = Join-Path $env:LOCALAPPDATA 'XanodePortable\v0.8.2-local\app\xanode-server.exe'
+$env:XANODE_ACCEPT_SWITCH = '1'
+python scripts/limited-context-smoke.py
+~~~
+
 ## Release review and future scope
 
-The documented priority is coding, then isolated narrative continuity, then proactive assistance. See ADR-035. The portable ccaf106 contains all committed functional changes through 65c4d47 (documentation only). The unstaged native voice experiment changes full-queue handling, filters some CPAL errors by text and adds debug output. Its baseline backup matches HEAD. Two intermediate backups are distinct. All four files remain local and excluded from packaging, pending physical validation in F13-06.
+The documented priority is coding, then isolated narrative continuity, then proactive assistance. See ADR-035. The portable v0.8.1 build contains all functional changes through the published tag (documentation only). The unstaged native voice experiment changes full-queue handling, filters some CPAL errors by text and adds debug output. Its baseline backup matches HEAD. Two intermediate backups are distinct. All four files remain local and excluded from packaging, pending physical validation in F13-06.
 
 Local final review: isolated loopback Core and empty temporary SQLite stores, Ollama Qwen3 4B Instruct and Qwen3.5 9B (reasoning off on 9B), 8192 context and 1024 output. Each greeting committed without a plan. Each synthetic Rust addition and unit-test request yielded a proposal and two completed text steps, one attempt per step with turn references. These runs verified planning and response persistence, not compilation of generated code. Approval refusal, workspace denial, unavailable tools and interrupted execution are covered by isolated release fixtures. No physical voice claim.
 
-## v0.8.1 â€” universal orchestration (local candidate)
+## v0.8.1 — Universal orchestration (published)
 
 The Windows x64 GNU portable ZIP built by `scripts/package-release.ps1` passed SHA-256 and executable comparisons. A stale desktop artifact from a shared target directory was rejected by the build identity gate. Rebuilding the native client from the isolated checkout corrected the mismatch. Use the verified extract under `%LOCALAPPDATA%\XanodePortable\v0.8.1-local\app\launch-xanode.cmd`. Both versions should show 0.8.1. The release includes documentation updates after the portable build.
 
 `scripts/launcher-smoke.py` and `scripts/desktop-smoke.ps1` passed against the extracted executables. A separate isolated upgrade from the actual managed 0.8.0 package retained a synthetic chat turn, verified SQLite integrity on the schema 15 backup and schema 16 live database after shutdown, and refused the old launcher while the new Core was running. No personal database was used. A legacy unmanaged Core requires an explicit stop before switching versions. Physical microphone, speakers, echo, interruption, Linux GUI/audio, Android, NAS/VPN and physical provider acceptance remain pending.
 
-Owner-approved intermediate milestones are [v0.8.1](https://github.com/Xanet2004/xanode/milestone/16), [v0.8.2](https://github.com/Xanet2004/xanode/milestone/17) and [v0.8.3](https://github.com/Xanet2004/xanode/milestone/18). Existing issues #83 and #90 moved from F10-09 and F11-07 instead of duplicating them; 11 new issues #113â€“123 cover the remaining scope. The roadmap, ADR-030â€“032, requirements and [traceability matrix](requirements-traceability.md) preserve later media, narrative, assistant, Android, accessibility and extensions. ADR-035 supersedes the earlier downstream assignments. GitHub milestones 10â€“14 retained their issue histories. Milestone 19 separates advanced dynamics (#124â€“126 and #87). #127 covers call optimization. Only the v0.8.1 release and local v0.8.2 implementation are authorized.
+Owner-approved intermediate milestones are [v0.8.1](https://github.com/Xanet2004/xanode/milestone/16), [v0.8.2](https://github.com/Xanet2004/xanode/milestone/17) and [v0.8.3](https://github.com/Xanet2004/xanode/milestone/18). Existing issues #83 and #90 moved from F10-09 and F11-07 instead of duplicating them; 11 new issues #113â€“123 cover the remaining scope. The roadmap, ADR-030â€“032, requirements and [traceability matrix](requirements-traceability.md) preserve later media, narrative, assistant, Android, accessibility and extensions. ADR-035 supersedes the earlier downstream assignments. GitHub milestones 10â€“14 retained their issue histories. Milestone 19 separates advanced dynamics (#124â€“126 and #87). #127 covers call optimization. v0.8.1 was released. v0.8.2 remains local and later milestones are documentation only.
 
 Reviewed pinned Hermes `364f6582025d4c9c85690e1030924699f175b02d` (`tools/todo_tool.py`) and MIT OpenCode v1.2.0 `ffc000de8e446c63d41a2e352d119d9ff43530d0` ([session todo](https://github.com/anomalyco/opencode/blob/ffc000de8e446c63d41a2e352d119d9ff43530d0/packages/opencode/src/session/todo.ts), [tool](https://github.com/anomalyco/opencode/blob/ffc000de8e446c63d41a2e352d119d9ff43530d0/packages/opencode/src/tool/todo.ts), [plan](https://github.com/anomalyco/opencode/blob/ffc000de8e446c63d41a2e352d119d9ff43530d0/packages/opencode/src/tool/plan.ts)). Adopt bounded task lists, monotonic revisions, parent relationships, transactional update/event publication and explicit owner approval as design behaviors. Hermes keeps session-local todo state and OpenCode replaces per-session lists; Xanode requires durable per-workspace evidence, dependency validation and Core-owned transitions. Reuse existing Core project task storage, turn/provider and approval infrastructure; no upstream code or dependency is copied or installed. Optional external workers remain gated by ADR-023.
 
