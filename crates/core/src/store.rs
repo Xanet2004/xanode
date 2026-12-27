@@ -655,6 +655,60 @@ mod tests {
         assert!(scoped.original_result(&current.id, 0).is_err());
         assert!(scoped.compact_revisions(&current.id).is_err());
         assert!(scoped.renew_context(&current, before, 512).is_err());
+        assert_eq!(
+            store
+                .agent_tool_receipt(&current.id, "memory_list")
+                .unwrap(),
+            None
+        );
+        store
+            .preserve_result(
+                &current.id,
+                1,
+                "memory_list",
+                &serde_json::json!({"items":[]}),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .agent_tool_receipt(&current.id, "memory_list")
+                .unwrap(),
+            Some(format!("{}:1", current.id))
+        );
+        assert_eq!(
+            scoped
+                .agent_tool_receipt(&current.id, "memory_list")
+                .unwrap(),
+            None
+        );
+        store
+            .preserve_result(
+                &current.id,
+                2,
+                "memory_search",
+                &serde_json::json!({"error":"denied"}),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .agent_tool_receipt(&current.id, "memory_search")
+                .unwrap(),
+            None
+        );
+        store
+            .preserve_result(
+                &current.id,
+                3,
+                "memory_list",
+                &serde_json::json!({"items":[]}),
+            )
+            .unwrap();
+        assert!(
+            store
+                .agent_tool_receipt(&current.id, "memory_list")
+                .unwrap()
+                .is_none()
+        );
         drop(scoped);
         drop(store);
         let db = Store::open(&path).unwrap();

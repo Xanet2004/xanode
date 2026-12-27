@@ -34,7 +34,7 @@ pub struct Chat(Arc<Inner>, Store);
 struct Inner {
     providers: Providers,
     active: Mutex<HashMap<String, Active>>,
-    agent_runs: Mutex<HashMap<String, CancellationToken>>,
+    agent_runs: Mutex<HashMap<String, (CancellationToken, CancellationToken)>>,
     shutdown: CancellationToken,
     workers: crate::worker::Workers,
     memory_config: MemoryConfig,
@@ -694,18 +694,22 @@ impl Chat {
         context = store
             .context(&turn.conversation_id, remaining)
             .map_err(|_| "context_limit")?;
-        let summary_budget = config.summary_bytes.min(remaining / 5);
-        if summary_budget >= 100
-            && let Ok(recent) = store.context(&turn.conversation_id, remaining - summary_budget)
-            && let Some(first) = context.first()
-            && let Ok(Some(summary)) =
-                memory.summarize(&turn.conversation_id, first.sequence, summary_budget)
+        // A short conversation should never pay for renewal. The first omitted
+        // committed source, rather than a model-generated summary, drives the revision.
+        let allowance = config.summary_bytes.min(remaining / 5).min(1536);
+        if allowance >= 192
+            && let Some(oldest) = context.iter().find(|m| m.sequence > 0)
+            && store
+                .has_prior_history(&turn.conversation_id, oldest.sequence)
+                .map_err(|_| "storage_error")?
+            && let Ok(recent) = store.context(&turn.conversation_id, remaining - allowance)
+            && let Some(first) = recent.first()
+            && let Some((_, summary)) = store
+                .renew_context(turn, first.sequence, allowance - 16)
+                .map_err(|_| "storage_error")?
         {
-            remaining -= summary.text.len() + 16;
-            extra.push(summary);
-            context = store
-                .context(&turn.conversation_id, remaining)
-                .unwrap_or(recent);
+            extra.push(context_message(summary));
+            context = recent;
         }
         memory
             .record_diagnostic(&turn.id, &diagnostic)
@@ -892,7 +896,9 @@ impl Chat {
             .await
     }
 
-    pub(crate) fn agent_runs(&self) -> &Mutex<HashMap<String, CancellationToken>> {
+    pub(crate) fn agent_runs(
+        &self,
+    ) -> &Mutex<HashMap<String, (CancellationToken, CancellationToken)>> {
         &self.0.agent_runs
     }
 
@@ -1017,6 +1023,11 @@ impl Chat {
             }
             definitions.retain(|definition|definition["function"]["name"].as_str().is_some_and(|name|purpose.allows_tool(name)));
             if let TurnPurpose::Agent{required_tool:Some(name)}=&purpose && !definitions.iter().any(|definition|definition["function"]["name"]==name.as_str()){return Err("task_tool_unavailable");}
+            // On narrow profiles prefer the required schema to optional lookup
+            // helpers. The broker still validates every call against the smaller set.
+            if let TurnPurpose::Agent{required_tool}=&purpose && json!(definitions).to_string().len()>profile.context_tokens/4{
+                definitions.retain(|d|required_tool.as_ref().is_some_and(|name|d["function"]["name"]==name.as_str()));
+            }
             let schema_budget=if definitions.is_empty(){0}else{json!(definitions).to_string().len()+128};
             let mut system=self.system_message(&profile);
             if !definitions.is_empty(){
@@ -1081,19 +1092,51 @@ impl Chat {
             }
             turn.phase="processing".into();sender.send_replace(turn.clone());
             let mut checkpoint=Instant::now();
+            if !self.1.compact_revisions(&turn.id).map_err(|_|"storage_error")?.is_empty(){
+                self.activity(&mut turn,&sender,"context","compacted",None)?;
+            }
+            let mut recovered=false;
+            let mut ordinal=0u32;
+            let mut restored_sources=false;
+            let mut signatures=std::collections::HashSet::new();
             let mut exchanges=Vec::new();
             let mut remaining_output=profile.max_output_tokens;
             let fixed_cost=schema_budget+64+image_budget;
             let mut denied_mutations=std::collections::HashSet::new();
             for round in 0..=4 {
+            let (calls,used,reasoned,start,exchange_cost)='generation: loop {
             let exchange_cost=if exchanges.is_empty(){0}else{json!(exchanges).to_string().len()+128*exchanges.len()};
             let required_output=remaining_output.min(512);
+            let prior_cost=message_cost(&context);
             trim_optional_history(&mut context,profile.context_tokens.saturating_sub(fixed_cost+exchange_cost+required_output));
+            // Make excluded source references and successful prior steps available
+            // only in the same conversation, within the remaining prompt allowance.
+            if !restored_sources && matches!(&purpose,TurnPurpose::Agent{..}){
+                restored_sources=true;
+                let room=profile.context_tokens.saturating_sub(message_cost(&context)+fixed_cost+required_output+16).min(1024);
+                if room>=128 && let Some(message)=context.iter_mut().find(|m|m.id==turn.user_message_id){
+                    let evidence=self.1.step_context(&turn,room).map_err(|_|"storage_error")?;
+                    if !evidence.is_empty(){message.text.push_str(&evidence);}
+                }
+            }
+            if message_cost(&context)<prior_cost{self.activity(&mut turn,&sender,"context","history_trimmed",None)?;}
             let base_cost=message_cost(&context)+fixed_cost;
             profile.max_output_tokens=remaining_output.min(profile.context_tokens.saturating_sub(base_cost+exchange_cost));
-            if profile.max_output_tokens==0{return Err("context_limit");}
+            if profile.max_output_tokens==0||base_cost+exchange_cost+required_output>profile.context_tokens{return Err("context_limit");}
             self.activity(&mut turn,&sender,"generation","requested",None)?;
-            let mut stream=if profile.worker_id.is_some(){self.0.workers.stream(self.1.clone(),&profile,context.clone()).map_err(|e|e.code())?}else if !definitions.is_empty(){tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),result=provider.stream_with_tools(&profile,&context,&definitions,&exchanges)=>result.map_err(|e|e.code())?}}else{tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),result=provider.stream_with_images(&profile,&context,&turn.user_message_id,&images)=>result.map_err(|e|e.code())?}};
+            let opened=if profile.worker_id.is_some(){self.0.workers.stream(self.1.clone(),&profile,context.clone())}else if !definitions.is_empty(){tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),result=provider.stream_with_tools(&profile,&context,&definitions,&exchanges)=>result}}else{tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),result=provider.stream_with_images(&profile,&context,&turn.user_message_id,&images)=>result}};
+            let mut stream=match opened{
+                Ok(stream)=>stream,
+                Err(error) if error.code()=="context_limit"&&!recovered&&round==0&&profile.worker_id.is_none()=>{
+                    recovered=true;
+                    let previous=message_cost(&context);
+                    trim_optional_history(&mut context,previous/2);
+                    if previous==message_cost(&context){return Err("context_limit")}
+                    self.activity(&mut turn,&sender,"context","retry_compacted",None)?;
+                    continue 'generation;
+                }
+                Err(error)=>return Err(error.code())
+            };
             let mut calls=Vec::new();
             let mut used=None;
             let mut reasoned=false;
@@ -1101,6 +1144,14 @@ impl Chat {
             loop {
                 let result=tokio::select!{biased;_=cancel.cancelled()=>return Err("cancelled"),item=stream.next()=>item};
                 let Some(chunk)=result else{break;};
+                if matches!(&chunk,Err(e) if e.code()=="context_limit") && round==0&&!recovered&&turn.text.len()==start&&!reasoned&&calls.is_empty()&&profile.worker_id.is_none(){
+                    recovered=true;
+                    let old=message_cost(&context);
+                    trim_optional_history(&mut context,old/2);
+                    if old==message_cost(&context){return Err("context_limit")}
+                    self.activity(&mut turn,&sender,"context","retry_compacted",None)?;
+                    continue 'generation;
+                }
                 let chunk=match chunk.map_err(|e|e.code())?{GenerationEvent::Reasoning=>{reasoned=true;if turn.phase!="reasoning"{turn.phase="reasoning".into();self.activity(&mut turn,&sender,"reasoning","active",None)?;}continue;},GenerationEvent::ReasoningText(text)=>{if profile.show_reasoning{let current=turn.reasoning.get_or_insert_with(String::new);if current.len()+text.len()<=profile.context_tokens.saturating_mul(4){current.push_str(&text);sender.send_replace(turn.clone());}}continue;},GenerationEvent::ToolCalls(value)=>{if !calls.is_empty()||definitions.is_empty(){return Err("invalid_provider_response");}calls=value;continue;},GenerationEvent::Usage(mut usage)=>{used=usage.output_tokens.map(|n|n as usize);usage.effective_context_tokens=budget_usage.effective_context_tokens;usage.effective_output_tokens=Some(profile.max_output_tokens as u64);usage.reserved_image_tokens=budget_usage.reserved_image_tokens;self.1.record_usage(&turn.id,&usage).map_err(|_|"storage_error")?;turn.usage=Some(usage);sender.send_replace(turn.clone());continue;},GenerationEvent::Text(text)=>text};
                 turn.phase="streaming".into();
                 if turn.text.len()-start+chunk.len()>profile.max_output_tokens.saturating_mul(32){return Err("response_limit");}
@@ -1111,9 +1162,13 @@ impl Chat {
                 }
                 sender.send_replace(turn.clone());
             }
+            break (calls,used,reasoned,start,exchange_cost);
+            };
             if calls.is_empty(){break;}
             if round==4{return Err("tool_round_limit");}
             if reasoned&&used.is_none(){return Err("output_token_limit");}
+            let signature=json!(calls.iter().map(|call|(&call.name,&call.arguments)).collect::<Vec<_>>()).to_string();
+            if !signatures.insert(signature){return Err("repeated_tool_round");}
             let text=turn.text[start..].to_owned();
             remaining_output=remaining_output.saturating_sub(used.unwrap_or(text.len()+json!(calls).to_string().len()+64));
             if remaining_output==0{return Err("output_token_limit");}
@@ -1144,6 +1199,8 @@ impl Chat {
                 let key=if plan_change{"agent_plan".to_owned()}else{format!("{}:{target}",call.name)};
                 if denied_mutations.contains(&key){return Err("permission_denied_or_expired");}
                 let result=self.execute_tool(call,&mut turn,&sender,&cancel,result_budget).await?;
+                self.1.preserve_result(&turn.id,ordinal,&call.name,&result).map_err(|_|"storage_error")?;
+                ordinal+=1;
                 if plan_change && result["success"]==true {plan_saved=true;}
                 if plan_change || matches!(call.name.as_str(),"memory_create"|"memory_update"|"memory_delete"|"project_plan"|"project_test"){
                     if result["success"]==true{
@@ -1156,11 +1213,22 @@ impl Chat {
                 }
                 let result=if result.to_string().len()>result_budget{
                     if result.get("backup_id").is_some(){json!({"status":"verified","backup_id":result["backup_id"],"detail":"Use the result reference for details."})}
-                    else{json!({"error":"tool_result_too_large","detail":"The operation returned more data than fits in the remaining context."})}
+                    else{json!({"truncated":true,"success":result.get("success"),"error":result.get("error").and_then(serde_json::Value::as_str).map(|s|xanode_core::continuity::excerpt(s,48)),"source":ordinal-1,"excerpt":xanode_core::continuity::excerpt(&result.to_string(),result_budget.saturating_sub(180)/6)})}
                 }else{result};
                 results.push(result);
             }
             exchanges.push(ToolExchange{text,calls,results});
+            if exchanges.len()>1 && json!(exchanges).to_string().len()>profile.context_tokens/4{
+                let end=exchanges.len()-1;
+                for previous in &mut exchanges[..end]{
+                    previous.text.truncate(previous.text.floor_char_boundary(96.min(previous.text.len())));
+                    for value in &mut previous.results{
+                        if value.to_string().len()>320 && value.get("truncated").is_none(){
+                            *value=json!({"truncated":true,"success":value["success"],"error":value["error"].as_str().map(|s|xanode_core::continuity::excerpt(s,64)),"excerpt":xanode_core::continuity::excerpt(&value.to_string(),112)});
+                        }
+                    }
+                }
+            }
             }
             if cancel.is_cancelled(){return Err("cancelled");}
             if turn.text.trim().is_empty() && failed_mutations.is_empty() && verified_mutations.is_empty() && !explicit_write{return Err("empty_provider_response");}
