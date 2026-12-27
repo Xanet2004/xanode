@@ -134,8 +134,8 @@ max_output_tokens=384
         print("Answer excerpt:",turns[1]["text"][:150],turns[2]["text"][:180],flush=True)
         # No eval, shell or file writes from generated output. Check only a bounded syntax subset.
         code=turns[2]["text"][:1500]
-        checks=re.findall(r"assert\s+add\(\s*(-?\d{1,6}),\s*(-?\d{1,6})\s*\)\s*==\s*(-?\d{1,6})(?=\s|$|`)",code)
-        assert len(checks)>=2 and all(int(x)+int(y)==int(total) for x,y,total in checks)
+        checks=re.findall(r"assert\s+add\(\s*(-?\d{1,6}),\s*(-?\d{1,6})\s*\)\s*==\s*(-?\d{1,6})(?=[\s,]|$|`)",code)
+        assert len(set(checks))>=2 and any(int(x)<0 or int(y)<0 for x,y,_ in checks) and all(int(x)+int(y)==int(total) for x,y,total in checks)
         returned=turns[1]["text"].strip().removeprefix("```python").removesuffix("```").strip()
         assert ast.dump(ast.parse(returned))==ast.dump(ast.parse("return left + right"))
         assert final["steps"][0]["turn_id"]==paused["steps"][0]["turn_id"]
