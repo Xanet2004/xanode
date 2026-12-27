@@ -109,17 +109,17 @@ The owner accepted [ADR-023 — sovereign Rust authority and conditional Hermes 
 |---|---|---|---|
 | R-01 | LLM cuantizado repite/olvida y tool JSON no fiable | alta / alta | eval 0.1, 0.3, 0.6; capacidades y perfiles, fallback heurístico/manual |
 | R-02 | Contexto sobre límite o prefill lento | alta / alta | budget/tokenizer, resúmenes y selección, 0.1/0.3 |
-| R-03 | VRAM/RAM insuficiente para coexistencia | alta / alta | single-heavy, medir, liberar/reload, 0.5/0.8/0.10 |
+| R-03 | VRAM/RAM insuficiente para coexistencia | alta / alta | single-heavy, medir, liberar/reload, 0.5/0.8/0.12 |
 | R-04 | GTX 1660/Strata no compatible | posible / media | verificar engine actual; Ollama/llama.cpp/worker alterno; portátil local no depende |
 | R-05 | VPN/WOL y NAS inaccesibles | alta / media | local DB, caché y retry, no perder turno, 0.2/0.4 |
 | R-06 | Encryption failure or private memory leakage | Possible / critical | Enforced scope boundaries, physical separation when justified and deny tests; blocking for v0.4/v0.11 |
 | R-07 | Prompt injection o tool destructiva | alta / crítica | policy/diff/confirmación/sandbox, 0.6 |
 | R-08 | Corrupción por sincronizar DB viva | posible / crítica | snapshots consistentes y sin SMB DB directa, pruebas restore 0.4 |
-| R-09 | Tauri Android/audio WebView/Wayland no compatible | posible / alta | PoCs 0.0/0.8/0.13, cliente web/Kotlin separado si necesario |
+| R-09 | Tauri Android/audio WebView/Wayland no compatible | posible / alta | PoCs 0.0/0.8/0.11, cliente web/Kotlin separado si necesario |
 | R-10 | Voz lenta por CPU ocupada / interrupción deficiente | alta / alta | pipeline streaming, perfiles, benchmark, PTT 0.8 |
-| R-11 | Sonidos falsos o proactividad molesta | alta / media | umbrales, cooldown, opt-in, expiración 0.9 |
-| R-12 | ComfyUI custom nodes/modelos incompatibles o inseguros | posible / alta | catálogo, pin/allowlist/consentimiento, 0.10 |
-| R-13 | OAuth/push Google/FCM límites o permisos cambiantes | posible / media | APIs oficiales, polling incremental, scopes y opt-in 0.12/0.13 |
+| R-11 | Sonidos falsos o proactividad molesta | alta / media | umbrales, cooldown, opt-in, expiración 0.13 |
+| R-12 | ComfyUI custom nodes/modelos incompatibles o inseguros | posible / alta | catálogo, pin/allowlist/consentimiento, 0.12 |
+| R-13 | OAuth/push Google/FCM límites o permisos cambiantes | posible / media | APIs oficiales, polling incremental, scopes y opt-in 0.10/0.11 |
 | R-14 | Core apagado, avisos no llegan | alta / media | recordatorios locales y estado última sync, no inferir nuevas tareas |
 | R-15 | Demasiada arquitectura antes de MVP | alta / alta | vertical slices, un ticket, no dependencia futura, status |
 | R-16 | Licencias voz/modelos o datos externos impiden uso | posible / alta | revisión de cada licencia/peso y consentimiento, no distribuir assets sin permiso |
@@ -159,3 +159,9 @@ Portable clients verify the adjacent executable and running Core version before 
 Coding, persistent fiction and proactive assistance share the same scoped Core orchestration, renewal and authorization contract. Deliver F081, F082 and F083 first. ADR-031 now targets F09 for canonical state and F091 for optional dynamics. ADR-032 targets F10 scheduling and F11 delivery. F12 supplies optional media and F13 improves calls and sound recognition. Neither rendering nor ambient capture gates the story engine. ADR-033 calls remain available. F14 stabilizes the product before optional distributed execution in v1.x.
 
 Keep issue identities, old acceptance details and released milestones. For future tickets, old F09 becomes F13, F10 becomes F12, F11 becomes F09 (character media moves to F091-04), F12 becomes F10 and F13 becomes F11. The previously moved F10-09 and F11-07 retain their F081 and F082 identities. The active roadmap supersedes legacy scheduling references.
+
+### ADR-036 — Source-backed context renewal and execution recovery
+
+Accepted under ADR-023/030. Reviewed pinned [Hermes compressor](https://github.com/NousResearch/hermes-agent/blob/364f6582025d4c9c85690e1030924699f175b02d/agent/context_compressor.py) (original-window fallback), transcript views in hermes_state.py and the optional run_agent.py loop. Reviewed OpenCode v1.2.0 [compaction](https://github.com/anomalyco/opencode/blob/ffc000de8e446c63d41a2e352d119d9ff43530d0/packages/opencode/src/session/compaction.ts), session prompt loop and processor (recent tool protection, session retry and unfinished call reconciliation). Both MIT. Reimplement the bounded behavior independently because upstream session ownership, a second inference call and a fixed 40K tool tail do not suit scoped offline 8K sessions. No upstream code or dependencies copied. Recheck pins and notices on upgrade using scope, context and replay tests.
+
+Keep graph snapshots and turn IDs as checkpoints. Scoped revisions link the evidence needed to reconstruct working context. Core approvals are never inferred from text. Committed operations require receipts and arbitrary uncertain operations require review. Authoritative evidence outlives derived excerpts. Store SQLite working records locally and attach scoped evidence to the existing turn archive without remote execution authority. Revert via a verified pre-upgrade snapshot, never by opening newer schema files with an old Core.

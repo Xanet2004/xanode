@@ -228,6 +228,8 @@ ADR-025 and ADR-031 acceptance for F09-02/03/06 additionally covers multiple con
 
 Store fictional date, elapsed time, transient emotions and physical state alongside permanent traits. Link chapter, scene, location, participants and ordered events to messages and reversible revisions. Reconstruct selectively across model switches from canonical records and actor-visible evidence. Test private access, restart and retcons with rendering disabled. Advanced dynamics below consume this state.
 
+Each story or private chat owns independent structured and semantic memory. Use extensible, editable lists for appearance, clothes, accessories, inventory, personality, preferences, goals, secrets and relationships. Track the user-controlled protagonist separately from active and dormant supporting actors. Test multiple scenes per chapter, safe rollback of message evidence and continuity after switching models. Future role-specific workers may only use authorized projections.
+
 ## v0.9.1 — Advanced narrative dynamics and immersion
 
 **Depends on:** v0.9.0. F-21/22/38/39. Media adapters are optional.

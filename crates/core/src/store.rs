@@ -151,7 +151,7 @@ impl Store {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if integrity != "ok" || !(1..=16).contains(&version) {
+        if integrity != "ok" || !(1..=17).contains(&version) {
             return Err(StoreError::Database);
         }
         Ok(())
@@ -166,7 +166,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
-        } else if !(0..=16).contains(&version) {
+        } else if !(0..=17).contains(&version) {
             return Err(StoreError::Database);
         }
         if version < 2 {
@@ -261,9 +261,15 @@ impl Store {
             tx.pragma_update(None, "user_version", 16)?;
             tx.commit()?;
         }
+        if version < 17 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/017_continuity.sql"))?;
+            tx.pragma_update(None, "user_version", 17)?;
+            tx.commit()?;
+        }
         // Interrupted attempts survive restart with their last durable partial content.
         let tx = db.transaction()?;
-        tx.execute("UPDATE tool_requests SET status=CASE WHEN status='executing' THEN 'unknown' ELSE 'cancelled' END,arguments=NULL,nonce='' WHERE status IN ('pending','approved','executing')",[])?;
+        tx.execute("UPDATE tool_requests SET status=CASE WHEN status='executing' THEN 'unknown' ELSE 'cancelled' END,arguments=NULL,nonce='' WHERE status IN ('pending','approved','executing') AND NOT (status='pending' AND EXISTS(SELECT 1 FROM project_tasks p, json_each(p.orchestration,'$.steps') s WHERE p.workspace_id=tool_requests.workspace_id AND json_extract(s.value,'$.turn_id')=tool_requests.turn_id AND json_extract(s.value,'$.state')='running'))",[])?;
         tx.execute("UPDATE messages SET status='failed' WHERE id IN (SELECT assistant_message_id FROM turns WHERE status='partial')", [])?;
         tx.execute(
             "UPDATE turns SET status='failed', error='interrupted' WHERE status='partial'",
@@ -601,6 +607,63 @@ mod tests {
         }
     }
     #[test]
+    fn bounded_context_uses_scoped_originals_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("renewal.sqlite");
+        let store = Store::open(&path).unwrap();
+        let c = store.create_conversation("Synthetic", "mock").unwrap();
+        for index in 0..15 {
+            let turn = start(
+                &store,
+                &c.id,
+                &input(&format!(
+                    "Must retain COPPER-{index} {}",
+                    "history ".repeat(120)
+                )),
+            );
+            store
+                .finish(&turn.id, "committed", "Synthetic result", None)
+                .unwrap();
+        }
+        let current = start(&store, &c.id, &input("Continue"));
+        let before = store.context(&c.id, 320).unwrap()[0].sequence;
+        let (revision, body) = store.renew_context(&current, before, 512).unwrap().unwrap();
+        assert_eq!(revision, 1);
+        assert!(body.contains("COPPER-0") && body.len() <= 512);
+        assert_eq!(
+            store
+                .renew_context(&current, before, 512)
+                .unwrap()
+                .unwrap()
+                .0,
+            1
+        );
+        assert_eq!(
+            store
+                .renew_context(&current, before, 800)
+                .unwrap()
+                .unwrap()
+                .0,
+            2
+        );
+        let source = serde_json::json!({"synthetic":"proof".repeat(300)});
+        store
+            .preserve_result(&current.id, 0, "project.status", &source)
+            .unwrap();
+        let other = store.create_workspace("project", "Synthetic").unwrap();
+        let scoped = store.for_workspace(&other.id).unwrap();
+        assert!(scoped.original_result(&current.id, 0).is_err());
+        assert!(scoped.compact_revisions(&current.id).is_err());
+        assert!(scoped.renew_context(&current, before, 512).is_err());
+        drop(scoped);
+        drop(store);
+        let db = Store::open(&path).unwrap();
+        assert_eq!(db.compact_revisions(&current.id).unwrap().len(), 2);
+        assert_eq!(db.original_result(&current.id, 0).unwrap(), source);
+        assert_eq!(db.context(&c.id, 64000).unwrap().len(), 31);
+        assert_eq!(crate::continuity::excerpt("a🦀", 3), "a");
+    }
+    #[test]
     fn durable_history_restart_retry_and_idempotency() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
@@ -690,7 +753,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            16
+            17
         );
         assert!(Store::open(&path).is_err());
         drop(store);

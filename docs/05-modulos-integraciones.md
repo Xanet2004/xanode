@@ -59,7 +59,7 @@ flowchart LR
 
 Voice profiles use stable IDs with language, available engine voice, speed and volume; future characters may reference them without changing the audio service. Client permission, session lifecycle, cancellation and scoped transcript retention remain explicit.
 
-## Sonidos ambientales e iniciativa (0.9)
+## Sonidos ambientales e iniciativa (0.13)
 
 YAMNet (521 clases) candidato; clasificación local por ventanas, smoothing, threshold por clase, cooldown y expiración. Respiración, suspiros, risa, tos, teclado/click, pasos, puertas, coches o lluvia se detectan **cuando la clase/modelo/audio lo permitan**, con incertidumbre. No convertir sonido en transcripción falsa, emoción o localización confirmada. La entrada es señal contextual pequeña:
 
@@ -77,7 +77,7 @@ YAMNet (521 clases) candidato; clasificación local por ventanas, smoothing, thr
 
 Filtrar eventos duplicados, no enviar cada frame ni invocar LLM por cada click; prioridad habla del usuario; no hablar si mute, en silencio o turno ocupado salvo regla expresa. Iniciativa basada en eventos permitidos y presupuesto de acciones/minuto; “no iniciativa”, “solo contexto”, “proactiva” por workspace. Validar audio de muestra y eventos falsos; ajustar umbral/calibración. Sin audio crudo continuo al NAS.
 
-## ComfyUI (0.10)
+## ComfyUI (0.12)
 
 Crear un registro de workflows API versionados, no reproducir modelos ni descargas. Metadata: id, tipos (txt2img/img2img/inpaint/video), ruta/hash, requerimientos de modelos/nodos/versiones, resolución soportada, VRAM/RAM observada, tiempo aproximado, parámetros admitidos con schema, licencias y perfiles de personajes opcionales. Evitar workflow enorme en prompt; buscar fichas y cargar el adecuado.
 
@@ -89,7 +89,7 @@ Crear un registro de workflows API versionados, no reproducir modelos ni descarg
 
 Media templates may generate portraits with consistent character references, a scene at a selected historical event revision, expression or outfit variants, location backgrounds and albums. Manual/on-demand generation is the first path. Optional background queues and caches obey resource and privacy limits, preserve input and output provenance, and never delay a narrative turn. Generated outputs render inline in the originating scoped conversation. No model or custom node is downloaded automatically.
 
-## Ficción y simulación privada (0.11)
+## Ficción y simulación privada (0.9)
 
 Espacio privado desbloqueable, separado de proyectos, asistente y hogar; no replicar interfaces, personajes, arte o contenido de plataformas ajenas. Personajes ficticios creados por el usuario con atributos propios.
 
@@ -104,7 +104,7 @@ Narrative profiles have user-editable lists and templates for identity, appearan
 
 Design references: [SillyTavern](https://github.com/SillyTavern/SillyTavern) uses AGPL-3.0; [RisuAI](https://github.com/kwaroran/RisuAI) uses GPL-3.0 and documents selective lore activation in its [lorebook guide](https://github.com/kwaroran/RisuAI/wiki/Lorebook). [Character Card V2](https://github.com/malfoyslastname/character-card-spec-v2/blob/main/spec_v2.md) describes a versioned character exchange format. These inform independent design and a future compatibility mapping. No code, schemas or assets were copied; pinned license compatibility, unsupported fields and safe import validation must be verified before adoption.
 
-## Asistente personal (0.12)
+## Asistente personal (0.10)
 
 - Conectores Google Gmail/Calendar/Drive mediante OAuth y scopes mínimos. Lectura puntual y caché de IDs/metadata con permisos; Gmail y Calendar ofrecen mecanismos de cambios/push, pero polling incremental moderado es más simple en dispositivo tras VPN. No exigir endpoint público para el MVP. Gmail watch requiere configuración/renovación Pub/Sub; Calendar push requiere endpoint HTTPS alcanzable. Validar cuotas, expiración y errores; no asumir notificación instantánea. Escrituras requieren preview/confirmación.
 - Google Maps Timeline: la información reside en dispositivos; no depender de una API de historial en vivo. Importación voluntaria/export disponible o módulo de registro propio futuro; comprobar formato/consentimiento, zona horaria, retención, desactivar por defecto.
@@ -116,7 +116,7 @@ Design references: [SillyTavern](https://github.com/SillyTavern/SillyTavern) use
 
 Detect important messages and upcoming obligations through permitted read-only sources, retaining source/date and candidate versus confirmed status. Organize priorities, dependencies, deadlines, calendar conflicts, birthdays and preparation tasks. Verified travel estimates may drive timezone-aware departure reminders with user-configured margins; report unavailable estimates honestly. Done, Snooze and Dismiss/Will not do are durable actions; optionally repeat up to a latest useful moment, with quiet hours, dedupe, cooldown and escalation limits. User-selected news/research sources are optional and deduplicated. Do not keep an LLM loaded solely for scheduling. Android may execute already synchronized reminders offline while unavailable new data remains visibly stale.
 
-## Android (0.13; prototipo web en 0.2)
+## Android (0.11; prototipo web en 0.2)
 
 Tauri 2 cliente, React compartido; Kotlin/plugin nativo para FCM y funciones de audio/segundo plano si se necesitan. Emparejamiento con código de corta validez y TLS; selector de Core, estado VPN, reconexión, último historial cacheado limitado, chat texto/voz, adjuntos y notificaciones. No acceso a archivos del móvil por defecto; selector nativo. App bloqueada no debe grabar ni iniciar llamadas por sorpresa. Android WorkManager/alarmas según restricciones y permisos; no prometer horarios exactos en Doze. Offline, ver caché y avisos locales ya aceptados, no generar respuestas remotas falsas. Probar teléfono real, pantalla bloqueada, WiFi/datos, permiso denegado y reconexión.
 

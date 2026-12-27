@@ -3,6 +3,7 @@ pub mod archive;
 pub mod attachments;
 pub mod catalog;
 pub mod config;
+pub mod continuity;
 pub mod device_files;
 pub mod devices;
 pub mod embedding;

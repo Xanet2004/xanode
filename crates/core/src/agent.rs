@@ -604,7 +604,7 @@ impl Store {
     }
 }
 
-/// A v0.8.1 restart records interrupted progress without automatically replaying work.
+/// Reconcile the narrow crash window between turn commit and task revision. Never run a tool here.
 pub(crate) fn recover_interrupted_plans(db: &mut Connection) -> Result<()> {
     let plans = {
         let mut query = db.prepare(
@@ -625,7 +625,46 @@ pub(crate) fn recover_interrupted_plans(db: &mut Connection) -> Result<()> {
                 if step.state == TaskState::Running {
                     step.state = TaskState::Blocked;
                     step.error = Some("core_restarted".into());
+                    if let Some(id) = &step.turn_id {
+                        let committed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turns t JOIN messages m ON m.id=t.assistant_message_id JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?1 AND t.conversation_id=?2 AND c.workspace_id=?3 AND t.status='committed' AND trim(m.text)<>'' AND c.deleted_at IS NULL)",params![id,plan.conversation_id,workspace],|r|r.get(0))?;
+                        let mut q=tx.prepare("SELECT id,name,status FROM tool_requests WHERE turn_id=?1 AND workspace_id=?2")?;
+                        let ops = q
+                            .query_map(params![id, workspace], |r| {
+                                Ok((
+                                    r.get::<_, String>(0)?,
+                                    r.get::<_, String>(1)?,
+                                    r.get::<_, String>(2)?,
+                                ))
+                            })?
+                            .collect::<rusqlite::Result<Vec<_>>>()?;
+                        if let [(request, name, status)] = ops.as_slice() {
+                            step.request_id = Some(request.clone());
+                            if status == "pending" {
+                                step.error = Some("permission_review_required".into());
+                            } else if status == "completed"
+                                && step.spec.required_tool.as_ref() == Some(name)
+                            {
+                                // The original receipt proves the operation, never a missing model reply.
+                                step.error = Some("receipt_needs_review".into());
+                                if committed {
+                                    step.state = TaskState::Completed;
+                                    step.error = None;
+                                }
+                            } else {
+                                step.error = Some("execution_state_unknown".into());
+                            }
+                        } else if !ops.is_empty() {
+                            step.error = Some("execution_state_unknown".into());
+                        } else if committed && step.spec.required_tool.is_none() {
+                            step.state = TaskState::Completed;
+                            step.error = None;
+                        }
+                    }
                 }
+            }
+            plan.refresh_groups();
+            if plan.steps.iter().all(|s| s.state == TaskState::Completed) {
+                plan.state = TaskState::Completed;
             }
             save(&tx, &workspace, &mut plan, "interrupted", None)?;
         }
@@ -662,6 +701,85 @@ mod tests {
             existing_task: None,
         }
     }
+    #[test]
+    fn restart_reconciles_real_receipts_and_preserves_pending_review() {
+        for status in ["completed", "pending", "executing"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("recover.sqlite");
+            let store = Store::open(&path).unwrap();
+            let c = store.create_conversation("Synthetic", "mock").unwrap();
+            let mut input = draft(&c.id);
+            input.steps = vec![spec("op", None, &[])];
+            input.steps[0].required_tool = Some("memory_create".into());
+            let plan = store.create_agent_plan(input, None).unwrap();
+            let id = Uuid::new_v4().to_string();
+            store
+                .change_agent_plan(&plan.id, 1, "step_started", Some("op"), |plan| {
+                    plan.state = TaskState::Running;
+                    let step = &mut plan.steps[0];
+                    step.state = TaskState::Running;
+                    step.attempts = 1;
+                    step.turn_id = Some(id.clone());
+                    Ok(())
+                })
+                .unwrap();
+            store
+                .begin_agent_step(
+                    &c.id,
+                    &crate::store::NewTurn {
+                        client_message_id: id.clone(),
+                        profile_id: "mock".into(),
+                        text: "Synthetic".into(),
+                        attachment_ids: vec![],
+                        retry_of: None,
+                    },
+                )
+                .unwrap();
+            let op = store
+                .propose_tool(
+                    &id,
+                    "memory_create",
+                    &serde_json::json!({"text":"Synthetic"}),
+                )
+                .unwrap();
+            if status != "pending" {
+                store
+                    .db()
+                    .unwrap()
+                    .execute(
+                        "UPDATE tool_requests SET status='executing' WHERE id=?1",
+                        [&op.id],
+                    )
+                    .unwrap();
+            }
+            if status == "completed" {
+                store.finish_tool(&op.id, "completed", "verified").unwrap();
+                store.finish(&id, "committed", "Verified", None).unwrap();
+            }
+            drop(store);
+            let db = Store::open(&path).unwrap();
+            let recovered = db.agent_plan(&plan.id).unwrap();
+            assert_eq!(
+                recovered.steps[0].request_id.as_deref(),
+                Some(op.id.as_str())
+            );
+            assert_eq!(
+                recovered.state == TaskState::Completed,
+                status == "completed"
+            );
+            assert!(recovered.ready_step().is_none());
+            assert!(db.claim_tool(&op.id).is_err());
+            assert_eq!(
+                db.tool_request(&op.id).unwrap().status,
+                if status == "executing" {
+                    "unknown"
+                } else {
+                    status
+                }
+            );
+        }
+    }
+
     #[test]
     fn graph_rejects_cycles_and_unknown_references() {
         let mut plan = draft("conversation");

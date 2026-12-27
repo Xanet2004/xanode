@@ -78,6 +78,22 @@ fn payload(db: &Connection, key: &RecordKey) -> Result<String> {
         }
     }
     if key.kind == "turn" {
+        // Evidence travels with the existing scoped, revisioned turn, never with credentials.
+        for (field, sql) in [
+            (
+                "working_revisions",
+                "SELECT json_group_array(json_object('revision',revision,'through',through_sequence,'evidence',json(evidence))) FROM context_revisions WHERE turn_id=?1",
+            ),
+            (
+                "operation_results",
+                "SELECT json_group_array(json_object('ordinal',ordinal,'operation',operation,'result',json(result))) FROM execution_evidence WHERE turn_id=?1",
+            ),
+        ] {
+            let raw: String = db.query_row(sql, [&key.record_id], |row| row.get(0))?;
+            if raw != "[]" {
+                value[field] = serde_json::from_str(&raw).map_err(|_| StoreError::Database)?;
+            }
+        }
         let profile: Option<String> = db.query_row(
             "SELECT inference_profile_id FROM turns WHERE id=?1",
             [&key.record_id],

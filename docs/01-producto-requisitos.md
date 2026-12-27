@@ -37,7 +37,7 @@ Prioridad M = imprescindible en su fase; S = debería; O = opcional. La versión
 | F-01 | M | Chat con streaming, cancelar, reintentar, historial, selección de modelo por conversación | 0.1 |
 | F-02 | M | Adaptadores Strata/OpenAI-compatible y Ollama, endpoint configurable, detección de capacidades y errores | 0.1 |
 | F-03 | M | Core independiente del cliente; sesión autenticada, emparejar/revocar dispositivos, funcionamiento LAN/VPN | 0.2 |
-| F-04 | S | Registro de workers con heartbeat, capacidades y ejecución remota sin repartir un modelo por WAN | 0.2; ampliar 0.10 |
+| F-04 | S | Registro de workers con heartbeat, capacidades y ejecución remota sin repartir un modelo por WAN | 0.2; ampliar 0.12 |
 | F-05 | M | Memoria selectiva: búsqueda explícita solo si se necesita; hechos y resúmenes; procedencia, edición y borrado | 0.3 |
 | F-06 | M | Contexto acotado por tokens, historial reciente, resúmenes y resultados de recuperación presupuestados | 0.3 |
 | F-07 | M | Workspaces aislados por defecto; compartir fragmentos explícitos, revocables y auditables | 0.4 |
@@ -49,17 +49,17 @@ Prioridad M = imprescindible en su fase; S = debería; O = opcional. La versión
 | F-13 | S | Adaptador de agente de código (OpenCode u otro validado), sandboxes y acciones mediadas | 0.7 |
 | F-14 | M | Llamada audio streaming, STT, VAD, fin de turno, LLM streaming, TTS streaming, interrupción y cancelación | 0.8 |
 | F-15 | M | Voces predefinidas configurables (idioma, timbre, estilo, ritmo); probar voces femeninas/masculinas sin coste obligatorio | 0.8 |
-| F-16 | S | Sonidos ambientales como eventos probabilísticos; no confundirlos con habla ni deducir emociones como hechos | 0.9 |
-| F-17 | S | Iniciativa limitada, activable, con cooldown, modo silencio y control de frecuencia | 0.9 |
-| F-18 | M | Catálogo de workflows ComfyUI, parámetros, cola, progreso, cancelación, imágenes/vídeos locales | 0.10 |
-| F-19 | S | Crear workflows nuevos validados; no instalar nodos/modelos sin aprobación explícita | 0.10 |
-| F-20 | M | Gestor de GPU/RAM: reservas, descargas, estado ocupado, priorización de llamada, fallback si disponible | 0.10 |
-| F-21 | M | Modo privado: personajes, mundo canónico, relaciones, recuerdos individuales, narrador, voz y multimedia opcionales | 0.11 |
-| F-22 | M | PIN/bloqueo, cifrado separado y ausencia de pistas privadas en vistas, logs y notificaciones generales | 0.11 (aislamiento base 0.4) |
-| F-23 | M | Asistente general: correo/calendario/Drive mediante OAuth y scopes; búsqueda de fuentes, confirmación de escrituras | 0.12 |
-| F-24 | M | Planificador persistente, deduplicación, prioridades, horarios, snooze, resúmenes, consultas periódicas configurables | 0.12 |
-| F-25 | S | Importación voluntaria de ubicación/historial si está disponible; no presuponer API Google Timeline en vivo | Posterior 0.12 |
-| F-26 | M | Android: autenticación, chat, archivos, voz, notificaciones, tareas locales ya sincronizadas | 0.13 |
+| F-16 | S | Sonidos ambientales como eventos probabilísticos; no confundirlos con habla ni deducir emociones como hechos | 0.13 |
+| F-17 | S | Iniciativa limitada, activable, con cooldown, modo silencio y control de frecuencia | 0.13 |
+| F-18 | M | Catálogo de workflows ComfyUI, parámetros, cola, progreso, cancelación, imágenes/vídeos locales | 0.12 |
+| F-19 | S | Crear workflows nuevos validados; no instalar nodos/modelos sin aprobación explícita | 0.12 |
+| F-20 | M | Gestor de GPU/RAM: reservas, descargas, estado ocupado, priorización de llamada, fallback si disponible | 0.12 |
+| F-21 | M | Modo privado: personajes, mundo canónico, relaciones, recuerdos individuales, narrador, voz y multimedia opcionales | 0.9/0.9.1 |
+| F-22 | M | PIN/bloqueo, cifrado separado y ausencia de pistas privadas en vistas, logs y notificaciones generales | 0.9 (aislamiento base 0.4) |
+| F-23 | M | Asistente general: correo/calendario/Drive mediante OAuth y scopes; búsqueda de fuentes, confirmación de escrituras | 0.10 |
+| F-24 | M | Planificador persistente, deduplicación, prioridades, horarios, snooze, resúmenes, consultas periódicas configurables | 0.10 |
+| F-25 | S | Importación voluntaria de ubicación/historial si está disponible; no presuponer API Google Timeline en vivo | Posterior 0.10 |
+| F-26 | M | Android: autenticación, chat, archivos, voz, notificaciones, tareas locales ya sincronizadas | 0.11 |
 | F-27 | M | Configuración exportable, restauración, cambio Windows/Linux, migración de Core con escritor único | 1.0 (base 0.4) |
 | F-28 | S | Fitness: registros, objetivos, métricas y propuestas de rutinas que el usuario aprueba | 1.x |
 | F-29 | S | Hogar: integración Home Assistant/MQTT, estado de dispositivos, permiso para acciones | 1.x |
@@ -73,12 +73,12 @@ Prioridad M = imprescindible en su fase; S = debería; O = opcional. La versión
 
 | ID | Priority | Requirement | Phase |
 |---|---|---|---|
-| F-35 | M | Shared Core-owned persistent plans and hierarchical tasks for substantial multi-step work; dependencies, revision history, replanning, actual progress, errors, blockers, verified completion, bounded retries/cancellation and a common task/event API across domains. Simple conversation and search bypass planning. | 0.8.1; reuse 0.10–0.12 |
+| F-35 | M | Shared Core-owned persistent plans and hierarchical tasks for substantial multi-step work; dependencies, revision history, replanning, actual progress, errors, blockers, verified completion, bounded retries/cancellation and a common task/event API across domains. Simple conversation and search bypass planning. | 0.8.1; reuse 0.12–0.10 |
 | F-36 | M | Checkpointed agent execution with bounded context reconstruction, selective evidence, tool-result compaction, pause/resume/cancel, restart reconciliation, limits and loop/stall detection. Preserve original sources and transcripts; support narrow local context profiles and measured failure reporting. Budget effective provider limits, system/history/memory/tools/images/output; recover from context, network and model changes without replaying irreversible operations. | 0.8.1 execution limits; 0.8.2 checkpoints/compaction; 1.0 acceptance |
-| F-37 | S | Opt-in media workflows for portraits, consistent references, historical scene images, albums, backgrounds, expressions, outfits and other approved assets. Inline scoped media with provenance and reusable parameters; non-blocking generation and configurable cache. | 0.10–0.11 |
-| F-38 | M | Persistent isolated narrative universes, conversation-level and story-level memory, extensible character profiles, scene/chronological state, actor-specific beliefs and disclosure, editable relationships and evidence-linked reversible changes. | 0.11 |
-| F-39 | S | Narrative routines, optional director, branching/save points/retcons, export, albums, diaries, optional suggested responses and model switching without loss of state. Optional distributed multi-model orchestration follows the single-Core implementation. | 0.11; later extension |
-| F-40 | M | Permission-based proactive assistant with provenance-bearing tasks, deadline/agenda/conflict review, verified travel estimates when available, actionable notification decisions, quiet hours, deduplication and offline synchronized reminders. | 0.12–0.13 |
+| F-37 | S | Opt-in media workflows for portraits, consistent references, historical scene images, albums, backgrounds, expressions, outfits and other approved assets. Inline scoped media with provenance and reusable parameters; non-blocking generation and configurable cache. | 0.9–0.10/0.12 |
+| F-38 | M | Persistent isolated narrative universes, conversation-level and story-level memory, extensible character profiles, scene/chronological state, actor-specific beliefs and disclosure, editable relationships and evidence-linked reversible changes. | 0.9 |
+| F-39 | S | Narrative routines, optional director, branching/save points/retcons, export, albums, diaries, optional suggested responses and model switching without loss of state. Optional distributed multi-model orchestration follows the single-Core implementation. | 0.9.1; later extension |
+| F-40 | M | Permission-based proactive assistant with provenance-bearing tasks, deadline/agenda/conflict review, verified travel estimates when available, actionable notification decisions, quiet hours, deduplication and offline synchronized reminders. | 0.10–0.11 |
 | F-41 | M | Consolidated design/accessibility refinement, scoped permission controls, settings, fixed composer, real activity and task progress, contextual project/story panels, keyboard, screen reader, multilingual and responsive behavior. | 1.0 |
 | F-42 | M | Version-aware portable launch, reliable Core/client build and version diagnostics, compatible reuse, authenticated managed idle replacement, safe snapshots/downgrade guard, explicit legacy/remote/conflict handling and independent lifecycle. | 0.8.0; 1.0 distribution |
 | F-43 | M | Advanced coding experience using scoped project plans and checkpoints; actual file/Git change evidence, diffs, commands, tests and errors, granular review/revert/authorized commits, preserve unrelated edits, optional isolated agent adapters. | 0.8.3 |
@@ -92,7 +92,7 @@ Los objetivos numéricos son **presupuestos iniciales de diseño**, no benchmark
 
 | ID | Requisito / objetivo |
 |---|---|
-| NF-01 | Windows 11 y Linux x86-64 desde el núcleo; cliente web como fallback; Android validado en 0.13 |
+| NF-01 | Windows 11 y Linux x86-64 desde el núcleo; cliente web como fallback; Android validado en 0.11 |
 | NF-02 | Local-first sin cuenta cloud requerida para chat, memoria o ComfyUI; cada conector externo opt-in |
 | NF-03 | Respuesta en streaming inmediata al recibir tokens; sobrecarga Core/UI local objetivo p95 <150 ms con proveedor simulado, sin contar inferencia |
 | NF-04 | Voz objetivo 0,5–2 s hasta primer audio tras fin de turno en conversación breve, modelo caliente y sin herramienta; medir p50/p95 y degradación, no garantizar |
