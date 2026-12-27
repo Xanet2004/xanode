@@ -11,7 +11,21 @@ pub(crate) struct Plan {
     objective: String,
     state: String,
     revision: i64,
+    #[serde(default)]
+    checkpoint: Option<Checkpoint>,
+    #[serde(default)]
+    profile_id: String,
     steps: Vec<Step>,
+}
+#[derive(Deserialize)]
+struct Checkpoint {
+    step_id: String,
+    prompt_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    context_tokens: Option<u64>,
+    compacted: bool,
+    restored: bool,
+    completion_reason: Option<String>,
 }
 #[derive(Deserialize)]
 struct Step {
@@ -109,6 +123,7 @@ pub(crate) struct Panel {
     instructions: String,
     attempts: u8,
     seconds: u64,
+    idle: u64,
     error: String,
 }
 impl Default for Panel {
@@ -123,6 +138,7 @@ impl Default for Panel {
             instructions: String::new(),
             attempts: 2,
             seconds: 300,
+            idle: 120,
             error: String::new(),
         }
     }
@@ -196,14 +212,35 @@ impl Panel {
                 for plan in &self.plans {
                     if toggle(ui,&mut self.expanded,&plan.id,format!("{} · {} · r{}",plan.title,plan.state,plan.revision)) {
                         ui.label(&plan.objective);
+                        if let Some(cp)=&plan.checkpoint {
+                            let count=|v:Option<u64>|v.map_or_else(||"?".to_string(),|n|n.to_string());
+                            ui.small(format!("Checkpoint · {} · {}{} · Prompt {} / {} · Output {} · {}",cp.step_id,if cp.restored{"restored"}else{"saved"},if cp.compacted{" · context compacted"}else{""},count(cp.prompt_tokens),count(cp.context_tokens),count(cp.output_tokens),cp.completion_reason.as_deref().unwrap_or("no provider reason")));
+                        }
                         ui.horizontal_wrapped(|ui|{
                             if ui.add_enabled(enabled&&!running&&!self.pending&&plan.state=="pending",egui::Button::new("Run plan")).clicked(){
                                 action=Some((format!("/agent/plans/{}/run",plan.id),json!({"revision":plan.revision})));
                             }
-                            if ui.add_enabled(!self.pending&&matches!(plan.state.as_str(),"running"|"pending"),egui::Button::new("Cancel plan")).clicked(){
+                            if plan.state=="running" {
+                                for (verb,label) in [("pause","Pause after step"),("stop","Stop now")]{
+                                    if ui.add_enabled(!self.pending,egui::Button::new(label)).clicked(){
+                                        action=Some((format!("/agent/plans/{}/{verb}",plan.id),json!({"revision":plan.revision})));
+                                    }
+                                }
+                            }
+                            if enabled&&!running&&!self.pending&&matches!(plan.state.as_str(),"paused"|"blocked"|"failed"){
+                                let path=format!("/agent/plans/{}/resume",plan.id);
+                                if ui.button("Resume").clicked(){action=Some((path.clone(),json!({"revision":plan.revision})));}
+                                if !profile.is_empty()&&profile!=plan.profile_id&&ui.button(format!("Resume with {profile}")).clicked(){action=Some((path,json!({"revision":plan.revision,"profile_id":profile})));}
+                            }
+                            if ui.add_enabled(!self.pending&&matches!(plan.state.as_str(),"running"|"pending"|"paused"|"blocked"),egui::Button::new("Cancel plan")).clicked(){
                                 action=Some((format!("/agent/plans/{}/cancel",plan.id),json!({"revision":plan.revision})));
                             }
                         });
+                        for step in &plan.steps{
+                            if enabled&&!self.pending&&!running &&step.error.as_deref()==Some("permission_review_required")&&let Some(request)=&step.request_id&&ui.button(format!("Request fresh approval · {}",step.spec.title)).clicked(){
+                                action=Some((format!("/agent/plans/{}/resume",plan.id),json!({"revision":plan.revision,"review_request_id":request})));
+                            }
+                        }
                         tree(ui,&plan.steps,None,&plan.id,&mut self.expanded);
                     }
                 }
@@ -214,12 +251,13 @@ impl Panel {
                     ui.add(egui::TextEdit::multiline(&mut self.instructions).desired_rows(2).char_limit(8192)).labelled_by(label);
                     ui.horizontal_wrapped(|ui|{
                         ui.label("Attempt limit");ui.add(egui::DragValue::new(&mut self.attempts).range(1..=3));
+                        ui.label("Idle limit (seconds)");ui.add(egui::DragValue::new(&mut self.idle).range(5..=1800));
                         ui.label("Time limit (seconds)");ui.add(egui::DragValue::new(&mut self.seconds).range(10..=1800));
                     });
                     let lines:Vec<_>=self.instructions.lines().map(str::trim).filter(|line|!line.is_empty()).collect();
                     if ui.add_enabled(enabled&&!self.pending&&!running&&!self.title.trim().is_empty()&&(1..=32).contains(&lines.len())&&!profile.is_empty(),egui::Button::new("Save plan")).clicked(){
                         let steps=lines.iter().enumerate().map(|(index,line)|json!({"id":format!("task-{}",index+1),"title":line.chars().take(120).collect::<String>(),"instruction":line,"dependencies":if index==0{vec![]}else{vec![format!("task-{index}")]}})).collect::<Vec<_>>();
-                        action=Some(("/agent/plans".into(),json!({"title":self.title.trim(),"objective":self.title.trim(),"conversation_id":conversation,"profile_id":profile,"steps":steps,"limits":{"max_attempts":self.attempts,"max_steps":32,"max_seconds":self.seconds}})));
+                        action=Some(("/agent/plans".into(),json!({"title":self.title.trim(),"objective":self.title.trim(),"conversation_id":conversation,"profile_id":profile,"steps":steps,"limits":{"max_attempts":self.attempts,"max_steps":32,"max_seconds":self.seconds,"idle_seconds":self.idle}})));
                     }
                 });
             });

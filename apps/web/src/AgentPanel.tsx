@@ -5,7 +5,11 @@ type Step = {
   spec: { id: string; title: string; instruction: string; parent?: string | null; dependencies: string[]; required_tool?: string | null };
   state: string; attempts: number; error?: string; turn_id?: string; request_id?: string;
 };
-type Plan = { id: string; title: string; objective: string; revision: number; state: string; steps: Step[]; conversation_id: string };
+type Checkpoint = {
+  step_id: string; prompt_tokens?: number; context_tokens?: number; output_tokens?: number;
+  compacted: boolean; restored: boolean; completion_reason?: string;
+};
+type Plan = { elapsed_ms?:number; checkpoint?:Checkpoint; profile_id:string; id: string; title: string; objective: string; revision: number; state: string; steps: Step[]; conversation_id: string };
 type Props = { connection: ServerConnection; conversation: string; profile: string; enabled: boolean; onRunning: (value: boolean) => void; onHistory: () => void };
 
 function Tree({ steps, parent }: { steps: Step[]; parent?: string }) {
@@ -32,6 +36,7 @@ export default function AgentPanel({connection,conversation,profile,enabled,onRu
   const [lines,setLines]=useState('');
   const [attempts,setAttempts]=useState(2);
   const [seconds,setSeconds]=useState(300);
+  const [idle,setIdle]=useState(120);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [refresh,setRefresh]=useState(0);
@@ -96,18 +101,31 @@ export default function AgentPanel({connection,conversation,profile,enabled,onRu
     {plans.map(plan=><details key={plan.id} open={plan.state==='running'}>
       <summary>{plan.title} · {plan.state} · r{plan.revision}</summary>
       <p>{plan.objective}</p>
-      <button type="button" disabled={!enabled||busy||running||plan.state!=='pending'} onClick={()=>void submit(`/agent/plans/${plan.id}/run`,{revision:plan.revision})}>Run plan</button>
-      <button type="button" disabled={busy||!['running','pending'].includes(plan.state)} onClick={()=>void submit(`/agent/plans/${plan.id}/cancel`,{revision:plan.revision})}>Cancel plan</button>
+      {plan.checkpoint && <p>Checkpoint · {plan.checkpoint.step_id} · {plan.checkpoint.restored?'restored':'saved'}
+        {plan.checkpoint.compacted?' · context compacted':''} · Prompt {plan.checkpoint.prompt_tokens??'unknown'} / {plan.checkpoint.context_tokens??'unknown'}
+        {' · '}Output {plan.checkpoint.output_tokens??'unknown'} · {plan.checkpoint.completion_reason??'no provider reason'}
+      </p>}
+      {plan.state==='pending'&&<button type="button" disabled={!enabled||busy||running} onClick={()=>void submit('/agent/plans/'+plan.id+'/run',{revision:plan.revision})}>Run plan</button>}
+      {plan.state==='running'&&<button type="button" disabled={busy} onClick={()=>void submit('/agent/plans/'+plan.id+'/pause',{revision:plan.revision})}>Pause after step</button>}
+      {['paused','blocked','failed'].includes(plan.state)&&<>
+        <button type="button" disabled={busy||running||!enabled} onClick={()=>void submit('/agent/plans/'+plan.id+'/resume',{revision:plan.revision})}>Resume</button>
+        {profile&&profile!==plan.profile_id&&<button type="button" disabled={busy||running||!enabled} onClick={()=>void submit('/agent/plans/'+plan.id+'/resume',{revision:plan.revision,profile_id:profile})}>Resume with {profile}</button>}
+      </>}
+      {['running','pending','paused','blocked'].includes(plan.state)&&<button type="button" disabled={busy} onClick={()=>void submit('/agent/plans/'+plan.id+'/cancel',{revision:plan.revision})}>Cancel plan</button>}
+      {plan.state==='running'&&<button type="button" disabled={busy} onClick={()=>void submit('/agent/plans/'+plan.id+'/stop',{revision:plan.revision})}>Stop now</button>}
+      {plan.steps.filter(s=>s.error==='permission_review_required'&&s.request_id).map(s=>
+        <button key={s.request_id} type="button" disabled={!enabled||busy||running} onClick={()=>void submit('/agent/plans/'+plan.id+'/resume',{revision:plan.revision,review_request_id:s.request_id})}>Request fresh approval · {s.spec.title}</button>)}
       <Tree steps={plan.steps}/>
     </details>)}
     <details><summary>New plan</summary>
       <label>Plan title <input value={title} maxLength={200} onChange={e=>setTitle(e.target.value)}/></label>
       <label>Text tasks, one per line <textarea rows={2} value={lines} maxLength={8192} onChange={e=>setLines(e.target.value)}/></label>
       <label>Attempt limit <input type="number" min={1} max={3} value={attempts} onChange={e=>setAttempts(Number(e.target.value))}/></label>
+      <label>Idle limit (seconds) <input type="number" min={5} max={1800} value={idle} onChange={e=>setIdle(Number(e.target.value))}/></label>
       <label>Time limit (seconds) <input type="number" min={10} max={1800} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}/></label>
       <button type="button" disabled={!enabled||busy||running||!title.trim()||!tasks.length||tasks.length>32||!profile} onClick={()=>void submit('/agent/plans',{
         title:title.trim(),objective:title.trim(),conversation_id:conversation,profile_id:profile,
-        limits:{max_steps:32,max_attempts:attempts,max_seconds:seconds},
+        limits:{max_steps:32,max_attempts:attempts,max_seconds:seconds,idle_seconds:idle},
         steps:tasks.map((instruction,index)=>({id:`task-${index+1}`,title:instruction.slice(0,120),instruction,dependencies:index?[`task-${index}`]:[]})),
       })}>Save plan</button>
     </details>

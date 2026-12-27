@@ -15,6 +15,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 pub enum TaskState {
     #[default]
     Pending,
+    Paused,
     Running,
     Blocked,
     Completed,
@@ -28,6 +29,7 @@ pub struct Limits {
     pub max_steps: usize,
     pub max_attempts: u8,
     pub max_seconds: u64,
+    pub idle_seconds: u64,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -35,6 +37,7 @@ impl Default for Limits {
             max_steps: 12,
             max_attempts: 2,
             max_seconds: 300,
+            idle_seconds: 120,
         }
     }
 }
@@ -97,6 +100,18 @@ pub struct ExistingTask {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub turn_id: String,
+    pub step_id: String,
+    pub prompt_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub context_tokens: Option<u64>,
+    pub completion_reason: Option<String>,
+    pub compacted: bool,
+    pub restored: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentPlan {
     pub id: String,
     pub title: String,
@@ -111,6 +126,12 @@ pub struct AgentPlan {
     pub state: TaskState,
     pub steps: Vec<Step>,
     pub limits: Limits,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub checkpoint: Option<Progress>,
+    #[serde(default)]
+    pub restored_revision: Option<i64>,
     pub updated_at: i64,
 }
 
@@ -128,6 +149,98 @@ impl AgentPlan {
         self.steps
             .iter()
             .any(|step| step.spec.parent.as_deref() == Some(id))
+    }
+
+    /// Re-arm only interrupted generation with no requested operation. A checkpoint
+    /// restores evidence, not execution authority. Pending requests require new review.
+    pub fn reauthorize(&mut self, review: &str) -> Result<()> {
+        // This only permits asking the broker again. No previous argument or nonce
+        // is accepted as approval. Unknown and completed requests are never rearmed.
+        let step = self
+            .steps
+            .iter_mut()
+            .find(|step| {
+                step.request_id.as_deref() == Some(review)
+                    && step.error.as_deref() == Some("permission_review_required")
+                    && step.state == TaskState::Blocked
+                    && step.spec.required_tool.is_some()
+                    && step.attempts < self.limits.max_attempts
+            })
+            .ok_or(StoreError::Conflict)?;
+        step.state = TaskState::Pending;
+        step.error = None;
+        Ok(())
+    }
+
+    pub fn restore(&mut self, profile: Option<&str>) -> Result<()> {
+        if matches!(
+            self.state,
+            TaskState::Running | TaskState::Completed | TaskState::Cancelled
+        ) || self.elapsed_ms >= self.limits.max_seconds * 1000
+        {
+            return Err(StoreError::Conflict);
+        }
+        if self.state != TaskState::Pending {
+            self.restored_revision = Some(self.revision);
+        }
+        let switching = profile.is_some_and(|p| p != self.profile_id);
+        let groups = self
+            .steps
+            .iter()
+            .filter_map(|s| s.spec.parent.clone())
+            .collect::<HashSet<_>>();
+        for step in &mut self.steps {
+            if matches!(step.state, TaskState::Blocked | TaskState::Failed)
+                && !groups.contains(&step.spec.id)
+                && step.attempts < self.limits.max_attempts
+                && (matches!(
+                    step.error
+                        .as_deref()
+                        .map(|e| e.strip_prefix("retry_exhausted:").unwrap_or(e)),
+                    Some(
+                        "core_restarted"
+                            | "dependency_not_completed"
+                            | "transient_failure"
+                            | "provider_offline"
+                            | "provider_timeout"
+                            | "no_provider_progress"
+                            | "provider_disconnected"
+                    )
+                ) || switching
+                    && step.spec.required_tool.is_none()
+                    && matches!(
+                        step.error
+                            .as_deref()
+                            .map(|e| e.strip_prefix("retry_exhausted:").unwrap_or(e)),
+                        Some("model_unavailable" | "context_limit" | "output_token_limit")
+                    ))
+            {
+                step.state = TaskState::Pending;
+            }
+        }
+        if let Some(next) = profile {
+            self.profile_id = next.to_owned();
+        }
+        self.refresh_groups();
+        if self.ready_step().is_none()
+            || self.steps.iter().any(|s| {
+                matches!(
+                    s.error.as_deref(),
+                    Some(
+                        "execution_state_unknown"
+                            | "receipt_needs_review"
+                            | "permission_review_required"
+                    )
+                )
+            })
+        {
+            return Err(StoreError::Conflict);
+        }
+        if let Some(progress) = self.checkpoint.as_mut() {
+            progress.restored = true;
+        }
+        self.state = TaskState::Running;
+        Ok(())
     }
 
     pub fn ready_step(&self) -> Option<String> {
@@ -248,6 +361,7 @@ impl PlanDraft {
             || !(1..=32).contains(&self.limits.max_steps)
             || !(1..=3).contains(&self.limits.max_attempts)
             || !(10..=1800).contains(&self.limits.max_seconds)
+            || !(5..=1800).contains(&self.limits.idle_seconds)
             || self.steps.is_empty()
             || self.steps.len() > self.limits.max_steps
         {
@@ -368,6 +482,11 @@ impl Store {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        // Read-only memory lookups use no approval row. Bind only the actual
+        // successful dispatch, not provider text or a model-supplied call ID.
+        if requests.is_empty() && matches!(name, "memory_search" | "memory_get" | "memory_list") {
+            return Ok(db.query_row("SELECT e.turn_id||':'||MIN(e.ordinal) FROM execution_evidence e JOIN turns t ON t.id=e.turn_id JOIN conversations c ON c.id=t.conversation_id WHERE e.turn_id=?1 AND e.operation=?2 AND c.workspace_id=?3 AND c.deleted_at IS NULL AND json_type(e.result,'$.error') IS NULL AND json_type(e.result)='object' AND COALESCE(json_extract(e.result,'$.success'),1)=1 HAVING COUNT(*)=1",params![turn,name,self.workspace_id()],|r|r.get(0)).optional()?);
+        }
         Ok(match requests.as_slice() {
             [(id, status)] if status == "completed" => Some(id.clone()),
             _ => None,
@@ -412,6 +531,9 @@ impl Store {
             state: TaskState::Pending,
             steps: draft.steps.into_iter().map(Step::from).collect(),
             limits: draft.limits,
+            elapsed_ms: 0,
+            checkpoint: None,
+            restored_revision: None,
             updated_at: now(),
         };
         if let Some(existing) = draft.existing_task {
@@ -587,8 +709,35 @@ impl Store {
         if plan.revision != revision {
             return Err(StoreError::Conflict);
         }
+        let pending = plan
+            .steps
+            .iter()
+            .filter(|s| s.error.as_deref() == Some("permission_review_required"))
+            .filter_map(|s| Some((s.spec.id.clone(), s.request_id.clone()?, s.turn_id.clone()?)))
+            .collect::<Vec<_>>();
         let was_running = plan.state == TaskState::Running;
         change(&mut plan)?;
+        for (step, op, turn) in pending {
+            let renewed = plan
+                .steps
+                .iter()
+                .any(|s| s.spec.id == step && s.state == TaskState::Pending);
+            if !renewed {
+                continue;
+            }
+            if kind != "checkpoint_restored" {
+                return Err(StoreError::Conflict);
+            }
+            let retired = tx.execute(
+                "UPDATE tool_requests SET status='cancelled',arguments=NULL,nonce=''
+                 WHERE workspace_id=?1 AND id=?2 AND turn_id=?3 AND status='pending'
+                   AND NOT EXISTS(SELECT 1 FROM tool_requests t WHERE t.turn_id=?3 AND t.id<>?2)",
+                params![self.workspace_id(), op, turn],
+            )?;
+            if retired != 1 {
+                return Err(StoreError::Conflict);
+            }
+        }
         if !was_running && plan.state == TaskState::Running {
             if !crate::store::visible(&tx, &plan.conversation_id, self.workspace_id())? {
                 return Err(StoreError::NotFound);
@@ -621,8 +770,20 @@ pub(crate) fn recover_interrupted_plans(db: &mut Connection) -> Result<()> {
         let mut plan = decode(&snapshot)?;
         if plan.state == TaskState::Running {
             plan.state = TaskState::Blocked;
+            // Do not refund the interrupted active interval or charge offline time.
+            let boundary:i64=tx.query_row("SELECT COALESCE(MAX(created_at),0) FROM agent_plan_revisions WHERE plan_id=?1 AND workspace_id=?2 AND kind IN ('execution_started','checkpoint_restored','step_finished','retry_scheduled')",params![plan.id,workspace],|row|row.get(0))?;
+            if boundary > 0 {
+                plan.elapsed_ms = plan.elapsed_ms.saturating_add(
+                    (plan.updated_at.saturating_sub(boundary).max(0) as u64).saturating_mul(1000),
+                );
+            }
+            let groups: HashSet<_> = plan
+                .steps
+                .iter()
+                .filter_map(|s| s.spec.parent.clone())
+                .collect();
             for step in &mut plan.steps {
-                if step.state == TaskState::Running {
+                if step.state == TaskState::Running && !groups.contains(&step.spec.id) {
                     step.state = TaskState::Blocked;
                     step.error = Some("core_restarted".into());
                     if let Some(id) = &step.turn_id {
@@ -637,7 +798,22 @@ pub(crate) fn recover_interrupted_plans(db: &mut Connection) -> Result<()> {
                                 ))
                             })?
                             .collect::<rusqlite::Result<Vec<_>>>()?;
-                        if let [(request, name, status)] = ops.as_slice() {
+                        let read_receipt: Option<String> = if ops.is_empty()
+                            && let Some(name) = step.spec.required_tool.as_deref()
+                            && matches!(name, "memory_list" | "memory_search" | "memory_get")
+                        {
+                            tx.query_row("SELECT turn_id||':'||MIN(ordinal) FROM execution_evidence WHERE turn_id=?1 AND operation=?2 AND json_type(result,'$.error') IS NULL AND json_type(result)='object' AND COALESCE(json_extract(result,'$.success'),1)=1 HAVING COUNT(*)=1",params![id,name],|r|r.get(0)).optional()?
+                        } else {
+                            None
+                        };
+                        if let Some(request) = read_receipt {
+                            step.request_id = Some(request);
+                            step.error = Some("receipt_needs_review".into());
+                            if committed {
+                                step.state = TaskState::Completed;
+                                step.error = None;
+                            }
+                        } else if let [(request, name, status)] = ops.as_slice() {
                             step.request_id = Some(request.clone());
                             if status == "pending" {
                                 step.error = Some("permission_review_required".into());
@@ -769,6 +945,35 @@ mod tests {
             );
             assert!(recovered.ready_step().is_none());
             assert!(db.claim_tool(&op.id).is_err());
+            if status == "pending" {
+                assert!(
+                    db.change_agent_plan(
+                        &plan.id,
+                        recovered.revision,
+                        "checkpoint_restored",
+                        None,
+                        |p| p.restore(None)
+                    )
+                    .is_err()
+                );
+                let next = db
+                    .change_agent_plan(
+                        &plan.id,
+                        recovered.revision,
+                        "checkpoint_restored",
+                        None,
+                        |p| {
+                            p.reauthorize(&op.id)?;
+                            p.restore(None)
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(next.steps[0].state, TaskState::Pending);
+                assert!(db.claim_tool(&op.id).is_err());
+                assert_eq!(db.tool_request(&op.id).unwrap().status, "cancelled");
+                continue;
+            }
+            assert!(recovered.clone().reauthorize(&op.id).is_err());
             assert_eq!(
                 db.tool_request(&op.id).unwrap().status,
                 if status == "executing" {

@@ -541,3 +541,279 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
     chat.shutdown().await;
     provider.abort();
 }
+
+#[tokio::test]
+async fn pause_and_resume_are_scoped_versioned_and_keep_completed_turns() {
+    let store = Store::memory().unwrap();
+    let chat = Chat::new(store.clone(), vec![Profile::mock()]).unwrap();
+    let router = router_with_chat(chat);
+    let c = store.create_conversation("Synthetic", "mock").unwrap();
+    let (_, plan) = request(
+        &router,
+        "POST",
+        "/v1/agent/plans",
+        "personal",
+        draft(&c.id, None),
+    )
+    .await;
+    let id = plan["id"].as_str().unwrap();
+    let url = format!("/v1/agent/plans/{id}");
+    let (_, started) = request(
+        &router,
+        "POST",
+        &format!("{url}/run"),
+        "personal",
+        json!({"revision":1}),
+    )
+    .await;
+    assert_eq!(started["state"], "running");
+    let other = store.create_workspace("project", "Synthetic").unwrap();
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            &format!("{url}/pause"),
+            &other.id,
+            json!({"revision":started["revision"]})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    for _ in 0..15 {
+        let current = store.agent_plan(id).unwrap();
+        let code = request(
+            &router,
+            "POST",
+            &format!("{url}/pause"),
+            "personal",
+            json!({"revision":current.revision}),
+        )
+        .await
+        .0;
+        if code == StatusCode::OK {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let paused = settled(&store, id).await;
+    assert_eq!(paused.state, TaskState::Paused);
+    let completed = paused
+        .steps
+        .iter()
+        .find(|step| step.spec.id == "first")
+        .unwrap()
+        .turn_id
+        .clone();
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            &format!("{url}/resume"),
+            "personal",
+            json!({"revision":1})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let (code, _) = request(
+        &router,
+        "POST",
+        &format!("{url}/resume"),
+        "personal",
+        json!({"revision":paused.revision}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::ACCEPTED);
+    let done = settled(&store, id).await;
+    assert_eq!(done.state, TaskState::Completed);
+    if let Some(first) = completed {
+        assert_eq!(done.steps[1].turn_id.as_ref(), Some(&first));
+    }
+    assert!(done.steps[1].turn_id.is_some());
+    assert_eq!(done.steps[1].attempts, 1);
+    assert_eq!(done.checkpoint.unwrap().step_id, "second");
+    assert!(
+        store
+            .agent_events(id, 0)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "checkpoint_restored")
+    );
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            &format!("{url}/resume"),
+            "personal",
+            json!({"revision":done.revision})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
+async fn temporary_disconnect_restores_dependencies_within_active_budget() {
+    use xanode_core::provider::Kind;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let unavailable = Profile {
+        kind: Kind::Ollama,
+        endpoint,
+        ..Profile::mock()
+    };
+    let fallback = Profile {
+        id: "alternate".into(),
+        ..Profile::mock()
+    };
+    let store = Store::memory().unwrap();
+    let chat = Chat::new(store.clone(), vec![unavailable, fallback]).unwrap();
+    let router = router_with_chat(chat);
+    let c = store.create_conversation("Synthetic", "mock").unwrap();
+    let (_, plan) = request(
+        &router,
+        "POST",
+        "/v1/agent/plans",
+        "personal",
+        draft(&c.id, None),
+    )
+    .await;
+    let id = plan["id"].as_str().unwrap();
+    let path = format!("/v1/agent/plans/{id}");
+    let started = request(
+        &router,
+        "POST",
+        &format!("{path}/run"),
+        "personal",
+        json!({"revision":1}),
+    )
+    .await;
+    assert_eq!(started.0, StatusCode::ACCEPTED);
+    let failed = settled(&store, id).await;
+    assert_eq!(failed.state, TaskState::Failed);
+    assert_eq!(failed.steps[2].attempts, 0);
+    let too_many = request(
+        &router,
+        "POST",
+        &format!("{path}/resume"),
+        "personal",
+        json!({"revision":failed.revision,"profile_id":"alternate"}),
+    )
+    .await;
+    assert_eq!(too_many.0, StatusCode::CONFLICT);
+    assert_eq!(store.agent_plan(id).unwrap().revision, failed.revision);
+    let mut revision = failed.revision;
+    let mut changed = draft(&c.id, None);
+    changed["limits"] = json!({"max_steps":12,"max_attempts":3,"max_seconds":300});
+    let (_, replanned) = request(
+        &router,
+        "POST",
+        &format!("{path}/replan"),
+        "personal",
+        json!({"revision":revision,"draft":changed}),
+    )
+    .await;
+    revision = replanned["revision"].as_i64().unwrap();
+    let (result, _) = request(
+        &router,
+        "POST",
+        &format!("{path}/resume"),
+        "personal",
+        json!({"revision":revision,"profile_id":"alternate"}),
+    )
+    .await;
+    assert_eq!(result, StatusCode::ACCEPTED);
+    let done = settled(&store, id).await;
+    assert_eq!(done.state, TaskState::Completed);
+    assert_eq!(done.steps[1].attempts, 3);
+    assert_eq!(done.steps[2].attempts, 1);
+}
+
+#[tokio::test]
+async fn idle_provider_stops_before_deadline_and_retains_pending_dependency() {
+    use axum::{
+        Json,
+        routing::{get, post},
+    };
+    use xanode_core::provider::Kind;
+    let provider = Router::new()
+        .route(
+            "/api/tags",
+            get(|| async { Json(json!({"models":[{"name":"fixture"}]})) }),
+        )
+        .route(
+            "/api/show",
+            post(|| async { Json(json!({"capabilities":["completion"]})) }),
+        )
+        .route(
+            "/api/chat",
+            post(|| async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Json(json!({"done":true}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let profile = Profile {
+        kind: Kind::Ollama,
+        endpoint,
+        context_tokens: 16384,
+        max_output_tokens: 4096,
+        ..Profile::mock()
+    };
+    let store = Store::memory().unwrap();
+    let chat = Chat::new(store.clone(), vec![profile]).unwrap();
+    let router = router_with_chat(chat.clone());
+
+    let c = store.create_conversation("Synthetic", "mock").unwrap();
+    let mut input = draft(&c.id, None);
+    input["limits"] = json!({"max_steps":12,"max_attempts":2,"max_seconds":90,"idle_seconds":5});
+    let (_, plan) = request(&router, "POST", "/v1/agent/plans", "personal", input).await;
+    let id = plan["id"].as_str().unwrap();
+    let url = format!("/v1/agent/plans/{id}");
+    let start = request(
+        &router,
+        "POST",
+        &format!("{url}/run"),
+        "personal",
+        json!({"revision":1}),
+    )
+    .await;
+    assert_eq!(start.0, StatusCode::ACCEPTED);
+    let stopped = settled(&store, id).await;
+    assert_eq!(stopped.state, TaskState::Blocked);
+    assert_eq!(
+        stopped.steps[1].error.as_deref(),
+        Some("no_provider_progress")
+    );
+    assert_eq!(stopped.steps[2].attempts, 0);
+    let (status, snapshot) = request(
+        &router,
+        "GET",
+        &format!("{url}/checkpoint"),
+        "personal",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(snapshot["references"][0]["error"], "no_provider_progress");
+    let other = store.create_workspace("project", "Synthetic").unwrap();
+    assert_eq!(
+        request(
+            &router,
+            "GET",
+            &format!("{url}/checkpoint"),
+            &other.id,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    provider.abort();
+}

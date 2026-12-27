@@ -117,15 +117,107 @@ async fn stream(
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(10))))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handoff {
+    revision: i64,
+    profile_id: Option<String>,
+    review_request_id: Option<String>,
+}
+
+async fn activity_snapshot(
+    ScopedChat(chat): ScopedChat,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let plan = chat.store().agent_plan(&id)?;
+    let mut pointers = Vec::new();
+    for step in &plan.steps {
+        let Some(id) = &step.turn_id else { continue };
+        let Ok(turn) = chat.store().turn(id) else {
+            continue;
+        };
+        if turn.conversation_id != plan.conversation_id {
+            return Err(StoreError::Conflict.into());
+        }
+        let summaries = chat.store().compact_revisions(id)?;
+        pointers.push(serde_json::json!({"step_id":step.spec.id,"turn_id":id,"tool_request_id":step.request_id,
+        "error":step.error,"usage":turn.usage,"summary_revision":summaries.len(),"sources":summaries.last().map(|s|&s["sources"])}));
+    }
+    Ok(Json(
+        serde_json::json!({"plan_id":id,"workspace_id":chat.store().workspace_id(),"conversation_id":plan.conversation_id,"revision":plan.revision,"references":pointers}),
+    ))
+}
+
+async fn pause(
+    ScopedChat(chat): ScopedChat,
+    Path(id): Path<String>,
+    Json(revision): Json<Revision>,
+) -> Result<Json<AgentPlan>, ApiError> {
+    let runs = chat.agent_runs().lock().await;
+    let plan = chat.store().agent_plan(&id)?;
+    if plan.revision != revision.revision || plan.state != TaskState::Running {
+        return Err(StoreError::Conflict.into());
+    }
+    let (_, pause) = runs.get(&id).ok_or(StoreError::Conflict)?;
+    pause.cancel();
+    Ok(Json(plan))
+}
+
+async fn resume(
+    ScopedChat(chat): ScopedChat,
+    Path(id): Path<String>,
+    Json(input): Json<Handoff>,
+) -> Result<(StatusCode, Json<AgentPlan>), ApiError> {
+    let plan = chat.store().agent_plan(&id)?;
+    if !matches!(
+        plan.state,
+        TaskState::Paused | TaskState::Blocked | TaskState::Failed
+    ) {
+        return Err(StoreError::Conflict.into());
+    }
+    launch(chat, id, input).await
+}
+
 async fn run(
     ScopedChat(chat): ScopedChat,
     Path(id): Path<String>,
     Json(revision): Json<Revision>,
 ) -> Result<(StatusCode, Json<AgentPlan>), ApiError> {
+    launch(
+        chat,
+        id,
+        Handoff {
+            revision: revision.revision,
+            profile_id: None,
+            review_request_id: None,
+        },
+    )
+    .await
+}
+async fn launch(
+    chat: Chat,
+    id: String,
+    revision: Handoff,
+) -> Result<(StatusCode, Json<AgentPlan>), ApiError> {
     let plan = chat.store().agent_plan(&id)?;
-    chat.profile(&plan.profile_id)?;
+    let next = revision.profile_id.as_deref().unwrap_or(&plan.profile_id);
+    let target = chat.profile(next)?;
+    if next != plan.profile_id && (target.context_tokens <= target.max_output_tokens + 96) {
+        return Err(StoreError::Conflict.into());
+    }
+    if next != plan.profile_id
+        && (target.worker_id.is_some()
+            || plan
+                .steps
+                .iter()
+                .any(|s| s.state != TaskState::Completed && s.spec.required_tool.is_some()))
+    {
+        return Err(StoreError::Conflict.into());
+    }
+    let restoring = plan.state != TaskState::Pending;
+    let pause = CancellationToken::new();
     let mut runs = chat.agent_runs().lock().await;
-    if runs.contains_key(&id) || plan.ready_step().is_none() {
+    if runs.contains_key(&id) {
         return Err(StoreError::Conflict.into());
     }
     let cancel = chat.shutdown_token();
@@ -139,24 +231,24 @@ async fn run(
     let plan = chat.store().change_agent_plan(
         &id,
         revision.revision,
-        "execution_started",
+        if restoring {
+            "checkpoint_restored"
+        } else {
+            "execution_started"
+        },
         None,
         |plan| {
-            if matches!(
-                plan.state,
-                TaskState::Running | TaskState::Completed | TaskState::Cancelled
-            ) {
-                return Err(StoreError::Conflict);
+            if let Some(request) = &revision.review_request_id {
+                plan.reauthorize(request)?;
             }
-            plan.state = TaskState::Running;
-            Ok(())
+            plan.restore(revision.profile_id.as_deref())
         },
     )?;
-    runs.insert(id.clone(), cancel.clone());
+    runs.insert(id.clone(), (cancel.clone(), pause.clone()));
     drop(runs);
     let initial = plan.clone();
     tokio::spawn(async move {
-        if execute(&chat, initial, &cancel).await.is_err() {
+        if execute(&chat, initial, &cancel, &pause).await.is_err() {
             // A storage error is never evidence of completion or safe replay.
             if let Ok(current) = chat.store().agent_plan(&id) {
                 let _ = chat.store().change_agent_plan(
@@ -190,7 +282,10 @@ async fn cancel(
 ) -> Result<Json<AgentPlan>, ApiError> {
     let plan = chat.store().agent_plan(&id)?;
     let runs = chat.agent_runs().lock().await;
-    if let Some(token) = runs.get(&id) {
+    if plan.revision != revision.revision {
+        return Err(StoreError::Conflict.into());
+    }
+    if let Some((token, _)) = runs.get(&id) {
         token.cancel();
         return Ok(Json(plan));
     }
@@ -220,19 +315,34 @@ async fn wait_turn(
     initial: Turn,
     cancel: &CancellationToken,
     deadline: Instant,
+    idle: Duration,
 ) -> Result<Turn, StoreError> {
     let id = initial.id.clone();
     let Some(mut updates) = chat.agent_turn_updates(&id).await else {
         return chat.store().turn(&id);
     };
+    let mut progress = None;
+    let mut until = Instant::now() + idle;
+    let mut stalled = false;
     loop {
         let current = updates.borrow_and_update().clone();
+        let fingerprint = (
+            current.text.len(),
+            current.activities.len(),
+            current.reasoning.as_ref().map(String::len),
+            current.phase.clone(),
+        );
+        if progress.as_ref() != Some(&fingerprint) {
+            progress = Some(fingerprint);
+            until = Instant::now() + idle;
+        }
         if current.status != "partial" {
             return Ok(current);
         }
         tokio::select! {biased;
             _=cancel.cancelled()=>break,
             _=tokio::time::sleep_until(deadline)=>break,
+            _=tokio::time::sleep_until(until),if current.phase!="awaiting_permission"=>{stalled=true;break},
             changed=updates.changed()=>if changed.is_err(){return chat.store().turn(&id);},
         }
     }
@@ -248,16 +358,23 @@ async fn wait_turn(
         }
     })
     .await;
-    chat.store().turn(&id)
+    let mut snapshot = chat.store().turn(&id)?;
+    if stalled && snapshot.status == "cancelled" {
+        snapshot.error = Some("no_provider_progress".into());
+    }
+    Ok(snapshot)
 }
 
 async fn execute(
     chat: &Chat,
     mut plan: AgentPlan,
     cancel: &CancellationToken,
+    pause: &CancellationToken,
 ) -> Result<(), StoreError> {
-    let deadline = Instant::now() + Duration::from_secs(plan.limits.max_seconds);
-    while !cancel.is_cancelled() && Instant::now() < deadline {
+    let mut since = Instant::now();
+    let deadline = since
+        + Duration::from_millis((plan.limits.max_seconds * 1000).saturating_sub(plan.elapsed_ms));
+    while !cancel.is_cancelled() && !pause.is_cancelled() && Instant::now() < deadline {
         let Some(id) = plan.ready_step() else {
             break;
         };
@@ -349,7 +466,14 @@ async fn execute(
                     Some(&id),
                     |_| Ok(()),
                 )?;
-                let turn = wait_turn(chat, turn, cancel, deadline).await?;
+                let turn = wait_turn(
+                    chat,
+                    turn,
+                    cancel,
+                    deadline,
+                    Duration::from_secs(plan.limits.idle_seconds),
+                )
+                .await?;
                 let receipt = match &step.spec.required_tool {
                     Some(name) => chat.store().agent_tool_receipt(&turn.id, name)?,
                     None => None,
@@ -367,6 +491,10 @@ async fn execute(
                         false,
                         true,
                     )
+                } else if turn.error.as_deref() == Some("no_provider_progress")
+                    && !turn.activities.iter().any(|a| a.kind == "tool")
+                {
+                    (TaskState::Blocked, turn.error, None, false, true)
                 } else if turn.status == "cancelled" {
                     (
                         if cancel.is_cancelled() {
@@ -433,6 +561,23 @@ async fn execute(
             }
             Err(error) => (TaskState::Blocked, Some(error.1.into()), None, false, false),
         };
+        let progress = if has_turn {
+            let turn = chat.store().turn(&turn_id)?;
+            let compacted = turn.activities.iter().any(|a| a.kind == "context");
+            let usage = turn.usage.unwrap_or_default();
+            Some(xanode_core::agent::Progress {
+                turn_id: turn_id.clone(),
+                step_id: id.clone(),
+                prompt_tokens: usage.prompt_tokens,
+                output_tokens: usage.output_tokens,
+                context_tokens: usage.effective_context_tokens,
+                completion_reason: usage.completion_reason,
+                compacted,
+                restored: false,
+            })
+        } else {
+            None
+        };
         plan = chat.store().change_agent_plan(
             &plan.id,
             plan.revision,
@@ -448,6 +593,13 @@ async fn execute(
                     .iter_mut()
                     .find(|step| step.spec.id == id)
                     .ok_or(StoreError::NotFound)?;
+                plan.elapsed_ms = plan
+                    .elapsed_ms
+                    .saturating_add(since.elapsed().as_millis() as u64);
+                since = Instant::now();
+                if let Some(checkpoint) = progress {
+                    plan.checkpoint = Some(checkpoint);
+                }
                 step.state = state;
                 step.error = error;
                 step.request_id = receipt;
@@ -473,14 +625,50 @@ async fn execute(
     chat.store().change_agent_plan(
         &plan.id,
         plan.revision,
-        "execution_finished",
+        if pause.is_cancelled()
+            && !cancel.is_cancelled()
+            && plan.ready_step().is_some()
+            && Instant::now() < deadline
+        {
+            "paused"
+        } else {
+            "execution_finished"
+        },
         None,
         |plan| {
-            plan.finish_execution(cancel.is_cancelled(), Instant::now() >= deadline);
+            plan.elapsed_ms = plan
+                .elapsed_ms
+                .saturating_add(since.elapsed().as_millis() as u64);
+            if pause.is_cancelled()
+                && !cancel.is_cancelled()
+                && Instant::now() < deadline
+                && plan.ready_step().is_some()
+            {
+                plan.state = TaskState::Paused;
+            } else {
+                plan.finish_execution(cancel.is_cancelled(), Instant::now() >= deadline);
+            }
             Ok(())
         },
     )?;
     Ok(())
+}
+
+/// Owner-only bounded rehydration. Never turn evidence into a callable command.
+async fn evidence(
+    ScopedChat(chat): ScopedChat,
+    Path((id, turn, index)): Path<(String, String, u32)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let plan = chat.store().agent_plan(&id)?;
+    if !plan
+        .steps
+        .iter()
+        .any(|s| s.turn_id.as_deref() == Some(&turn))
+        || chat.store().turn(&turn)?.conversation_id != plan.conversation_id
+    {
+        return Err(StoreError::NotFound.into());
+    }
+    Ok(Json(chat.store().original_result(&turn, index)?))
 }
 
 pub fn routes(chat: Chat) -> Router {
@@ -489,7 +677,15 @@ pub fn routes(chat: Chat) -> Router {
         .route("/v1/agent/plans/{id}", get(get_plan))
         .route("/v1/agent/plans/{id}/replan", post(replan))
         .route("/v1/agent/plans/{id}/run", post(run))
+        .route("/v1/agent/plans/{id}/checkpoint", get(activity_snapshot))
+        .route("/v1/agent/plans/{id}/pause", post(pause))
+        .route("/v1/agent/plans/{id}/resume", post(resume))
+        .route("/v1/agent/plans/{id}/stop", post(cancel))
         .route("/v1/agent/plans/{id}/cancel", post(cancel))
+        .route(
+            "/v1/agent/plans/{id}/evidence/{turn}/{index}",
+            get(evidence),
+        )
         .route("/v1/agent/plans/{id}/events", get(events))
         .route("/v1/agent/plans/{id}/stream", get(stream))
         .with_state(chat)
