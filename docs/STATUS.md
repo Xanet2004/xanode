@@ -10,6 +10,7 @@ Last reviewed: 2026-12-27 · v0.8.2 local work, v0.8.1 published.
 
 - Conversation-scoped graph pages expose task state, dependencies and errors. The model can propose revision-checked batches (12 rows per call, 32 per graph), including parents, without restating unrelated work. Agent requests for run, resume or cancellation are suggestions. Only owner actions dispatch the runner. A complete text-only draft is restricted to pending steps without tools or links to existing tasks.
 - Targeted GNU release tests passed (15 desktop, 18 server, 9 agent). The synthetic provider inspected and extended the graph. The in-memory Core served a real pending operation linked to its task turn and exercised approval and denial. Desktop tests rejected stale, mismatched and remote decisions. Live physical permission interaction remains pending.
+- The first hosted Ubuntu run failed on a discarded egui texture update after the panel bounds assertions. The headless fixture now consumes that update like the other desktop tests.
 - Next: verify the source-only candidate on hosted Windows/MSVC and Linux, repository quality and portable lifecycle. Publish after the mandatory gates pass. v0.8.3 depends on that gate.
 
 | Field | Status |

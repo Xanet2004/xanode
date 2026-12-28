@@ -577,7 +577,7 @@ mod tests {
         panel.expanded.insert("a".into());
         panel.expanded.insert("a:g".into());
         for width in [415., 192., 245., 192., 400.] {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(width);
                 ui.set_height(350.);
                 panel.render(ui, true, "fixture", "mock");
@@ -587,7 +587,9 @@ mod tests {
                     ui.min_rect()
                 );
                 assert!(ui.min_rect().height() <= 351.);
-            });
+            })
+            .textures_delta
+            .clear();
         }
     }
 
