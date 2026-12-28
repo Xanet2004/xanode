@@ -457,6 +457,16 @@ async fn tool_receipt_is_required_and_actual_approval_controls_completion() {
         .unwrap();
         let path = format!("/v1/tool-requests/{proposal}");
         let (_, view) = request(&router, "GET", &path, "personal", Value::Null).await;
+        assert_eq!(
+            view["turn_id"],
+            store.agent_plan(id).unwrap().steps[1]
+                .turn_id
+                .as_deref()
+                .unwrap()
+        );
+        assert_eq!(view["status"], "pending");
+        assert_eq!(view["id"], proposal);
+        assert!(view["arguments"].is_object());
         assert_eq!(store.workspace_memory().list().unwrap().len(), 0);
         assert!(
             request(
@@ -563,6 +573,14 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
                 assert_eq!(tools.len(),1);
                 let steps=if malformed{json!([{"id":"a","title":"Setup","parent":"a","dependencies":["a"]}])}else{json!([{"title":"Web","subtasks":["React setup","Connect API"]},{"title":"Service","subtasks":["Spring Boot setup"]}])};
                 json!({"content":"discarded intermediate planning text","tool_calls":[{"function":{"name":"agent_plan","arguments":{"title":if last["role"]=="tool"{"Corrected"}else{"First"},"steps":steps}}}]})
+            }else if last["content"].as_str().is_some_and(|s|s.contains("Inspect fixture")){
+                assert!(tools.iter().any(|t|t["function"]["name"]=="agent_tasks"));
+                let (id,_)=state.lock().unwrap().clone().unwrap();
+                json!({"tool_calls":[{"function":{"name":"agent_tasks","arguments":{"plan_id":id}}}]})
+            }else if last["role"]=="tool" && last["content"].as_str().is_some_and(|s|s.contains("Review draft")){
+                let view:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+                assert_eq!(view["steps"][1]["dependencies"],json!(["draft"]));
+                json!({"tool_calls":[{"function":{"name":"agent_replan","arguments":{"plan_id":view["id"],"revision":view["revision"],"merge":true,"steps":[{"id":"checks","title":"Checks","instruction":"Check report"},{"id":"spell","parent":"checks","title":"Spell check","instruction":"Review spelling","dependencies":["review"]}]}}}]})
             }else if last["role"]=="tool"{let actual:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert_eq!(actual["success"],true);json!({"content":"A verified plan is ready for owner execution."})}
                 else if last["content"].as_str().unwrap_or_default().contains("Hello") {assert!(!has_plan);json!({"content":"Hello fixture"})}
                 else if last["content"].as_str().unwrap_or_default().contains("React") {json!({"content":"**Fase 1: Setup**\nPaso 1.1 - Initialize React\nPaso 1.2 - Connect Spring Boot"})}
@@ -765,6 +783,7 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
         "Hello",
         "Investigate the issue and document the proposed corrections",
         "Revise the plan to add a review step",
+        "Inspect fixture",
     ]
     .iter()
     .enumerate()
@@ -812,7 +831,7 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
             .unwrap()[0]
             .steps
             .len(),
-        2
+        4
     );
     chat.shutdown().await;
     provider.abort();

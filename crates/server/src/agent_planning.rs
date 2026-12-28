@@ -145,6 +145,24 @@ fn reply_checklist(text: &str) -> Option<Checklist> {
 }
 
 pub(crate) fn from_reply(text: &str, require_groups: bool) -> Option<(ToolCall, bool)> {
+    if !require_groups
+        && text.trim().starts_with('{')
+        && let Ok(proposal) = serde_json::from_str::<Proposal>(text)
+        && proposal.existing_task.is_none()
+        && proposal
+            .steps
+            .iter()
+            .all(|step| step.required_tool.is_none())
+    {
+        return Some((
+            ToolCall {
+                id: "draft".into(),
+                name: "agent_plan".into(),
+                arguments: json!({"title":proposal.title,"objective":proposal.objective,"steps":proposal.steps}),
+            },
+            false,
+        ));
+    }
     if let Some(input) = reply_checklist(text) {
         return Some((
             ToolCall {
@@ -498,10 +516,13 @@ pub(crate) fn definitions(existing: bool) -> Vec<Value> {
         vec!["title", "objective", "steps"],
     )];
     if existing {
+        tools.push(definition("agent_tasks","Read saved task IDs, dependencies, progress and errors. Start at offset 0. Use the current revision before editing.",json!({"plan_id":{"type":"string"},"offset":{"type":"integer","minimum":0}}),vec!["plan_id"]));
+        tools.push(definition("agent_request","Request owner review of run, continue or cancel. Never executes or cancels work.",json!({"plan_id":{"type":"string"},"revision":{"type":"integer"},"action":{"type":"string","enum":["run","continue","cancel"]},"step_id":{"type":"string"}}),vec!["plan_id","revision","action"]));
         let mut replan = base;
+        replan["merge"] = json!({"type":"boolean","description":"true: add or replace only supplied rows. false: replace the graph."});
         replan["plan_id"] = json!({"type":"string"});
         replan["revision"] = json!({"type":"integer"});
-        tools.push(definition("agent_replan","Revise a current idle plan when requirements change. Keep completed and uncertain operation steps unchanged. Use the exact plan ID and revision.",replan,vec!["plan_id","revision","title","objective","steps"]));
+        tools.push(definition("agent_replan","Inspect with agent_tasks first. Use merge=true for additions or edits, up to 12 complete rows per call, 32 total. Keep attempted steps.",replan,vec!["plan_id","revision","steps"]));
     }
     tools
 }
@@ -520,9 +541,108 @@ struct Proposal {
 struct RevisionProposal {
     plan_id: String,
     revision: i64,
-    title: String,
-    objective: String,
+    title: Option<String>,
+    objective: Option<String>,
+    #[serde(default)]
+    merge: bool,
     steps: Vec<StepSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    plan_id: String,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerRequest {
+    plan_id: String,
+    revision: i64,
+    action: String,
+    step_id: Option<String>,
+}
+
+pub(crate) fn inspect(chat: &Chat, turn: &Turn, call: &ToolCall) -> Value {
+    let Ok(page) = serde_json::from_value::<Page>(call.arguments.clone()) else {
+        return json!({"error":"invalid_page","detail":"Use plan_id and optional nonnegative offset."});
+    };
+    let Ok(plan) = chat.store().agent_plan(&page.plan_id) else {
+        return json!({"error":"plan_not_found"});
+    };
+    if plan.conversation_id != turn.conversation_id || page.offset >= plan.steps.len() {
+        return json!({"error":"plan_or_page_not_found"});
+    }
+    let mut rows = vec![];
+    for step in plan.steps.iter().skip(page.offset).take(4) {
+        let row = json!({"id":step.spec.id,"title":step.spec.title,"instruction":xanode_core::continuity::excerpt(&step.spec.instruction,160),"parent":step.spec.parent,"dependencies":step.spec.dependencies,"required_tool":step.spec.required_tool,"state":step.state,"attempts":step.attempts,"error":step.error});
+        rows.push(row);
+    }
+    let next = page.offset + rows.len();
+    json!({"id":plan.id,"revision":plan.revision,"state":plan.state,"steps":rows,"next_offset":(next<plan.steps.len()).then_some(next)})
+}
+
+// A model request is only a conversation-scoped suggestion. The owner command
+// path rechecks the revision and the runner still verifies individual receipts.
+pub(crate) fn request(chat: &Chat, turn: &Turn, call: &ToolCall) -> Value {
+    let Ok(input) = serde_json::from_value::<OwnerRequest>(call.arguments.clone()) else {
+        return json!({"error":"invalid_owner_request"});
+    };
+    let Ok(plan) = chat.store().agent_plan(&input.plan_id) else {
+        return json!({"error":"plan_not_found"});
+    };
+    if plan.conversation_id != turn.conversation_id || plan.revision != input.revision {
+        return json!({"error":"plan_scope_or_revision_mismatch"});
+    }
+    let command = match input.action.as_str() {
+        "cancel" if input.step_id.is_none() => "Cancel plan",
+        "continue" | "run" if input.step_id.is_none() => "Run or resume plan",
+        "run"
+            if plan
+                .steps
+                .iter()
+                .any(|s| Some(&s.spec.id) == input.step_id.as_ref()) =>
+        {
+            "Run selected step"
+        }
+        _ => return json!({"error":"invalid_owner_request"}),
+    };
+    json!({"status":"owner_review_required","operation":command,"plan_id":plan.id,"step_id":input.step_id,"executed":false})
+}
+
+fn revised_steps(
+    previous: &xanode_core::agent::AgentPlan,
+    changes: Vec<StepSpec>,
+    merge: bool,
+) -> Result<Vec<StepSpec>, &'static str> {
+    if changes.is_empty() || changes.len() > 12 {
+        return Err("Supply 1-12 rows per proposal. Use merge=true to expand in later turns.");
+    }
+    if !merge {
+        return Ok(changes);
+    }
+    let mut steps = previous
+        .steps
+        .iter()
+        .map(|s| s.spec.clone())
+        .collect::<Vec<_>>();
+    let mut seen = std::collections::HashSet::new();
+    for change in changes {
+        if !seen.insert(change.id.clone()) {
+            return Err("Supply each changed ID exactly once.");
+        }
+        if let Some(step) = steps.iter_mut().find(|step| step.id == change.id) {
+            *step = change;
+        } else {
+            steps.push(change);
+        }
+    }
+    if steps.len() > 32 {
+        return Err("A plan supports 32 rows. Use another plan for additional tasks.");
+    }
+    Ok(steps)
 }
 
 pub(crate) fn record(chat: &Chat, turn: &Turn, call: &ToolCall, grouped: bool) -> Value {
@@ -537,6 +657,9 @@ pub(crate) fn record(chat: &Chat, turn: &Turn, call: &ToolCall, grouped: bool) -
             Err(detail) => return json!({"error":"invalid_plan_arguments","detail":detail}),
         };
         let mut limits = Limits::default();
+        if !grouped && input.steps.len() > 12 {
+            return json!({"error":"plan_size_limit","detail":"Supply at most 12 rows, then append with agent_replan and merge=true."});
+        }
         if grouped {
             // The graph validator counts both structural rows and executable steps.
             // Allocate only the extra rows needed for these validated groups.
@@ -564,16 +687,22 @@ pub(crate) fn record(chat: &Chat, turn: &Turn, call: &ToolCall, grouped: bool) -
         if previous.conversation_id != turn.conversation_id {
             return json!({"error":"plan_scope_denied"});
         }
+        let steps = match revised_steps(&previous, input.steps, input.merge) {
+            Ok(steps) => steps,
+            Err(detail) => return json!({"error":"invalid_plan_batch","detail":detail}),
+        };
+        let mut limits = previous.limits;
+        limits.max_steps = limits.max_steps.max(steps.len());
         chat.store().replan_agent_from_turn(
             &input.plan_id,
             input.revision,
             PlanDraft {
-                title: input.title,
-                objective: input.objective,
+                title: input.title.unwrap_or(previous.title),
+                objective: input.objective.unwrap_or(previous.objective),
                 conversation_id: previous.conversation_id,
                 profile_id: previous.profile_id,
-                steps: input.steps,
-                limits: previous.limits,
+                steps,
+                limits,
                 existing_task: None,
             },
             Some(&turn.id),
@@ -597,6 +726,20 @@ pub(crate) fn record(chat: &Chat, turn: &Turn, call: &ToolCall, grouped: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_only_proposals_cannot_select_operations_or_existing_tasks() {
+        let mut draft = json!({"title":"Report","objective":"Draft","steps":[{"id":"a","title":"Draft","instruction":"Write it"}]});
+        assert!(from_reply(&draft.to_string(), false).is_some());
+        draft["steps"][0]["required_tool"] = json!("file_write");
+        assert!(from_reply(&draft.to_string(), false).is_none());
+        draft["steps"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("required_tool");
+        draft["existing_task"] = json!({"id":"other","revision":1});
+        assert!(from_reply(&draft.to_string(), false).is_none());
+    }
+
     #[test]
     fn only_a_single_complete_checklist_can_be_imported() {
         let raw = r#"{"title":"Web","steps":[{"title":"React","subtasks":["Create gallery","Test routing"]}]}"#;

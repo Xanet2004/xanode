@@ -110,6 +110,23 @@ pub(crate) fn configured_origin() -> String {
 mod connection_tests {
     use super::*;
     #[test]
+    fn permission_decisions_require_a_matching_live_local_request() {
+        let mut turn:Turn=serde_json::from_value(json!({"id":"turn","assistant_message_id":"message","status":"partial","text":"","activities":[{"id":1,"kind":"permission","status":"pending","reference":"request"}]})).unwrap();
+        let request = json!({"id":"request","turn_id":"turn","status":"pending","name":"file_read","nonce":"one","digest":"digest"});
+        assert!(turn.can_decide(&request, ""));
+        assert!(!turn.can_decide(&request, "remote"));
+        for field in ["id", "turn_id", "status", "nonce", "digest"] {
+            let mut invalid = request.clone();
+            invalid[field] = Value::Null;
+            assert!(!turn.can_decide(&invalid, ""));
+        }
+        let mut decision = turn.activities[0].clone();
+        decision.status = "denied".into();
+        turn.activities.push(decision);
+        assert!(turn.pending_permission().is_none());
+    }
+
+    #[test]
     fn markdown_does_not_load_untrusted_images_or_local_links() {
         let value = safe_markdown(
             "# Heading\n![image](https://example.com/tracker.png)\n[local](file:///private.txt)\n[docs](https://example.com/docs)\n`code`",
@@ -383,6 +400,33 @@ struct Turn {
     #[serde(default)]
     reasoning: Option<String>,
 }
+impl Turn {
+    fn pending_permission(&self) -> Option<&String> {
+        if self.status != "partial" {
+            return None;
+        }
+        self.activities
+            .iter()
+            .rev()
+            .find(|event| event.kind == "permission")
+            .filter(|event| event.status == "pending")?
+            .reference
+            .as_ref()
+    }
+
+    fn can_decide(&self, proposal: &Value, token: &str) -> bool {
+        token.is_empty()
+            && self
+                .pending_permission()
+                .is_some_and(|id| proposal["id"] == *id)
+            && proposal["turn_id"] == self.id
+            && proposal["status"] == "pending"
+            && ["digest", "nonce", "name"]
+                .iter()
+                .all(|&key| proposal[key].as_str().is_some_and(|v| !v.is_empty()))
+    }
+}
+
 #[derive(Clone, Deserialize)]
 struct Activity {
     id: i64,
@@ -2817,13 +2861,12 @@ impl eframe::App for ChatApp {
             let mut permission_decision = None;
             let mut preview_request = None;
             let mut reuse_request = None;
-            if let Some(turn)=self.live.as_ref().filter(|turn|turn.status=="partial")
-                && let Some(reference)=turn.activities.iter().rev().find(|a|a.kind=="permission")
-                    .filter(|a|a.status=="pending").and_then(|a|a.reference.as_ref()){
+            if let Some(turn)=self.live.as_ref()
+                && let Some(reference)=turn.pending_permission(){
                 ui.group(|ui|{
                     ui.strong(format!("Permission required · {} · This request only",self.agent.waiting_task(&turn.id).unwrap_or("Current chat turn")));
                     if !self.client.token.is_empty(){ui.label("Review permission on the Core device.");}
-                                        else if let Some(proposal)=&self.proposal && proposal["id"].as_str()==Some(reference) && proposal["turn_id"]==turn.id && proposal["status"]=="pending"{
+                                        else if let Some(proposal)=self.proposal.as_ref().filter(|value|turn.can_decide(value,&self.client.token)){
                                             ui.label(proposal["name"].as_str().unwrap_or("Tool request"));
                                             egui::ScrollArea::vertical().id_salt(reference).max_height(90.).show(ui,|ui|{
                                                 ui.add(egui::Label::new(egui::RichText::new(serde_json::to_string_pretty(&proposal["arguments"]).unwrap_or_default()).monospace()).wrap());
