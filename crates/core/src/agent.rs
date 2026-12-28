@@ -244,11 +244,30 @@ impl AgentPlan {
     }
 
     pub fn ready_step(&self) -> Option<String> {
+        self.ready_step_in(None)
+    }
+
+    /// The owner may restrict a run to one node and its descendants.
+    pub fn ready_step_in(&self, root: Option<&str>) -> Option<String> {
         self.steps
             .iter()
             .find(|step| {
                 step.state == TaskState::Pending
                     && !self.is_group(&step.spec.id)
+                    && root.is_none_or(|id| {
+                        let mut node = Some(step.spec.id.as_str());
+                        while let Some(key) = node {
+                            if key == id {
+                                return true;
+                            }
+                            node = self
+                                .steps
+                                .iter()
+                                .find(|s| s.spec.id == key)
+                                .and_then(|s| s.spec.parent.as_deref());
+                        }
+                        false
+                    })
                     && step.attempts < self.limits.max_attempts
                     && step.spec.dependencies.iter().all(|id| {
                         self.steps.iter().any(|candidate| {

@@ -47,6 +47,27 @@ fn main() {
         .is_ok_and(|status| status.code() == Some(1))
     {
         revision.push_str("-dirty");
+        // Local previews can share both the package version and HEAD.
+        if let Ok(diff) = Command::new("git")
+            .args([
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--binary",
+                "HEAD",
+                "--",
+                ":/crates",
+                ":/apps/desktop/native/src",
+                ":/scripts/build-info.rs",
+            ])
+            .output()
+            && diff.status.success()
+        {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            diff.stdout.hash(&mut hash);
+            revision.push_str(&format!("-{:016x}", hash.finish()));
+        }
     }
     println!("cargo:rustc-env=XANODE_BUILD_ID={revision}");
 }

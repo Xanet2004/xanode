@@ -487,7 +487,7 @@ enum Update {
     Proposal(Value),
     Workspaces(Vec<Workspace>, Vec<String>, Value),
     Project(Value),
-    AgentPlans(String, Result<Vec<crate::agent_panel::Plan>>, bool),
+    AgentPlans(u64, String, Result<Vec<crate::agent_panel::Plan>>, bool),
     ProjectDiff(Value),
     ProjectTestPreview(Value),
     VoiceCatalog(crate::voice::VoiceCatalog),
@@ -612,6 +612,9 @@ pub struct ChatApp {
     receiver: mpsc::Receiver<Update>,
     memory: MemoryPanel,
     settings_open: bool,
+    chat_options: bool,
+    app_options: bool,
+    agent_epoch: u64,
     connection_open: bool,
     sidebar_open: bool,
     project_navigation_open: bool,
@@ -672,6 +675,9 @@ impl ChatApp {
         self.storage_status = Value::Null;
         self.project_status = Value::Null;
         self.agent = Default::default();
+        self.agent_epoch = self.agent_epoch.wrapping_add(1);
+        self.chat_options = false;
+        self.voice_settings_open = false;
         self.project_draft = ProjectDraft::default();
         self.online = false;
         self.conversations.clear();
@@ -750,6 +756,9 @@ impl ChatApp {
             receiver,
             memory: MemoryPanel::default(),
             settings_open: false,
+            chat_options: false,
+            app_options: false,
+            agent_epoch: 0,
             connection_open: false,
             sidebar_open: true,
             project_navigation_open: false,
@@ -844,6 +853,9 @@ impl ChatApp {
         self.receiver = receiver;
         self.client.workspace = id;
         self.agent = Default::default();
+        self.agent_epoch = self.agent_epoch.wrapping_add(1);
+        self.chat_options = false;
+        self.voice_settings_open = false;
         self.conversations.clear();
         self.selected.clear();
         self.messages.clear();
@@ -869,7 +881,519 @@ impl ChatApp {
         self.catalog(ctx);
         self.load_workspaces(ctx);
     }
-    fn render_voice(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, enabled: bool) {
+    fn app_settings(&mut self, ctx: &egui::Context) {
+        let theme = self.health.theme;
+        let mut app_options = self.app_options;
+        egui::Window::new("Application settings")
+            .open(&mut app_options)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Desktop {}", env!("CARGO_PKG_VERSION")))
+                        .on_hover_text(env!("XANODE_BUILD_ID"));
+                    if let Connection::Online(version) | Connection::Incompatible(version) =
+                        self.health.connection()
+                    {
+                        ui.label(format!("Core {version}"));
+                    }
+
+                    if crate::launcher::local_address(&self.client.origin).is_some()
+                        && ui.button("Stop local Core").clicked()
+                    {
+                        crate::launcher::stop_local_core();
+                    }
+                    if theme
+                        .action(
+                            ui,
+                            if theme == Theme::Dark {
+                                "Light theme"
+                            } else {
+                                "Dark theme"
+                            },
+                        )
+                        .clicked()
+                    {
+                        self.health.set_theme(
+                            ctx,
+                            if theme == Theme::Dark {
+                                Theme::Light
+                            } else {
+                                Theme::Dark
+                            },
+                        );
+                    }
+                });
+                if ui.button("Server connection").clicked() {
+                    self.app_options = false;
+                    self.connection_open = !self.connection_open;
+                }
+                if ui.button("Memories").clicked() {
+                    self.app_options = false;
+                    self.memory.open = !self.memory.open;
+                }
+                if (self.client.origin.starts_with("http://127.0.0.1:")
+                    || self.client.origin.starts_with("http://localhost:"))
+                    && ui.button("Workspaces").clicked()
+                {
+                    self.app_options = false;
+                    self.workspace_open = !self.workspace_open;
+                    if self.workspace_open {
+                        self.load_workspaces(ctx);
+                    }
+                }
+                if (self.client.origin.starts_with("http://127.0.0.1:")
+                    || self.client.origin.starts_with("http://localhost:"))
+                    && ui.button("Model settings").clicked()
+                {
+                    self.app_options = false;
+                    self.settings_open = !self.settings_open;
+                }
+                if theme.action(ui, "Refresh models").clicked() {
+                    self.catalog(ctx);
+                }
+
+                if ui.button("Close settings").clicked() {
+                    self.app_options = false;
+                }
+            });
+        self.app_options &= app_options;
+    }
+    fn conversation_settings(&mut self, ctx: &egui::Context, local: bool) {
+        let partial = self.partial();
+        let mut options = self.chat_options;
+        egui::Window::new("Conversation settings")
+            .open(&mut options)
+            .default_width(345.)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.label(
+                    self.conversations
+                        .iter()
+                        .find(|c| c.id == self.selected)
+                        .map(|c| c.title.as_str())
+                        .unwrap_or("Conversation"),
+                );
+                if ui
+                    .add_enabled(
+                        !self.busy && partial.is_none() && !self.agent.running(),
+                        egui::Button::new("Refresh conversation"),
+                    )
+                    .clicked()
+                {
+                    self.history(ctx, self.selected.clone(), None);
+                }
+                ui.separator();
+                ui.label("Send shortcut");
+                let old_shortcut = self.send_shortcut;
+                egui::ComboBox::from_id_salt("send-shortcut")
+                    .selected_text(self.send_shortcut.label())
+                    .show_ui(ui, |ui| {
+                        for shortcut in [
+                            SendShortcut::Enter,
+                            SendShortcut::ShiftEnter,
+                            SendShortcut::CtrlEnter,
+                        ] {
+                            ui.selectable_value(
+                                &mut self.send_shortcut,
+                                shortcut,
+                                shortcut.label(),
+                            );
+                        }
+                    });
+                if ui
+                    .add_enabled(
+                        self.online && !self.busy && partial.is_none(),
+                        egui::Button::new("Reload attachments"),
+                    )
+                    .clicked()
+                {
+                    self.load_drafts(ctx);
+                }
+                if let Some(model) = self.models.iter().find(|m| m.id == self.profile) {
+                    ui.small(match model.capabilities.vision {
+                        Some(true) => "Vision supported",
+                        Some(false) => "Text model; vision delegate required",
+                        None => "Vision capability unknown",
+                    });
+                }
+                if old_shortcut != self.send_shortcut {
+                    self.send_shortcut.save();
+                }
+
+                if local
+                    && self.voice_call.is_none()
+                    && ui
+                        .button(if self.voice_settings_open {
+                            "Hide voice settings"
+                        } else {
+                            "Voice settings"
+                        })
+                        .clicked()
+                {
+                    self.voice_settings_open = !self.voice_settings_open;
+                    if self.voice_settings_open {
+                        self.chat_options = false;
+                        self.spawn(ctx, |client| {
+                            Ok(Update::VoiceCatalog(client.api("GET", "/voice", None)?))
+                        });
+                    }
+                }
+
+                ui.separator();
+                let can_delete = self.online
+                    && !self.busy
+                    && self.partial().is_none()
+                    && !self.agent.running()
+                    && self.voice_call.as_ref().is_none_or(|c| c.finished);
+                if !self.delete_pending
+                    && ui
+                        .add_enabled(can_delete, egui::Button::new("Delete chat"))
+                        .clicked()
+                {
+                    self.delete_pending = true;
+                }
+                if self.delete_pending {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Remove conversation from the list?");
+                        if ui
+                            .add_enabled(can_delete, egui::Button::new("Confirm"))
+                            .clicked()
+                        {
+                            let id = self.selected.clone();
+                            self.busy = true;
+                            self.delete_pending = false;
+                            self.spawn(ctx, move |client| {
+                                client.api::<()>(
+                                    "DELETE",
+                                    &format!("/conversations/{id}"),
+                                    None,
+                                )?;
+                                Ok(Update::Removed(id))
+                            });
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.delete_pending = false;
+                        }
+                    });
+                }
+
+                if ui.button("Close chat settings").clicked() {
+                    self.chat_options = false;
+                }
+            });
+        self.chat_options &= options;
+        if !self.chat_options {
+            self.delete_pending = false;
+        }
+    }
+    fn task_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let partial = self.partial();
+        let mut action = None;
+        if self.agent.visible() {
+            let width = ui.available_width();
+            let limit = (width - 324.).clamp(192., 420.);
+            egui::Panel::right("live-tasks")
+                .default_size(278_f32.min(limit))
+                .size_range(192.0..=limit)
+                .resizable(true)
+                .show(ui, |ui| {
+                    let enabled = !self.busy
+                        && partial.is_none()
+                        && self.voice_call.as_ref().is_none_or(|call| call.finished);
+                    action = self
+                        .agent
+                        .render(ui, enabled, &self.selected, &self.profile);
+                });
+        } else if !self.agent.due() {
+            self.agent.schedule(ctx);
+        }
+        if action.is_some() || self.agent.due() {
+            self.request_plan_update(ctx, action);
+        }
+    }
+    fn request_plan_update(
+        &mut self,
+        ctx: &egui::Context,
+        action: Option<crate::agent_panel::Action>,
+    ) {
+        self.agent.requesting();
+        let conversation = self.selected.clone();
+        let epoch = self.agent_epoch;
+        self.spawn(ctx, move |client| {
+            let created = action
+                .as_ref()
+                .is_some_and(|(path, _)| path == "/agent/plans");
+            let result = (|| {
+                if let Some((path, body)) = action {
+                    client.api::<Value>("POST", &path, Some(body))?;
+                }
+                client.api(
+                    "GET",
+                    &format!("/agent/plans?conversation={conversation}"),
+                    None,
+                )
+            })();
+            Ok(Update::AgentPlans(epoch, conversation, result, created))
+        });
+    }
+    fn model_picker(&mut self, ui: &mut egui::Ui) {
+        egui::ComboBox::from_id_salt("model-profile")
+            .width((ui.available_width() - 148.).clamp(96., 200.))
+            .truncate()
+            .selected_text(
+                self.models
+                    .iter()
+                    .find(|m| m.id == self.profile)
+                    .map(|m| m.label.as_str())
+                    .unwrap_or("Select model profile"),
+            )
+            .show_ui(ui, |ui| {
+                for m in &self.models {
+                    ui.selectable_value(
+                        &mut self.profile,
+                        m.id.clone(),
+                        format!(
+                            "{} · {}{}",
+                            m.label,
+                            m.model,
+                            if m.capabilities.available {
+                                ""
+                            } else if m.error.as_deref() == Some("provider_offline") {
+                                " (provider offline)"
+                            } else {
+                                " (model unavailable)"
+                            }
+                        ),
+                    );
+                }
+            });
+    }
+
+    fn composer(&mut self, ui: &mut egui::Ui, local: bool, partial: Option<String>) {
+        let ctx = ui.ctx().clone();
+        ui.set_min_height(0.);
+        let attachment_enabled =
+            self.online && !self.busy && partial.is_none() && self.attachments_ready;
+        let mut selected_files = Vec::new();
+        let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+        if !dropped.is_empty() {
+            if !attachment_enabled {
+                self.error = "Wait until the conversation is ready before attaching files.".into();
+            } else if dropped.len() > 4 {
+                selected_files.push(Err("Attach at most four files per message.".into()));
+            } else {
+                for file in dropped {
+                    selected_files.push(read_attachment_file(file.path()));
+                }
+            }
+        }
+        let mut remove_attachment = None;
+        if !self.draft_attachments.is_empty() {
+            egui::ScrollArea::horizontal()
+                .id_salt("draft-attachment-strip")
+                .max_height(100.)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (attachment, texture) in &self.draft_attachments {
+                            ui.vertical(|ui| {
+                                if let Some(texture) = texture {
+                                    let scale = (56. / texture.size_vec2().max_elem()).min(1.);
+                                    ui.image((texture.id(), texture.size_vec2() * scale));
+                                    ui.small(format!(
+                                        "{} × {}",
+                                        attachment.width, attachment.height
+                                    ));
+                                } else {
+                                    ui.small(format!(
+                                        "{} · {} bytes",
+                                        attachment.filename.as_deref().unwrap_or("File"),
+                                        attachment.bytes
+                                    ));
+                                }
+                                if ui
+                                    .add_enabled(
+                                        attachment_enabled,
+                                        egui::Button::new(if attachment.filename.is_some() {
+                                            "Remove file"
+                                        } else {
+                                            "Remove image"
+                                        }),
+                                    )
+                                    .clicked()
+                                {
+                                    remove_attachment = Some(attachment.id.clone());
+                                }
+                            });
+                        }
+                    });
+                });
+        }
+        if let Some(id) = remove_attachment {
+            self.remove_attachment(&ctx, id);
+        }
+
+        let message_label = ui.small("Message").id;
+        let enabled = self.online
+            && !self.busy
+            && !self.agent.running()
+            && self.voice_call.as_ref().is_none_or(|call| call.finished)
+            && partial.is_none()
+            && self
+                .models
+                .iter()
+                .any(|m| m.id == self.profile && m.capabilities.available);
+        let editor_id = ui.make_persistent_id("message-composer");
+        let mut send_key = false;
+        if ui.memory(|m| m.has_focus(editor_id)) {
+            ctx.input_mut(|input| {
+                if !input
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Ime(_)))
+                {
+                    input.events.retain(|e| {
+                        if let egui::Event::Key {
+                            key: egui::Key::Enter,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } = e
+                            && self.send_shortcut.matches(*modifiers)
+                        {
+                            send_key = true;
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+            });
+        }
+        let editor = ui.add_sized(
+            [ui.available_width().max(40.), 43.],
+            egui::TextEdit::multiline(&mut self.draft)
+                .id(editor_id)
+                .hint_text("Message Xanode")
+                .char_limit(16000),
+        );
+        if editor.has_focus() && attachment_enabled {
+            for event in ctx.input(|input| input.events.clone()) {
+                if let egui::Event::PasteImage(image) = event {
+                    selected_files.push(clipboard_png(&image).map(|bytes| PendingAttachment {
+                        bytes,
+                        mime: "image/png".into(),
+                        filename: None,
+                    }));
+                }
+            }
+        }
+
+        editor.labelled_by(message_label);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(attachment_enabled, egui::Button::new("+"))
+                .on_hover_text("Attach files or images")
+                .clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                    .add_filter(
+                        "Text and source",
+                        &[
+                            "txt", "md", "csv", "rs", "py", "js", "jsx", "ts", "tsx", "json",
+                            "toml", "yaml", "yml", "sql", "sh", "ps1", "c", "cpp", "h", "java",
+                            "kt", "cs", "go",
+                        ],
+                    )
+                    .add_filter("All files", &["*"])
+                    .pick_files()
+            {
+                if path.len() + self.draft_attachments.len() > 4 {
+                    selected_files.push(Err("Attach at most four files per message.".into()));
+                } else {
+                    for file in path {
+                        selected_files.push(read_attachment_file(&file));
+                    }
+                }
+            }
+
+            ui.add_enabled_ui(!self.busy && !self.agent.running(), |ui| {
+                self.model_picker(ui);
+            });
+            if local
+                && self
+                    .models
+                    .iter()
+                    .any(|m| m.id == self.profile && !m.capabilities.reasoning_options.is_empty())
+                && ui
+                    .add_enabled(!self.busy, egui::Button::new("Reasoning"))
+                    .on_hover_text("Change reasoning effort for this profile")
+                    .clicked()
+            {
+                self.settings_profile = self.profile.clone();
+                self.settings_open = true;
+                if self.settings.is_none() {
+                    self.busy = true;
+                    self.spawn(&ctx, |client| {
+                        Ok(Update::Settings(
+                            client.api("GET", "/settings/providers", None)?,
+                            String::new(),
+                        ))
+                    });
+                }
+            }
+            let call_enabled = enabled && selected_files.is_empty() && !self.busy;
+            if local
+                && self.voice_call.is_none()
+                && ui
+                    .add_enabled(call_enabled, egui::Button::new("Start call"))
+                    .clicked()
+            {
+                if self.voice_catalog.as_ref().is_some_and(|catalog| {
+                    !catalog.enabled || !catalog.speech_configured || !catalog.tts_configured
+                }) {
+                    self.error = "Local voice is not configured on this Core.".into();
+                } else {
+                    self.voice_preview = None;
+                    self.voice_call = Some(crate::voice::VoiceCall::start(
+                        self.client.origin.clone(),
+                        self.client.workspace.clone(),
+                        self.selected.clone(),
+                        self.profile.clone(),
+                        self.voice_options.clone(),
+                        ctx.clone(),
+                    ));
+                }
+            }
+            let ready = enabled
+                && !self.busy
+                && self.attachments_ready
+                && selected_files.is_empty()
+                && (!self.draft.trim().is_empty() || !self.draft_attachments.is_empty());
+            if let Some(id) = partial.clone()
+                && ui.button("Stop").clicked()
+            {
+                self.spawn(&ctx, move |client| {
+                    client.api::<Turn>("POST", &format!("/turns/{id}/cancel"), Some(json!({})))?;
+                    Ok(Update::Done)
+                });
+            } else if partial.is_none()
+                && (ui.add_enabled(ready, egui::Button::new("Send")).clicked()
+                    || (ready && send_key))
+            {
+                self.send(&ctx, None);
+            }
+        });
+        if !selected_files.is_empty() {
+            match selected_files.into_iter().collect::<Result<Vec<_>>>() {
+                Ok(attachments) => self.upload_attachments(&ctx, attachments),
+                Err(error) => self.error = error,
+            }
+        }
+    }
+
+    fn render_voice(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let enabled =
+            self.online && !self.busy && self.partial().is_none() && !self.agent.running();
         let mut refresh = false;
         let mut close = false;
         if let Some(call) = &mut self.voice_call {
@@ -942,105 +1466,75 @@ impl ChatApp {
                         });
                 });
             }
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(if self.voice_settings_open {
-                        "Hide voice settings"
-                    } else {
-                        "Voice settings"
-                    })
-                    .clicked()
-                {
-                    self.voice_settings_open = !self.voice_settings_open;
-                    if self.voice_settings_open {
-                        self.spawn(ctx, |client| {
-                            Ok(Update::VoiceCatalog(client.api("GET", "/voice", None)?))
-                        });
-                    }
-                }
-                if ui
-                    .add_enabled(enabled, egui::Button::new("Start call"))
-                    .clicked()
-                {
-                    if self.voice_catalog.as_ref().is_some_and(|catalog| {
-                        !catalog.enabled || !catalog.speech_configured || !catalog.tts_configured
-                    }) {
-                        self.error = "Local voice is not configured on this Core.".into();
-                    } else {
-                        self.voice_preview = None;
-                        self.voice_call = Some(crate::voice::VoiceCall::start(
-                            self.client.origin.clone(),
-                            self.client.workspace.clone(),
-                            self.selected.clone(),
-                            self.profile.clone(),
-                            self.voice_options.clone(),
-                            ctx.clone(),
-                        ));
-                    }
-                }
-            });
-            if self.voice_settings_open {
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(catalog) = &self.voice_catalog {
-                        egui::ComboBox::from_id_salt("voice-profile")
-                            .selected_text(
-                                catalog
-                                    .voices
-                                    .iter()
-                                    .find(|voice| voice.id == self.voice_options.voice)
-                                    .map(|voice| voice.label.as_str())
-                                    .unwrap_or("Default voice"),
-                            )
-                            .show_ui(ui, |ui| {
-                                for voice in &catalog.voices {
-                                    ui.selectable_value(
-                                        &mut self.voice_options.voice,
-                                        voice.id.clone(),
-                                        &voice.label,
-                                    );
-                                }
-                            });
-                        if ui
-                            .add_enabled(
-                                enabled && catalog.enabled && catalog.tts_configured,
-                                egui::Button::new("Preview voice"),
-                            )
-                            .clicked()
-                        {
-                            let voice = self.voice_options.voice.clone();
-                            let speed = self.voice_options.speed;
-                            let conversation = self.selected.clone();
-                            self.voice_preview = None;
-                            self.spawn(ctx, move |client| {
-                                Ok(Update::VoicePreview(
-                                    conversation,
-                                    client.api(
-                                        "POST",
-                                        "/voice/preview",
-                                        Some(json!({"voice":voice,"speed":speed})),
-                                    )?,
-                                ))
-                            });
+        } else if self.voice_settings_open {
+            let mut open = true;
+            egui::Window::new("Voice settings")
+                .open(&mut open)
+                .vscroll(true)
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(catalog) = &self.voice_catalog {
+                            egui::ComboBox::from_id_salt("voice-profile")
+                                .selected_text(
+                                    catalog
+                                        .voices
+                                        .iter()
+                                        .find(|voice| voice.id == self.voice_options.voice)
+                                        .map(|voice| voice.label.as_str())
+                                        .unwrap_or("Default voice"),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for voice in &catalog.voices {
+                                        ui.selectable_value(
+                                            &mut self.voice_options.voice,
+                                            voice.id.clone(),
+                                            &voice.label,
+                                        );
+                                    }
+                                });
+                            if ui
+                                .add_enabled(
+                                    enabled && catalog.enabled && catalog.tts_configured,
+                                    egui::Button::new("Preview voice"),
+                                )
+                                .clicked()
+                            {
+                                let voice = self.voice_options.voice.clone();
+                                let speed = self.voice_options.speed;
+                                let conversation = self.selected.clone();
+                                self.voice_preview = None;
+                                self.spawn(ctx, move |client| {
+                                    Ok(Update::VoicePreview(
+                                        conversation,
+                                        client.api(
+                                            "POST",
+                                            "/voice/preview",
+                                            Some(json!({"voice":voice,"speed":speed})),
+                                        )?,
+                                    ))
+                                });
+                            }
+                        }
+                        ui.add(
+                            egui::Slider::new(&mut self.voice_options.speed, 50..=200)
+                                .text("Speed %"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut self.voice_options.volume, 0..=100)
+                                .text("Volume"),
+                        );
+                        ui.checkbox(&mut self.voice_options.automatic, "Automatic end of speech");
+                        ui.checkbox(&mut self.voice_options.retain, "Save voice transcript");
+                    });
+                    if let Some(preview) = &mut self.voice_preview {
+                        preview.update();
+                        ui.label(&preview.status);
+                        if preview.status.starts_with("Playing") {
+                            ctx.request_repaint_after(Duration::from_millis(100));
                         }
                     }
-                    ui.add(
-                        egui::Slider::new(&mut self.voice_options.speed, 50..=200).text("Speed %"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut self.voice_options.volume, 0..=100).text("Volume"),
-                    );
-                    ui.checkbox(&mut self.voice_options.automatic, "Automatic end of speech");
-                    ui.checkbox(&mut self.voice_options.retain, "Save voice transcript");
                 });
-                if let Some(preview) = &mut self.voice_preview {
-                    preview.update();
-                    ui.label(&preview.status);
-                    if preview.status.starts_with("Playing") {
-                        ctx.request_repaint_after(Duration::from_millis(100));
-                    }
-                }
-            }
+            self.voice_settings_open = open;
         }
         if close {
             self.voice_call = None;
@@ -1295,6 +1789,9 @@ impl ChatApp {
     }
     fn select(&mut self, ctx: &egui::Context, id: String) {
         self.agent = Default::default();
+        self.agent_epoch = self.agent_epoch.wrapping_add(1);
+        self.chat_options = false;
+        self.voice_settings_open = false;
         self.voice_call = None;
         self.voice_preview = None;
         self.stop_stream();
@@ -1468,6 +1965,26 @@ impl ChatApp {
         {
             return;
         }
+        if retry.is_none()
+            && self.draft_attachments.is_empty()
+            && self.client.token.is_empty()
+            && (self.client.origin.starts_with("http://127.0.0.1:")
+                || self.client.origin.starts_with("http://localhost:"))
+            && let Some(result) = self.agent.start_command(&text)
+        {
+            match result {
+                Ok(action) => {
+                    self.error.clear();
+                    self.draft.clear();
+                    self.pending_request = None;
+                    // Ignore a concurrent poll that predates the owner's start request.
+                    self.agent_epoch = self.agent_epoch.wrapping_add(1);
+                    self.request_plan_update(ctx, Some(action));
+                }
+                Err(reason) => self.error = reason,
+            }
+            return;
+        }
         let mut input = Request {
             client_message_id: uuid::Uuid::new_v4().to_string(),
             profile_id: self.profile.clone(),
@@ -1578,8 +2095,8 @@ impl ChatApp {
                     }
                 }
                 Update::VoicePreview(_, _) => {}
-                Update::AgentPlans(conversation, result, created)
-                    if self.selected == conversation =>
+                Update::AgentPlans(epoch, conversation, result, created)
+                    if self.selected == conversation && epoch == self.agent_epoch =>
                 {
                     if self.agent.received(result, created) {
                         self.history(ctx, conversation, None);
@@ -1724,6 +2241,7 @@ impl ChatApp {
                         }
                         self.live = Some(turn);
                         if terminal {
+                            self.agent.refresh();
                             if let Some(turn) = &self.live {
                                 self.activity_history.insert(turn.id.clone(), turn.clone());
                             }
@@ -2075,259 +2593,11 @@ impl eframe::App for ChatApp {
         let ctx = ui.ctx().clone();
         let theme = self.health.theme;
         let partial = self.partial();
-        if !self.selected.is_empty() {
-            let composer = egui::Area::new(egui::Id::unique("chat-composer"))
-                .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(0., -4.))
-                .order(egui::Order::Foreground)
-                .movable(false)
-                .show(&ctx, |ui| {
-                    ui.set_width((ctx.content_rect().width() - 12.).max(40.));
-                    egui::Frame::new()
-                        .fill(theme.background())
-                        .inner_margin(6)
-                        .show(ui, |ui| {
-                            let attachment_enabled = self.online
-                                && !self.busy
-                                && partial.is_none()
-                                && self.attachments_ready;
-                            let mut selected_files = Vec::new();
-                            let dropped = ctx.input(|input| input.raw.dropped_files.clone());
-                            if !dropped.is_empty() {
-                                if !attachment_enabled {
-                                    self.error =
-                                    "Wait until the conversation is ready before attaching files."
-                                        .into();
-                                } else if dropped.len() > 4 {
-                                    selected_files
-                                        .push(Err("Attach at most four files per message.".into()));
-                                } else {
-                                    for file in dropped {
-                                        selected_files.push(read_attachment_file(file.path()));
-                                    }
-                                }
-                            }
-                            let mut remove_attachment = None;
-                            if !self.draft_attachments.is_empty() {
-                                egui::ScrollArea::horizontal()
-                                    .id_salt("draft-attachment-strip")
-                                    .max_height(100.)
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            for (attachment, texture) in &self.draft_attachments {
-                                                ui.vertical(|ui| {
-                                                    if let Some(texture) = texture {
-                                                        let scale = (56.
-                                                            / texture.size_vec2().max_elem())
-                                                        .min(1.);
-                                                        ui.image((
-                                                            texture.id(),
-                                                            texture.size_vec2() * scale,
-                                                        ));
-                                                        ui.small(format!(
-                                                            "{} × {}",
-                                                            attachment.width, attachment.height
-                                                        ));
-                                                    } else {
-                                                        ui.small(format!(
-                                                            "{} · {} bytes",
-                                                            attachment
-                                                                .filename
-                                                                .as_deref()
-                                                                .unwrap_or("File"),
-                                                            attachment.bytes
-                                                        ));
-                                                    }
-                                                    if ui
-                                                        .add_enabled(
-                                                            attachment_enabled,
-                                                            egui::Button::new(
-                                                                if attachment.filename.is_some() {
-                                                                    "Remove file"
-                                                                } else {
-                                                                    "Remove image"
-                                                                },
-                                                            ),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        remove_attachment =
-                                                            Some(attachment.id.clone());
-                                                    }
-                                                });
-                                            }
-                                        });
-                                    });
-                            }
-                            if let Some(id) = remove_attachment {
-                                self.remove_attachment(&ctx, id);
-                            }
-                            let old_shortcut = self.send_shortcut;
-                            let message_label = ui
-                                .horizontal_wrapped(|ui| {
-                                    let label = ui.label("Message").id;
-                                    egui::ComboBox::from_id_salt("send-shortcut")
-                                        .selected_text(self.send_shortcut.label())
-                                        .show_ui(ui, |ui| {
-                                            for shortcut in [
-                                                SendShortcut::Enter,
-                                                SendShortcut::ShiftEnter,
-                                                SendShortcut::CtrlEnter,
-                                            ] {
-                                                ui.selectable_value(
-                                                    &mut self.send_shortcut,
-                                                    shortcut,
-                                                    shortcut.label(),
-                                                );
-                                            }
-                                        });
-                                    if ui
-                                        .add_enabled(
-                                            self.online && !self.busy && partial.is_none(),
-                                            egui::Button::new("Reload attachments"),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.load_drafts(&ctx);
-                                    }
-                                    if let Some(model) =
-                                        self.models.iter().find(|m| m.id == self.profile)
-                                    {
-                                        ui.small(match model.capabilities.vision {
-                                            Some(true) => "Vision supported",
-                                            Some(false) => "Text model; vision delegate required",
-                                            None => "Vision capability unknown",
-                                        });
-                                    }
-                                    label
-                                })
-                                .inner;
-                            if old_shortcut != self.send_shortcut {
-                                self.send_shortcut.save();
-                            }
-                            let editor_response = ui
-                                .horizontal(|ui| {
-                                    if ui
-                                        .add_enabled(attachment_enabled, egui::Button::new("+"))
-                                        .on_hover_text("Attach files or images")
-                                        .clicked()
-                                        && let Some(path) = rfd::FileDialog::new()
-                                            .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
-                                            .add_filter(
-                                                "Text and source",
-                                                &[
-                                                    "txt", "md", "csv", "rs", "py", "js", "jsx",
-                                                    "ts", "tsx", "json", "toml", "yaml", "yml",
-                                                    "sql", "sh", "ps1", "c", "cpp", "h", "java",
-                                                    "kt", "cs", "go",
-                                                ],
-                                            )
-                                            .add_filter("All files", &["*"])
-                                            .pick_files()
-                                    {
-                                        if path.len() + self.draft_attachments.len() > 4 {
-                                            selected_files.push(Err(
-                                                "Attach at most four files per message.".into(),
-                                            ));
-                                        } else {
-                                            for file in path {
-                                                selected_files.push(read_attachment_file(&file));
-                                            }
-                                        }
-                                    }
-                                    let enabled = self.online
-                                        && !self.busy
-                                        && !self.agent.running()
-                                        && self
-                                            .voice_call
-                                            .as_ref()
-                                            .is_none_or(|call| call.finished)
-                                        && partial.is_none()
-                                        && self.models.iter().any(|m| {
-                                            m.id == self.profile && m.capabilities.available
-                                        });
-                                    let editor_id = ui.make_persistent_id("message-composer");
-                                    let mut send_key = false;
-                                    if ui.memory(|m| m.has_focus(editor_id)) {
-                                        ctx.input_mut(|input| {
-                                            if !input
-                                                .events
-                                                .iter()
-                                                .any(|e| matches!(e, egui::Event::Ime(_)))
-                                            {
-                                                input.events.retain(|e| {
-                                                    if let egui::Event::Key {
-                                                        key: egui::Key::Enter,
-                                                        pressed: true,
-                                                        modifiers,
-                                                        ..
-                                                    } = e
-                                                        && self.send_shortcut.matches(*modifiers)
-                                                    {
-                                                        send_key = true;
-                                                        false
-                                                    } else {
-                                                        true
-                                                    }
-                                                });
-                                            }
-                                        });
-                                    }
-                                    let editor = ui.add_sized(
-                                        [(ui.available_width() - 76.).max(40.), 50.],
-                                        egui::TextEdit::multiline(&mut self.draft)
-                                            .id(editor_id)
-                                            .hint_text("Message Xanode")
-                                            .char_limit(16000),
-                                    );
-                                    if editor.has_focus() && attachment_enabled {
-                                        for event in ctx.input(|input| input.events.clone()) {
-                                            if let egui::Event::PasteImage(image) = event {
-                                                selected_files.push(clipboard_png(&image).map(
-                                                    |bytes| PendingAttachment {
-                                                        bytes,
-                                                        mime: "image/png".into(),
-                                                        filename: None,
-                                                    },
-                                                ));
-                                            }
-                                        }
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            enabled
-                                                && self.attachments_ready
-                                                && (!self.draft.trim().is_empty()
-                                                    || !self.draft_attachments.is_empty()),
-                                            egui::Button::new("Send"),
-                                        )
-                                        .clicked()
-                                        || (send_key
-                                            && enabled
-                                            && self.attachments_ready
-                                            && (!self.draft.trim().is_empty()
-                                                || !self.draft_attachments.is_empty()))
-                                    {
-                                        self.send(&ctx, None);
-                                    }
-                                    editor
-                                })
-                                .inner;
-                            let _ = editor_response.labelled_by(message_label);
-                            if !selected_files.is_empty() {
-                                match selected_files.into_iter().collect::<Result<Vec<_>>>() {
-                                    Ok(attachments) => self.upload_attachments(&ctx, attachments),
-                                    Err(error) => self.error = error,
-                                }
-                            }
-                        });
-                });
-            egui::Panel::bottom("chat-composer-reserve")
-                .resizable(false)
-                .exact_size(composer.response.rect.height() + 8.)
-                .frame(egui::Frame::NONE)
-                .show(ui, |_| {});
-        }
-        egui::Frame::new().inner_margin(12).show(ui, |ui| {
+        let local = self.client.token.is_empty()
+            && (self.client.origin.starts_with("http://127.0.0.1:")
+                || self.client.origin.starts_with("http://localhost:"));
+        let compact = ui.available_width() < 780.;
+        egui::Frame::new().inner_margin(6).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new("Xanode").color(theme.accent()));
                 let status = match self.health.connection() {
@@ -2338,82 +2608,45 @@ impl eframe::App for ChatApp {
                     Connection::InvalidResponse => "Error",
                 };
                 theme.status(ui, status, self.online);
-                ui.label(format!("Desktop {}", env!("CARGO_PKG_VERSION"))).on_hover_text(env!("XANODE_BUILD_ID"));
-                if let Connection::Online(version) | Connection::Incompatible(version) = self.health.connection() {
-                    ui.label(format!("Core {version}"));
-                }
-                if crate::launcher::local_address(&self.client.origin).is_some() && ui.button("Stop local Core").clicked() { crate::launcher::stop_local_core(); }
                 if theme.action(ui, "Refresh status").clicked() {
                     self.health.refresh(&ctx);
                 }
-                if theme
-                    .action(
-                        ui,
-                        if theme == Theme::Dark {
-                            "Light theme"
-                        } else {
-                            "Dark theme"
-                        },
-                    )
-                    .clicked()
-                {
-                    self.health.set_theme(
-                        &ctx,
-                        if theme == Theme::Dark {
-                            Theme::Light
-                        } else {
-                            Theme::Dark
-                        },
-                    );
-                }
-            });
-            if crate::launcher::local_address(&self.client.origin).is_some() {
-                let status = crate::launcher::status();
-                if !status.is_empty() { ui.label(status); }
-            }
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
                 if ui
-                    .button(if self.sidebar_open {
+                    .button(if self.sidebar_open && (!self.agent.visible()||!compact) {
                         "Hide conversations"
                     } else {
                         "Show conversations"
                     })
                     .clicked()
                 {
-                    self.sidebar_open = !self.sidebar_open;
+                    if self.agent.visible() && compact{
+                        self.agent.toggle_panel();
+                        self.sidebar_open=true;
+                    }else{self.sidebar_open = !self.sidebar_open;}
                 }
-                if ui.button("Server connection").clicked() {
-                    self.connection_open = !self.connection_open;
+
+                if ui.button("Settings").clicked(){self.app_options= !self.app_options;self.chat_options=false;}
+                if !self.selected.is_empty() && ui.button("Chat settings").clicked(){
+                    self.chat_options= !self.chat_options;self.app_options=false;
+                    self.delete_pending=false;
                 }
-                if ui.button("Memories").clicked() {
-                    self.memory.open = !self.memory.open;
-                }
-                if self.client.origin.starts_with("http://127.0.0.1:")
-                    || self.client.origin.starts_with("http://localhost:")
-                {
-                    if ui.button("Workspaces").clicked() {
-                        self.workspace_open = !self.workspace_open;
-                        if self.workspace_open {
-                            self.load_workspaces(&ctx);
-                        }
+                if local && !self.selected.is_empty() {
+                    let caption=if self.agent.running() {"Agent tasks · running"}else{"Agent tasks"};
+                    if ui.button(caption).clicked(){
+                        self.agent.toggle_panel();
                     }
-                    ui.label(format!(
-                        "Workspace: {}",
-                        self.workspaces
-                            .iter()
-                            .find(|w| w.id == self.client.workspace)
-                            .map(|w| w.title.as_str())
-                            .unwrap_or("Personal")
-                    ));
-                }
-                if (self.client.origin.starts_with("http://127.0.0.1:")
-                    || self.client.origin.starts_with("http://localhost:"))
-                    && ui.button("Model settings").clicked()
-                {
-                    self.settings_open = !self.settings_open;
+                    if !self.agent.visible() && let Some(summary)=self.agent.summary(){
+                        ui.add(egui::Label::new(&summary).truncate()).on_hover_text(summary);
+                    }
                 }
             });
+            self.app_settings(&ctx);
+
+            if crate::launcher::local_address(&self.client.origin).is_some() {
+                let status = crate::launcher::status();
+                if !status.is_empty() { ui.add(egui::Label::new(&status).truncate()).on_hover_text(status); }
+            }
+            ui.separator();
             let mut connection_open = self.connection_open;
             egui::Window::new("Application and device settings")
                 .open(&mut connection_open)
@@ -2448,52 +2681,29 @@ impl eframe::App for ChatApp {
                 .vscroll(true)
                 .show(&ctx, |ui| self.render_settings(ui, &ctx));
             self.settings_open = settings_open;
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("model-profile")
-                    .selected_text(
-                        self.models
-                            .iter()
-                            .find(|m| m.id == self.profile)
-                            .map(|m| m.label.as_str())
-                            .unwrap_or("Select model profile"),
-                    )
-                    .show_ui(ui, |ui| {
-                        for m in &self.models {
-                            ui.selectable_value(
-                                &mut self.profile,
-                                m.id.clone(),
-                                format!(
-                                    "{} · {}{}",
-                                    m.label,
-                                    m.model,
-                                    if m.capabilities.available {
-                                        ""
-                                    } else if m.error.as_deref() == Some("provider_offline") {
-                                        " (provider offline)"
-                                    } else {
-                                        " (model unavailable)"
-                                    }
-                                ),
-                            );
-                        }
-                    });
+            if self.selected.is_empty(){
+                ui.horizontal_wrapped(|ui|{
+                    self.model_picker(ui);
                 if theme.action(ui, "Refresh models").clicked() {
                     self.catalog(&ctx);
                 }
-                if let Some(model) = self.models.iter().find(|m| m.id == self.profile)
-                    && !model.capabilities.available
-                {
-                    ui.label(error_message(
-                        model.error.as_deref().unwrap_or("model_unavailable"),
-                    ));
-                }
-            });
-            if self.sidebar_open {
+});
+            }
+            if self.sidebar_open && (!self.agent.visible() || !compact) {
                 egui::Panel::left("conversation-sidebar")
                     .default_size(210.)
+                    .size_range(148.0..=(ui.available_width()-540.).clamp(172.,360.))
                     .resizable(true)
                     .show(ui, |ui| {
                         if self.client.token.is_empty() && (self.client.origin.starts_with("http://127.0.0.1:") || self.client.origin.starts_with("http://localhost:")) {
+                                                ui.label(format!(
+                        "Workspace: {}",
+                        self.workspaces
+                            .iter()
+                            .find(|w| w.id == self.client.workspace)
+                            .map(|w| w.title.as_str())
+                            .unwrap_or("Personal")
+                    ));
                             let mut workspace_choice = self.client.workspace.clone();
                             let enabled = self.online && !self.busy && self.partial().is_none();
                             if ui.button(if self.project_navigation_open { "Hide projects" } else { "Projects" }).clicked() {
@@ -2548,34 +2758,28 @@ impl eframe::App for ChatApp {
                         if choice != self.selected && !self.busy {
                             self.select(&ctx, choice);
                         }
-                        if ui
-                            .add_enabled(
-                                !self.selected.is_empty() && !self.busy && self.partial().is_none(),
-                                egui::Button::new("Remove"),
-                            )
-                            .clicked()
-                        {
-                            self.delete_pending = true;
-                        }
                     });
             }
-            if self.delete_pending {
-                ui.horizontal(|ui| {
-                    ui.label("Remove conversation from the list?");
-                    if ui.button("Confirm").clicked() {
-                        let id = self.selected.clone();
-                        self.busy = true;
-                        self.delete_pending = false;
-                        self.spawn(&ctx, move |client| {
-                            client.api::<()>("DELETE", &format!("/conversations/{id}"), None)?;
-                            Ok(Update::Removed(id))
-                        });
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.delete_pending = false;
-                    }
-                });
+            if !self.selected.is_empty(){
+                self.conversation_settings(&ctx,local);
+                if local && self.online {
+                    self.task_panel(ui,&ctx);
+                }
             }
+            // Side panels advance the parent cursor, but the original clip still spans
+            // the full window. Constrain both drawing and input to the remaining chat.
+            ui.shrink_clip_rect(ui.available_rect_before_wrap());
+        if !self.selected.is_empty() {
+            egui::Panel::bottom("chat-composer")
+                .resizable(false)
+                .frame(egui::Frame::new().fill(theme.background()).inner_margin(7))
+                .show(ui,|ui|{
+                    ui.shrink_clip_rect(ui.available_rect_before_wrap());
+                    self.composer(ui, local, partial.clone());
+                });
+        }
+            // Keep the transcript out of the composer, including during panel resize.
+            ui.shrink_clip_rect(ui.available_rect_before_wrap());
             if !self.error.is_empty() {
                 ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
             }
@@ -2591,43 +2795,11 @@ impl eframe::App for ChatApp {
                         .unwrap_or("waiting_provider"),
                 ));
             }
-            if self.client.token.is_empty() && (self.client.origin.starts_with("http://127.0.0.1:") || self.client.origin.starts_with("http://localhost:")) {
-                self.render_voice(ui,&ctx,self.online && !self.busy && partial.is_none()&&!self.agent.running());
-                if self.online {
-                    let enabled=!self.busy&&partial.is_none()&&self.voice_call.as_ref().is_none_or(|call|call.finished);
-                    let action=self.agent.render(ui,enabled,&self.selected,&self.profile);
-                    if action.is_some() || self.agent.due() {
-                        self.agent.requesting();
-                        let conversation=self.selected.clone();
-                        self.spawn(&ctx,move|client|{
-                            let created=action.as_ref().is_some_and(|(path,_)|path=="/agent/plans");
-                            let result=(|| {
-                                if let Some((path,body))=action {client.api::<Value>("POST",&path,Some(body))?;}
-                                client.api("GET",&format!("/agent/plans?conversation={conversation}"),None)
-                            })();
-                            Ok(Update::AgentPlans(conversation,result,created))
-                        });
-                    }
-                }
-            }
-            ui.horizontal(|ui| {
+            if local && (self.voice_call.is_some() || self.voice_settings_open){self.render_voice(ui,&ctx);}
+            if self.before.is_some() || self.messages.last().is_some_and(|last|matches!(last.status.as_str(),"failed"|"cancelled")){
+            ui.horizontal_wrapped(|ui|{
                 if self.before.is_some() && ui.button("Load older").clicked() {
                     self.history(&ctx, self.selected.clone(), self.before);
-                }
-                if ui.button("Refresh conversation").clicked() {
-                    self.history(&ctx, self.selected.clone(), None);
-                }
-                if let Some(id) = partial.clone()
-                    && ui.button("Stop").clicked()
-                {
-                    self.spawn(&ctx, move |client| {
-                        client.api::<Turn>(
-                            "POST",
-                            &format!("/turns/{id}/cancel"),
-                            Some(json!({})),
-                        )?;
-                        Ok(Update::Done)
-                    });
                 }
                 if partial.is_none()
                     && let Some(last) = self.messages.last()
@@ -2638,6 +2810,7 @@ impl eframe::App for ChatApp {
                     self.send(&ctx, Some(id));
                 }
             });
+            }
             let mut diagnostic_request = None;
             let mut activity_request = None;
             let mut proposal_request = None;
@@ -2646,10 +2819,12 @@ impl eframe::App for ChatApp {
             let mut reuse_request = None;
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
-                .id_salt("messages")
+                .id_salt(("messages", &self.selected))
+                .min_scrolled_height(0.)
                 .max_height(ui.available_height().max(0.))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     for message in &self.messages {
                         theme.card().show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
@@ -2691,7 +2866,7 @@ impl eframe::App for ChatApp {
                                 if let Some(reasoning)=activity_turn.and_then(|t|t.reasoning.as_ref()){ui.collapsing("Provider reasoning",|ui|{ui.label(reasoning);});}
                             }
                             for attachment in &message.attachments {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if let Some(filename)=&attachment.filename{ui.small(format!("{} · {} bytes",filename,attachment.bytes));}else{ui.small(format!("{} · {} × {}",attachment.mime,attachment.width,attachment.height));}
                                     if ui.button(if attachment.filename.is_some(){"View file"}else{"View image"}).clicked() {
                                         preview_request = Some(attachment.id.clone());
@@ -2712,7 +2887,7 @@ impl eframe::App for ChatApp {
                                 if let Some((id, preview)) = &self.history_preview
                                     && id == &attachment.id
                                 {
-                                    match preview{AttachmentPreview::Image(texture)=>{ui.image((texture.id(),texture.size_vec2()));},AttachmentPreview::Text(text)=>{egui::ScrollArea::vertical().id_salt(&attachment.id).max_height(240.).show(ui,|ui|{ui.monospace(text);});}}
+                                    match preview{AttachmentPreview::Image(texture)=>{ui.add(egui::Image::new((texture.id(),texture.size_vec2())).max_width(ui.available_width()).maintain_aspect_ratio(true));},AttachmentPreview::Text(text)=>{egui::ScrollArea::vertical().id_salt(&attachment.id).max_height(240.).show(ui,|ui|{ui.monospace(text);});}}
                                 }
                             }
                             if let Some(profile) = live

@@ -83,7 +83,7 @@ def main():
 
                 def do_GET(self):
                     if self.identified and self.path == "/v1/build":
-                        payload = json.dumps({"service":"xanode-core", "version":"0.0.1",
+                        payload = json.dumps({"service":"xanode-core", "version":current["version"] if self.managed else "0.0.1",
                                               "build":"fixture", "managed":self.managed}).encode()
                         self.send_response(200)
                         self.send_header("Content-Length", str(len(payload)))
@@ -125,7 +125,7 @@ def main():
             try:
                 launch(0)
                 thread.join(timeout=5)
-                assert not thread.is_alive(), "Managed older fixture was not stopped"
+                assert not thread.is_alive(), "Managed same-version fixture was not stopped"
                 with request("/v1/build") as response:
                     assert json.load(response)["version"] == current["version"]
                 assert token_path.read_text() != "fixture-token"
@@ -136,7 +136,7 @@ def main():
                     thread.join()
         finally:
             stop()
-        print("Launcher smoke passed: fresh, reuse, unknown port conflict, managed older fixture, verified upgrade backup.")
+        print("Launcher smoke passed: fresh, reuse, unknown port conflict, managed different build, verified upgrade backup.")
 
 
 if __name__ == "__main__":

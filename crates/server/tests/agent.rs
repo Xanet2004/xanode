@@ -54,6 +54,86 @@ async fn settled(store: &Store, id: &str) -> xanode_core::agent::AgentPlan {
 }
 
 #[tokio::test]
+async fn scoped_owner_runs_stop_at_the_selected_leaf_and_group() {
+    let store = Store::memory().unwrap();
+    let chat = Chat::new(store.clone(), vec![Profile::mock()]).unwrap();
+    let router = router_with_chat(chat.clone());
+    let c = store.create_conversation("Synthetic", "mock").unwrap();
+    let mut input = draft(&c.id, None);
+    input["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"extra","title":"Other","instruction":"Return a line"}));
+    let (_, plan) = request(&router, "POST", "/v1/agent/plans", "personal", input).await;
+    let id = plan["id"].as_str().unwrap();
+    let path = format!("/v1/agent/plans/{id}/run");
+    for invalid in ["second", "unknown"] {
+        assert_eq!(
+            request(
+                &router,
+                "POST",
+                &path,
+                "personal",
+                json!({"revision":1,"step_id":invalid})
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+    }
+    let mut revision = 1;
+    for (target, count) in [("first", 1), ("group", 2), ("extra", 3)] {
+        assert_eq!(
+            request(
+                &router,
+                "POST",
+                &path,
+                "personal",
+                json!({"revision":revision,"step_id":target})
+            )
+            .await
+            .0,
+            StatusCode::ACCEPTED
+        );
+        let current = settled(&store, id).await;
+        assert_eq!(
+            current.state,
+            if count < 3 {
+                TaskState::Paused
+            } else {
+                TaskState::Completed
+            }
+        );
+        assert_eq!(
+            current.steps[0].state,
+            if count < 2 {
+                TaskState::Pending
+            } else {
+                TaskState::Completed
+            }
+        );
+        assert_eq!(
+            current.steps.iter().filter(|s| s.turn_id.is_some()).count(),
+            count
+        );
+        revision = current.revision;
+        assert_eq!(
+            request(
+                &router,
+                "POST",
+                &path,
+                "personal",
+                json!({"revision":revision,"step_id":target})
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+    }
+    chat.shutdown().await;
+}
+
+#[tokio::test]
 async fn actual_task_turns_dependencies_receipts_and_scope() {
     let store = Store::memory().unwrap();
     let chat = Chat::new(store.clone(), vec![Profile::mock()]).unwrap();
@@ -473,8 +553,19 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
             let tools=body["tools"].as_array().cloned().unwrap_or_default();
             let has_plan=tools.iter().any(|tool|tool["function"]["name"]=="agent_plan");
             let has_replan=tools.iter().any(|tool|tool["function"]["name"]=="agent_replan");
-            let message=if last["role"]=="tool"{let actual:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert_eq!(actual["success"],true);json!({"content":"A verified plan is ready for owner execution."})}
+            let nested=tools.iter().any(|t|t["function"]["parameters"]["properties"]["steps"]["items"]["properties"]["subtasks"].is_object());
+            let malformed=last["role"]!="tool" || body["messages"].as_array().unwrap().iter().any(|m|m["role"]=="user" && m["content"].as_str().is_some_and(|s|s.contains("Invalid outline")));
+            let message=if last["content"].as_str().is_some_and(|s|s.contains("Checklist fixture")){
+                let steps=(1..=6).map(|n|json!({"title":format!("Phase {n}"),"subtasks":[format!("Connect API {n}"),format!("Check API {n}")]})).collect::<Vec<_>>();
+                let draft=json!({"title":"Gallery","steps":steps});
+                json!({"content":format!("Draft:\n\x60\x60\x60json\n{draft}\n\x60\x60\x60\nShould I adjust anything?")})
+            }else if nested{
+                assert_eq!(tools.len(),1);
+                let steps=if malformed{json!([{"id":"a","title":"Setup","parent":"a","dependencies":["a"]}])}else{json!([{"title":"Web","subtasks":["React setup","Connect API"]},{"title":"Service","subtasks":["Spring Boot setup"]}])};
+                json!({"content":"discarded intermediate planning text","tool_calls":[{"function":{"name":"agent_plan","arguments":{"title":if last["role"]=="tool"{"Corrected"}else{"First"},"steps":steps}}}]})
+            }else if last["role"]=="tool"{let actual:Value=serde_json::from_str(last["content"].as_str().unwrap()).unwrap();assert_eq!(actual["success"],true);json!({"content":"A verified plan is ready for owner execution."})}
                 else if last["content"].as_str().unwrap_or_default().contains("Hello") {assert!(!has_plan);json!({"content":"Hello fixture"})}
+                else if last["content"].as_str().unwrap_or_default().contains("React") {json!({"content":"**Fase 1: Setup**\nPaso 1.1 - Initialize React\nPaso 1.2 - Connect Spring Boot"})}
                 else if let Some((id,revision))=state.lock().unwrap().clone(){assert!(has_replan);json!({"tool_calls":[{"function":{"name":"agent_replan","arguments":{"plan_id":id,"revision":revision,"title":"Updated plan","objective":"Write and review report","steps":[{"id":"draft","title":"Draft","instruction":"Draft report"},{"id":"review","title":"Review","instruction":"Review draft","dependencies":["draft"]}]}}}]})}
                 else {assert!(has_plan);json!({"tool_calls":[{"function":{"name":"agent_plan","arguments":{"title":"Synthetic report","objective":"Write report","steps":[{"id":"draft","title":"Draft","instruction":"Draft report"}]}}}]})};
             ([("content-type","application/x-ndjson")],format!("{}\n{}\n",json!({"message":message,"done":false}),json!({"done":true,"eval_count":3,"prompt_eval_count":100})))
@@ -493,6 +584,182 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
     let chat = Chat::new(store.clone(), vec![profile]).unwrap();
     let router = router_with_chat(chat.clone());
     let conversation = store.create_conversation("Synthetic", "mock").unwrap();
+    for (topic, expected) in [("React and Spring Boot", 1), ("Invalid outline", 0)] {
+        let thread = store
+            .create_conversation("Synthetic groups", "mock")
+            .unwrap();
+        let key = uuid::Uuid::new_v4().to_string();
+        let (status,_)=request(&router,"POST",&format!("/v1/conversations/{}/turns",thread.id),"personal",json!({"client_message_id":key,"profile_id":"mock","text":format!("{topic}. Tanto tareas como subtareas. Ponlo en los agent tasks de Xanode.")})).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let turn = timeout(Duration::from_secs(8), async {
+            loop {
+                let t = store.turn(&key).unwrap();
+                if t.status != "partial" {
+                    break t;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(turn.status, "committed", "{:?}", turn.error);
+        assert_eq!(
+            turn.activities
+                .iter()
+                .filter(|a| a.kind == "agent_plan")
+                .count(),
+            2
+        );
+        assert!(!turn.text.contains("discarded intermediate"));
+        assert!(!turn.text.contains("plan_proposal_limit"));
+        let plans = store.agent_plans_for_conversation(&thread.id).unwrap();
+        assert_eq!(plans.len(), expected);
+        if expected > 0 {
+            assert_eq!(plans[0].steps.len(), 5);
+            assert_eq!(plans[0].steps[1].spec.parent.as_deref(), Some("g1"));
+            assert_eq!(plans[0].state, TaskState::Pending);
+            assert!(plans[0].steps.iter().all(|s| s.attempts == 0));
+            assert!(turn.text.contains("Connect API"));
+        } else {
+            assert!(turn.text.contains("no plan saved"));
+        }
+    }
+    for direct in [true, false] {
+        let thread = store
+            .create_conversation("Synthetic checklist", "mock")
+            .unwrap();
+        let create = "Checklist fixture. Tareas y subtareas. Ponlo en los agent tasks de Xanode.";
+        let save = "guarda el plan en agent tasks";
+        let prompts = if direct {
+            [create, save]
+        } else {
+            ["Checklist fixture", save]
+        };
+        for (index, text) in prompts.iter().enumerate() {
+            let key = uuid::Uuid::new_v4().to_string();
+            let (status, _) = request(
+                &router,
+                "POST",
+                &format!("/v1/conversations/{}/turns", thread.id),
+                "personal",
+                json!({"client_message_id":key,"profile_id":"mock","text":text}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::ACCEPTED);
+            let turn = timeout(Duration::from_secs(8), async {
+                loop {
+                    let t = store.turn(&key).unwrap();
+                    if t.status != "partial" {
+                        break t;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(turn.status, "committed");
+            let plans = store.agent_plans_for_conversation(&thread.id).unwrap();
+            assert_eq!(plans.len(), usize::from(direct || index > 0));
+            if !direct && index == 1 {
+                assert!(turn.text.contains("tasks saved from the previous reply"));
+                assert!(!turn.text.contains("no plan saved"));
+            }
+            if direct && index == 1 {
+                assert!(turn.text.contains("already has a plan"));
+                assert!(!turn.text.contains("no plan saved"));
+            }
+            if direct && index == 0 {
+                assert!(turn.text.contains("Connect API"));
+                assert!(!turn.text.contains("Should I adjust"));
+                assert!(!turn.text.contains("subtasks"));
+                assert!(
+                    turn.activities
+                        .iter()
+                        .any(|a| a.kind == "agent_plan" && a.status == "recorded")
+                );
+            }
+            if let Some(plan) = plans.first() {
+                assert_eq!(plan.steps.len(), 18);
+                assert_eq!(plan.steps[1].spec.parent.as_deref(), Some("g1"));
+                assert_eq!(plan.steps[17].spec.parent.as_deref(), Some("g6"));
+                assert_eq!(plan.state, TaskState::Pending);
+                assert!(
+                    plan.steps
+                        .iter()
+                        .all(|s| s.attempts == 0 && s.spec.required_tool.is_none())
+                );
+            }
+        }
+    }
+    let old = store
+        .create_conversation("Previous outline", "mock")
+        .unwrap();
+    for (index, text) in [
+        "React web outline",
+        "quiero que pongas esos tasks en la interfaz de xanode",
+        "pon esas tareas en agent tasks",
+        "actualiza las tareas",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let key = uuid::Uuid::new_v4().to_string();
+        let (status, _) = request(
+            &router,
+            "POST",
+            &format!("/v1/conversations/{}/turns", old.id),
+            "personal",
+            json!({"client_message_id":key,"profile_id":"mock","text":text}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        timeout(Duration::from_secs(8), async {
+            while store.turn(&key).unwrap().status == "partial" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        if index == 3 {
+            let reply = store.turn(&key).unwrap();
+            assert!(reply.text.starts_with("Core: 0/2 completed."));
+            assert!(reply.text.contains("Run plan"));
+            assert!(
+                reply
+                    .activities
+                    .iter()
+                    .all(|activity| !matches!(activity.kind.as_str(), "model" | "memory" | "tool"))
+            );
+        }
+        let plans = store.agent_plans_for_conversation(&old.id).unwrap();
+        assert_eq!(plans.len(), usize::from(index > 0));
+        if index > 0 {
+            assert_eq!(plans[0].steps.len(), 2);
+        }
+    }
+    let other = store
+        .create_conversation("Synthetic checklist", "mock")
+        .unwrap();
+    let key = uuid::Uuid::new_v4().to_string();
+    let (status,_)=request(&router,"POST",&format!("/v1/conversations/{}/turns",other.id),"personal",json!({"client_message_id":key,"profile_id":"mock","text":"Estructurame una web React y Spring Boot. Haz un paso a paso y ponlo en las agent tasks"})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    timeout(Duration::from_secs(8), async {
+        while store.turn(&key).unwrap().status == "partial" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let saved = store.agent_plans_for_conversation(&other.id).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].steps.len(), 2);
+    assert_eq!(saved[0].state, TaskState::Pending);
+    assert!(
+        saved[0]
+            .steps
+            .iter()
+            .all(|s| s.attempts == 0 && s.spec.required_tool.is_none())
+    );
     let path = format!("/v1/conversations/{}/turns", conversation.id);
     for (index, text) in [
         "Hello",
@@ -524,7 +791,9 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
         .await
         .unwrap();
         assert_eq!(turn.status, "committed", "{:?}", turn.error);
-        let plans = store.agent_plans().unwrap();
+        let plans = store
+            .agent_plans_for_conversation(&conversation.id)
+            .unwrap();
         if index == 0 {
             assert!(plans.is_empty());
         } else {
@@ -537,7 +806,14 @@ async fn provider_plans_substantial_requests_and_replans_without_running_tasks()
             assert_eq!(plan.revision, index as i64);
         }
     }
-    assert_eq!(store.agent_plans().unwrap()[0].steps.len(), 2);
+    assert_eq!(
+        store
+            .agent_plans_for_conversation(&conversation.id)
+            .unwrap()[0]
+            .steps
+            .len(),
+        2
+    );
     chat.shutdown().await;
     provider.abort();
 }

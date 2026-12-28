@@ -210,6 +210,10 @@ Voice profile IDs are reusable in future stories. Keep the existing local voice 
 
 Verify an isolated React, Spring Boot and PostgreSQL application with existing uncommitted changes. Require planning, implementation, authorized build/test, diagnosis, correction and safe rollback with limited context and minimal intervention. Report observed operations only.
 
+### Future proposal: project conversations and coordinated models
+
+Track [Project mode](research/project-conversations.md) as a future extension of F081-01 to F081-03 and F083-01 to F083-04. No new milestone assignment or execution permission. Keep the existing single conversation path for small requests. Before scheduling, review the pinned Hermes delegation mechanisms under ADR-023 and verify scoped handoff, bounded local resource use, conflicting edits, approval and restart behavior.
+
 ## v0.9.0 · Modo privado de ficción
 
 **Resultado:** simulador de historias persistente, independent of rendering or character speech; vault aislado.

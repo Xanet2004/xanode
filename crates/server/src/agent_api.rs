@@ -175,13 +175,20 @@ async fn resume(
     ) {
         return Err(StoreError::Conflict.into());
     }
-    launch(chat, id, input).await
+    launch(chat, id, input, None).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunRequest {
+    revision: i64,
+    step_id: Option<String>,
 }
 
 async fn run(
     ScopedChat(chat): ScopedChat,
     Path(id): Path<String>,
-    Json(revision): Json<Revision>,
+    Json(revision): Json<RunRequest>,
 ) -> Result<(StatusCode, Json<AgentPlan>), ApiError> {
     launch(
         chat,
@@ -191,6 +198,7 @@ async fn run(
             profile_id: None,
             review_request_id: None,
         },
+        revision.step_id,
     )
     .await
 }
@@ -198,8 +206,15 @@ async fn launch(
     chat: Chat,
     id: String,
     revision: Handoff,
+    scope: Option<String>,
 ) -> Result<(StatusCode, Json<AgentPlan>), ApiError> {
     let plan = chat.store().agent_plan(&id)?;
+    if let Some(root) = scope.as_deref()
+        && (!matches!(plan.state, TaskState::Pending | TaskState::Paused)
+            || plan.ready_step_in(Some(root)).is_none())
+    {
+        return Err(StoreError::Conflict.into());
+    }
     let next = revision.profile_id.as_deref().unwrap_or(&plan.profile_id);
     let target = chat.profile(next)?;
     if next != plan.profile_id && (target.context_tokens <= target.max_output_tokens + 96) {
@@ -248,7 +263,10 @@ async fn launch(
     drop(runs);
     let initial = plan.clone();
     tokio::spawn(async move {
-        if execute(&chat, initial, &cancel, &pause).await.is_err() {
+        if execute(&chat, initial, &cancel, &pause, scope.as_deref())
+            .await
+            .is_err()
+        {
             // A storage error is never evidence of completion or safe replay.
             if let Ok(current) = chat.store().agent_plan(&id) {
                 let _ = chat.store().change_agent_plan(
@@ -370,12 +388,17 @@ async fn execute(
     mut plan: AgentPlan,
     cancel: &CancellationToken,
     pause: &CancellationToken,
+    scope: Option<&str>,
 ) -> Result<(), StoreError> {
     let mut since = Instant::now();
     let deadline = since
         + Duration::from_millis((plan.limits.max_seconds * 1000).saturating_sub(plan.elapsed_ms));
     while !cancel.is_cancelled() && !pause.is_cancelled() && Instant::now() < deadline {
-        let Some(id) = plan.ready_step() else {
+        let Some(id) = plan.ready_step_in(scope) else {
+            // Finish the requested subtree without blocking unrelated work.
+            if scope.is_some() && plan.ready_step().is_some() {
+                pause.cancel();
+            }
             break;
         };
         let turn_id = Uuid::new_v4().to_string();

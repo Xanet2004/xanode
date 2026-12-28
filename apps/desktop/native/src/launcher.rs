@@ -153,7 +153,7 @@ fn launch(origin: &str, address: SocketAddr, server: &Path, data: &Path) -> Resu
             _ => "Core port is occupied by an unidentified service. No process was stopped.".into(),
         })?;
         match compare(&running.version)? {
-            std::cmp::Ordering::Equal => {
+            std::cmp::Ordering::Equal if running.build == candidate.build => {
                 return Ok(format!(
                     "Reused Core {} ({})",
                     running.version, running.build
@@ -165,7 +165,9 @@ fn launch(origin: &str, address: SocketAddr, server: &Path, data: &Path) -> Resu
                     running.version
                 ));
             }
-            std::cmp::Ordering::Less => stop_managed(origin, data, address, &running)?,
+            std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+                stop_managed(origin, data, address, &running)?
+            }
         }
     }
     let log = fs::OpenOptions::new()
