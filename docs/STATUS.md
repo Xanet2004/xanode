@@ -2,6 +2,12 @@
 
 Last reviewed: 2026-12-27 · v0.8.2 local work, v0.8.1 published.
 
+### v0.8.2 reliability checkpoint
+
+- 144d349 consolidates the local task and desktop corrections. Optional context now yields to generation. Offline GNU release server library tests passed (18). A synthetic Qwen3 4B Instruct Ollama turn committed with 1127 prompt tokens, 5 generated, stop, 8192 context and 4096 effective output. This was a short generation check only.
+- GNU release desktop library tests passed (14). Desktop now surfaces live local permission details outside activity history with per-request decisions. Verify a real pending operation and remote fallback. Release Clippy with tests and warnings denied passed for server and desktop.
+- Next: finish scoped plan inspection and incremental revisions, validate tool retries and permissions, then run release checks and rebuild the portable launcher from the clean candidate. Hosted CI and publication are pending. Keep voice edits and backups separate. v0.8.3 coding acceptance has not started.
+
 | Field | Status |
 |---|---|
 | Name / slug | Xanode / `xanode` |

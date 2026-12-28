@@ -260,6 +260,14 @@ fn run_action(plan: &Plan) -> Action {
 }
 
 impl Panel {
+    pub(crate) fn waiting_task(&self, turn: &str) -> Option<&str> {
+        self.plans
+            .iter()
+            .flat_map(|plan| &plan.steps)
+            .find(|step| step.turn_id.as_deref() == Some(turn))
+            .map(|step| step.spec.title.as_str())
+    }
+
     pub fn start_command(&mut self, text: &str) -> Option<Result<Action, String>> {
         let command = text.trim().trim_end_matches(['.', '!']).to_lowercase();
         let single = [

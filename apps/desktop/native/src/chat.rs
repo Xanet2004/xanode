@@ -2817,6 +2817,26 @@ impl eframe::App for ChatApp {
             let mut permission_decision = None;
             let mut preview_request = None;
             let mut reuse_request = None;
+            if let Some(turn)=self.live.as_ref().filter(|turn|turn.status=="partial")
+                && let Some(reference)=turn.activities.iter().rev().find(|a|a.kind=="permission")
+                    .filter(|a|a.status=="pending").and_then(|a|a.reference.as_ref()){
+                ui.group(|ui|{
+                    ui.strong(format!("Permission required · {} · This request only",self.agent.waiting_task(&turn.id).unwrap_or("Current chat turn")));
+                    if !self.client.token.is_empty(){ui.label("Review permission on the Core device.");}
+                                        else if let Some(proposal)=&self.proposal && proposal["id"].as_str()==Some(reference) && proposal["turn_id"]==turn.id && proposal["status"]=="pending"{
+                                            ui.label(proposal["name"].as_str().unwrap_or("Tool request"));
+                                            egui::ScrollArea::vertical().id_salt(reference).max_height(90.).show(ui,|ui|{
+                                                ui.add(egui::Label::new(egui::RichText::new(serde_json::to_string_pretty(&proposal["arguments"]).unwrap_or_default()).monospace()).wrap());
+                                            });
+                                            ui.horizontal(|ui|{for (label,approve) in [("Approve once",true),("Deny",false)]{if ui.button(label).clicked(){permission_decision=Some((reference.clone(),json!({"approve":approve,"digest":proposal["digest"],"nonce":proposal["nonce"]})));}}});
+                                        }else if ui.button("Load permission details").clicked() || ui.data_mut(|data|{
+                                                let key=egui::Id::unique(("permission",reference));
+                                                let first=data.get_temp::<bool>(key).is_none();
+                                                data.insert_temp(key,true);
+                                                first
+                                            }){proposal_request=Some(reference.clone());}
+                });
+            }
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .id_salt(("messages", &self.selected))
@@ -2854,14 +2874,6 @@ impl eframe::App for ChatApp {
                                 if self.activity_expanded.contains(id){
                                     if let Some(t)=activity_turn{for a in &t.activities{ui.label(format!("{} · {}",a.kind,a.status));}}
                                     else{ui.label("Activity unavailable or loading");if ui.button("Load activity").clicked(){activity_request=Some(id.clone());}}
-                                    if let Some(reference)=pending.and_then(|a|a.reference.as_ref()){
-                                        if !self.client.token.is_empty(){ui.label("Review permission on the Core device.");}
-                                        else if let Some(proposal)=&self.proposal && proposal["id"].as_str()==Some(reference){
-                                            ui.label(proposal["name"].as_str().unwrap_or("Tool request"));
-                                            ui.monospace(serde_json::to_string_pretty(&proposal["arguments"]).unwrap_or_default());
-                                            ui.horizontal(|ui|{for (label,approve) in [("Approve once",true),("Deny",false)]{if ui.button(label).clicked(){permission_decision=Some((reference.clone(),json!({"approve":approve,"digest":proposal["digest"],"nonce":proposal["nonce"]})));}}});
-                                        }else if ui.button("Review permission").clicked(){proposal_request=Some(reference.clone());}
-                                    }
                                 }
                                 if let Some(reasoning)=activity_turn.and_then(|t|t.reasoning.as_ref()){ui.collapsing("Provider reasoning",|ui|{ui.label(reasoning);});}
                             }
@@ -3030,7 +3042,9 @@ fn error_message(code: &str) -> &'static str {
         "attachment_context_limit" => {
             "The attached text does not fit the configured context. Remove the attachment, select a smaller file or increase the context."
         }
-        "context_limit" => "The model context limit was exceeded.",
+        "context_limit" => {
+            "Not enough room to answer. Shorten the message or attachments, disable unused tools or choose a larger supported context."
+        }
         "output_token_limit" => {
             "Output token limit reached, including reasoning. Increase the output limit or adjust reasoning."
         }
